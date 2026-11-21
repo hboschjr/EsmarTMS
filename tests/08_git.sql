@@ -1,4 +1,4 @@
--- plan: 43
+-- plan: 45
 -- tests/08_git.sql
 --
 -- The GIT (goods in transit) hard block: the database fails closed.
@@ -1075,5 +1075,91 @@ select tap.lives($sql$
   values ('e9000000-0000-4000-8000-000000000032',
           'Management override: the cover was raised for this load only');$sql$,
   'R3-6: a GIT override reason with a letter or with a digit is accepted');
+
+-- ---------------------------------------------------------------------------
+-- PR1 REVIEW ROUND 4 (Dennis, should-fix) - the whitespace class of the
+-- reason of a GIT override
+--
+-- The reason has to hold at least 10 characters that are not whitespace.  The
+-- class that strips the whitespace is `[[:space:]]` plus an explicit list of
+-- the Unicode spaces - and U+0085 (NEXT LINE) was NOT on that list:
+-- `[[:space:]]` does not match it under C and C.UTF-8 either.  So ten NEXT
+-- LINEs plus one letter were 11 "real" characters and the reason passed the
+-- check, although only ONE character of it is a reason.
+--
+-- R4-B1 is the test of that gap and it is RED on the schema of `90a577c`.
+-- R4-B2 is the case that was already refused - by the alnum rule of round 3
+-- (the reason holds no letter and no digit), not by the length rule - and it
+-- stays refused after the fix.
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
+
+select tap.throws($sql$
+  do $$
+  declare
+    v_err   text;
+    v_count bigint;
+  begin
+    begin
+      insert into public.git_overrides (leg_id, reason)
+      values ('e9000000-0000-4000-8000-000000000032',
+              repeat(U&'\0085', 10) || 'a');
+    exception when others then
+      -- only the rule of the reason may refuse the write
+      if sqlerrm ilike '%reason%' or sqlerrm ilike '%check constraint%' then
+        v_err := sqlerrm;
+      else
+        raise exception 'the override was refused with another error: %', sqlerrm;
+      end if;
+    end;
+
+    -- the override must not be there
+    select count(*) into v_count
+      from public.git_overrides
+     where leg_id = 'e9000000-0000-4000-8000-000000000032'
+       and reason = repeat(U&'\0085', 10) || 'a';
+
+    if v_count <> 0 then
+      raise exception 'the reason was accepted: %', v_count;
+    end if;
+
+    raise exception 'the reason was refused: %', coalesce(v_err, 'no error');
+  end $$;$sql$,
+  'the reason was refused',
+  'R4-B1: a GIT override reason of 10 x U+0085 (NEXT LINE) plus one letter is refused - only one character of it is a reason');
+
+select tap.throws($sql$
+  do $$
+  declare
+    v_err   text;
+    v_count bigint;
+  begin
+    begin
+      insert into public.git_overrides (leg_id, reason)
+      values ('e9000000-0000-4000-8000-000000000032',
+              repeat(U&'\0085', 10));
+    exception when others then
+      -- only the rule of the reason may refuse the write
+      if sqlerrm ilike '%reason%' or sqlerrm ilike '%check constraint%' then
+        v_err := sqlerrm;
+      else
+        raise exception 'the override was refused with another error: %', sqlerrm;
+      end if;
+    end;
+
+    -- the override must not be there
+    select count(*) into v_count
+      from public.git_overrides
+     where leg_id = 'e9000000-0000-4000-8000-000000000032'
+       and reason = repeat(U&'\0085', 10);
+
+    if v_count <> 0 then
+      raise exception 'the reason was accepted: %', v_count;
+    end if;
+
+    raise exception 'the reason was refused: %', coalesce(v_err, 'no error');
+  end $$;$sql$,
+  'the reason was refused',
+  'R4-B2: a GIT override reason of 10 x U+0085 (NEXT LINE) alone is refused - it holds no letter and no digit, so the alnum rule of round 3 refuses it already');
 
 rollback;

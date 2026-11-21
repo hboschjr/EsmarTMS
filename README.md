@@ -4,9 +4,10 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**This branch is at step 1 of the PR1 plan: the tests exist, the schema does not.**
-Every assertion therefore fails on purpose - that is the "failing tests first"
-commit. The migrations that make them pass land in a later commit.
+**The schema is in place and the whole test suite is green**
+(`SUMMARY: planned=144 passed=144 failed=0`). The migrations in
+`supabase/migrations/` are applied in filename order and they never touch the
+schema `auth`, so they stay valid on a real Supabase project.
 
 ## Layout
 

@@ -215,15 +215,16 @@ and exits non-zero unless `passed == planned` and `failed == 0`.
 | `tests/07_legs_activation.sql` | the leg count at the activation (LC 1, ML 2 or more, never 0), a draft may have fewer legs, an activated LC gets no second leg, (load_id, seq) is unique, a vehicle must belong to the transporter of the leg, `related_load_id` links two loads |
 | `tests/08_git.sql` | the GIT block on every rule (expired, expires before the delivery date, value above the cover, missing value, missing policy), the re-check on every edit that can break it, only management may override, the reason is required and has to be long enough, the override lets the assignment through and lands in the audit trail |
 | `tests/09_grants_anon.sql` | the addendum (Dennis 18:12): `anon` has no SELECT, no INSERT and no privilege at all on any public table or view - in the catalog and in a real attempt - no EXECUTE on any function of `public` or `private`, no function executable by PUBLIC, no USAGE on `private`, and `authenticated` has no privilege on `private.loadcon_counters` |
+| `tests/10_single_use_guard.sql` | the single-use guard of the approval requests (review round 4): no role may insert an approval request with `consumed_at` / `consumed_by` set, no role may write the two fields on an approved request, no role may execute `private.consume_approval_request()` and no role may select, insert or delete on `private.approval_consumption_writes` |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads end up with 100 distinct loadcons |
 
 ## The test results
 
-The suite has **215** tests today (after the review round 3). The two runs
+The suite has **226** tests today (after the review round 4). The two runs
 below are the historical records of the round-1 suite (144 tests) and they are
-kept exactly as they were written - the round-1, round-2 and round-3 runs are
-in "Review round 1 fixes", "Review round 2 fixes" and "Review round 3 fixes"
-below.
+kept exactly as they were written - the round-1, round-2, round-3 and round-4
+runs are in "Review round 1 fixes", "Review round 2 fixes", "Review round 3
+fixes" and "Review round 4 fixes" below.
 
 Before the migrations (`docs/test-run-before.txt`): planned 144, passed 5,
 failed 139.
@@ -606,3 +607,109 @@ Still open (next round, nothing was changed for them here):
 
 The round-2 should-fix "an approved request can be reused" is therefore
 **closed** - the request is consumed by the final step that uses it.
+
+## Review round 4 fixes (Dennis, 21 Nov 2026)
+
+Dennis reviewed the PR head `90a577c` on 21 Nov 2026 (his 15e/15h pass of the
+round-3 result) and upgraded his K-MF3 finding to a **must-fix**: the single-use
+guard of the approval requests works, but no test covered it.  Rule 15p makes a
+test mandatory for a bug fix and for anything that touches security or data -
+and the guard is both.  His should-fix of the round (the whitespace class of the
+override reason) came with it.
+
+Two commits, in this order:
+
+* `87c4547` - the tests first. 11 new assertions were added: the 6 `R4-A*`
+  assertions of the single-use guard, the 2 `R4-B*` assertions of the override
+  reason and the 3 `setup (R4)` lines.  The 6 `R4-A*` assertions PASS on the
+  schema of `90a577c` - the guard already works, they are the missing coverage
+  and not a finding of their own - and `R4-B1` is the one assertion that is red
+  on purpose.
+* `36a8c6a` - the fix. Only `supabase/migrations/` and the after-run record
+  changed. No test was changed.
+
+Before the fix (`docs/test-run-r4-before.txt`):
+
+```
+SUMMARY: planned=226 passed=225 failed=1
+RESULT: FAIL
+```
+
+All 215 old tests pass and all 6 `R4-A*` assertions of the single-use guard
+pass on the current code.  The 1 failure is `R4-B1`: a reason of ten NEXT LINEs
+(U+0085) plus one letter is accepted today.
+
+After the fix (`docs/test-run-r4-after.txt`):
+
+```
+SUMMARY: planned=226 passed=226 failed=0
+RESULT: PASS
+```
+
+The after-run was repeated twice more and was green every time.
+
+### The must-fix and the should-fix
+
+| # | Finding | Root cause (15q) | Fix | Test(s) |
+| --- | --- | --- | --- | --- |
+| 1 | K-MF3: the single-use guard of the approval requests was not covered by a test - a client that writes `consumed_at` / `consumed_by`, that calls `private.consume_approval_request()` or that writes the marker table `private.approval_consumption_writes` was never tried. | **No bug - the guard works.** The trigger `private.approval_requests_guard` refuses every client write of the two consumption fields unless the marker of the final step is there, the function that consumes a request is not executable by the application roles and the schema `private` has no grants for them. The gap was the COVERAGE. | No code change - a test only. `tests/10_single_use_guard.sql` tests every role (finance, administration, operations, management, hermes and anon) INSIDE one assertion, and the message of a failure names the role that got through. The assertion looks at the STORED value and never at the error alone. | `R4-A1`, `R4-A2`, `R4-A3`, `R4-A4a`, `R4-A4b`, `R4-A4c` - all green before the fix as well |
+| 2 | A reason of ten NEXT LINEs (U+0085) plus one letter passed the 10-character check of the reason of a GIT override, although only ONE character of it is a reason. | The whitespace class of `git_overrides_reason_length_check` strips `[[:space:]]` plus an explicit list of the Unicode spaces - and U+0085 was not on that list. `[[:space:]]` does not match it under C and C.UTF-8 either, so the ten NEXT LINEs counted as ten real characters and the reason passed the check. | `\0085` is added to the character class of the check - the only copy of that class in the migrations (the policy number check uses the alnum rule of round 3, not a whitespace class). | `R4-B1` (red before the fix) and `R4-B2` (ten NEXT LINES alone - already refused by the alnum rule of round 3, and it stays refused) |
+
+### What the new tests prove
+
+* **Every role is inside one assertion.** The refusals are looped over finance,
+  administration, operations, management, hermes and `anon` inside a single
+  assertion, so the six `R4-A*` assertions are six statements about the guard
+  and not thirty-six statements about the roles. The message of a failure names
+  the role that got through.
+* **The stored value decides, never the error alone.** A refusal may be an error
+  (a missing grant, an RLS violation, the guard of the approval requests or the
+  hermes block) or a silently ignored write. In both cases the assertion looks
+  at the row: a request that is inserted with a consumption is stored with
+  `consumed_at` / `consumed_by` NULL, an update of the consumption leaves the
+  approved request NULL, and the request is not consumed by the attempts.
+* **The two requests of the setup.** A `transporter_approval` request (which
+  management may update) and a `payment_schedule_confirmation` request (which
+  finance may update) are both tried, so that every role meets a request that it
+  could otherwise update - the refusal is then the single-use guard and not the
+  access matrix.
+* **The tests are not vacuous.** They were proved against a deliberately broken
+  schema: with the trigger of the guard dropped, with the function executable
+  and with the marker table readable and writable, all six assertions fail and
+  name the roles that got through. The schema of the repository was not changed
+  for that proof - the breakage was made in the test database only.
+* **The role of `anon` in the guard.** `anon` has no USAGE on the schema
+  `public` and none on the schema `private`, so every attempt of `anon` is
+  refused with "permission denied" before a rule of the guard is even reached.
+  It is in the loop because "no role may do this" includes the role that has
+  nothing at all.
+
+### Should-fix
+
+Done in this round:
+
+* the single-use guard of the approval requests has a test of its own
+  (`R4-A1` to `R4-A4c`);
+* U+0085 (NEXT LINE) does not count toward the 10-character minimum of the
+  reason of a GIT override (`R4-B1`).
+
+Still open (next round, nothing was changed for them here):
+
+* the GIT re-check skips delivered and cancelled loads;
+* an approval request can be reset approved -> pending and keeps its old
+  `decided_by`;
+* a load can go draft -> delivered with 0 legs (the status transitions are not
+  checked);
+* the operations unlock attempt fails as a silent 0-row update - the front end
+  must check the affected row count;
+* the GIT "expired" test uses `current_date` (UTC) and not the SAST date;
+* the default privileges for future tables of `public` and for future
+  functions of `private`;
+* `git_overrides.created_by` / `created_at` and `loads.created_by` are still
+  trusted from the client;
+* the owner of `audit_log` can still TRUNCATE it;
+* the migration gap: the PR text says "no unprotected moment", but the RLS is
+  enabled in a later migration than the CREATE TABLE;
+* Hermes reads the base tables until PR6;
+* `legs.status` has no check constraint;
+* the stub makes `authenticated` a member of `anon`.

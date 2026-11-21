@@ -219,10 +219,11 @@ and exits non-zero unless `passed == planned` and `failed == 0`.
 
 ## The test results
 
-The suite has **199** tests today (after the review round 2). The two runs
+The suite has **215** tests today (after the review round 3). The two runs
 below are the historical records of the round-1 suite (144 tests) and they are
-kept exactly as they were written - the round-1 and round-2 runs are in
-"Review round 1 fixes" and "Review round 2 fixes" below.
+kept exactly as they were written - the round-1, round-2 and round-3 runs are
+in "Review round 1 fixes", "Review round 2 fixes" and "Review round 3 fixes"
+below.
 
 Before the migrations (`docs/test-run-before.txt`): planned 144, passed 5,
 failed 139.
@@ -488,3 +489,120 @@ now. The round-1 should-fix "the money columns accept negatives (this needs
 Herman: credit notes?)" is therefore **closed** - the four amount/cover columns
 now have `>= 0` and `usd_zar_rate` has `> 0` (see the table above). Credit
 notes, if they come, will be a separate decision.
+
+## Review round 3 fixes (Dennis, 21 Nov 2026)
+
+Dennis reviewed the PR head `28f817e` on 21 Nov 2026 (his 15e/15h pass of the
+round-2 result) and found 1 must-fix and a list of should-fixes. The must-fix
+is fixed here and 5 of the should-fixes came with it.
+
+Two commits, in this order:
+
+* `38d5b15` - the failing tests first. 16 new assertions were added: the 12
+  `R3-*` assertions (6 of them red on the schema of `28f817e`) and the 4
+  `setup (R3)` lines. The 5 negative-amount assertions of `tests/03_money.sql`
+  were renamed from `R2-3:` to `H-1:` (a name only - the assertion and the
+  count are unchanged). The suite was run and recorded as a FAIL.
+* `2acd646` - the fixes. Only `supabase/migrations/` and the after-run record
+  changed. No test was changed.
+
+Before the fix (`docs/test-run-r3-before.txt`):
+
+```
+SUMMARY: planned=215 passed=209 failed=6
+RESULT: FAIL
+```
+
+All 199 old tests pass. The 6 new assertions that carry a bug fail: `R3-1`,
+`R3-2`, `R3-5`, `R3-7`, `R3-8` and `R3-S` (`locked_by is NULL while locked_at
+is NULL`). The 6 positive `R3-*` assertions (`R3-3`, `R3-4`, `R3-6`, `R3-9`,
+`R3-10` and `R3-S` finance as the requester) and the 4 setup lines pass before
+the fix as well - they prove that the fix does not close the door on the valid
+cases.
+
+After the fix (`docs/test-run-r3-after.txt`):
+
+```
+SUMMARY: planned=215 passed=215 failed=0
+RESULT: PASS
+```
+
+### The must-fix and the should-fixes that came with it
+
+| # | Finding | Root cause (15q) | Fix | Test(s) |
+| --- | --- | --- | --- | --- |
+| 1 | A GIT policy number that holds no letter and no digit was accepted: U+0085 (NEXT LINE), U+200B, U+FEFF, U+2060, U+180E, U+200C, U+200D, U+00AD, `---` and `.` all went past the "missing policy" block and the vehicle was assigned to the leg. | `private.git_check_leg` decided that a policy number was missing with the Unicode whitespace strip of round 2 (`[[:space:]]` plus the zero width characters). A policy number of three dashes or of a full stop holds no whitespace at all, so the strip left it alone and the leg was accepted. | `private.git_check_leg` decides that a policy number is missing with `coalesce(v_policy,'') !~ '[[:alnum:]]'` - a policy number that holds no letter and no digit is a missing policy number and the GIT block fails closed. The check sits in the GIT check itself, so it fires again on the vehicle edit of a vehicle on an active leg. | `R3-1` (leg insert) and `R3-2` (vehicle edit) |
+| 2 | A GIT override reason of ten NEXT LINEs (U+0085), of ten zero width spaces or of ten dashes was accepted as a reason. | The reason was checked for a length of 10 characters that are not whitespace. Ten NEXT LINEs are not whitespace for that check, so the reason passed. | The reason has to hold at least one letter or one digit (`reason ~ '[[:alnum:]]'`), a CHECK constraint on `git_overrides`. The minimum length of 10 stays in force. | `R3-5` |
+| 3 | An approved `approval_requests` row could carry a second approval: the same request approved a transporter a second time, or confirmed a payment schedule a second time. | Nothing recorded that a request had been used. The request carried no consumption state, so it was as good as new after the first approval. | `approval_requests` carries `consumed_at` / `consumed_by`. The final step (the approval of a transporter, the confirmation of a payment schedule) needs an approved request with `consumed_at is null` and consumes it in the same transaction (`private.consume_approval_request()`). The guard of the approval requests refuses every client write of the two fields. | `R3-7` (payment schedule) and `R3-8` (transporter) |
+| 4 | A client could name the locker of a money row that was not locked (`locked_by` without `locked_at`). | `private.leg_financials_guard` forced `locked_by` only while `locked_at` was set, so the field was free on an unlocked row. | `private.leg_financials_guard` forces `locked_by` to NULL while `locked_at` is NULL. | `R3-S` |
+| 5 | The rule "the requester of a `payment_schedule_confirmation` request may not confirm the payment schedule" was not covered by a test of its own - it was proved for a transporter approval only. | The coverage of the round-2 rule was incomplete. | No code change - a test only. Finance raises the request, management decides it, and finance as the requester may not carry the confirmation. The assertion passes before the fix as well - it is missing coverage, not a finding of its own. | `R3-S` (finance as the requester) |
+| 6 | The 5 negative-amount assertions of `tests/03_money.sql` carried the name of Dennis's must-fix 3 of round 2 (`R2-3:`) although they are Herman's rule. | The name was never changed when Herman ruled on the negative money amounts. | The 5 assertions are renamed `H-1:` - a name only, the assertion and the count are unchanged. | `H-1` x5 (renamed) |
+
+### The design note - how a single-use approval request is proved
+
+* **The state of the request.** `approval_requests` carries `consumed_at` and
+  `consumed_by`. A request that has carried an approval is consumed and may
+  never carry a second one. A new request is needed for a new approval.
+* **Who writes the consumption.** Only `private.consume_approval_request()` -
+  a SECURITY DEFINER function in the schema `private`. It is called inside the
+  transaction of the final step (the approval of a transporter, the confirmation
+  of a payment schedule), so the consumption and the approval commit or roll
+  back together. The client never writes the two fields.
+* **How the guard tells the internal write from a client write.** The
+  consumption write leaves a marker row for that request in
+  `private.approval_consumption_writes` while it runs, and the marker is
+  deleted again right after. The guard of the approval requests refuses a
+  write of `consumed_at` / `consumed_by` unless the marker of that request is
+  there. The schema `private` has no grants for the application roles - neither
+  `authenticated` nor `anon` can read or write the marker - so only the
+  database itself can produce it. A client can therefore neither forge a
+  consumption nor consume a request by hand.
+* **The transporter that leaves `approved`.** It carries no approver any more:
+  `approved_by` and `approved_at` are cleared. The approval belongs to the
+  state that was approved, so a transporter that is sent back to `draft` (or to
+  `inactive`) must be approved again - and with a new request. This is what
+  `R3-8` needs: the transporter leaves `approved`, and the same old request may
+  not approve it a second time.
+* **The locale of `[[:alnum:]]`.** The check matches the letters and the digits
+  of the locale of the database. The local test database runs on `C.UTF-8`
+  (`lc_collate = C.UTF-8`, `lc_ctype = C.UTF-8`), so `ПОЛИС-7` (Cyrillic) and
+  `١٢٣٤` (Arabic-Indic digits) match, and `---`, `.` and U+0085 do not.
+  Supabase uses a UTF-8 locale too - **Dennis may want to confirm that on the
+  build project**, because the letters and the digits of the locale decide what
+  `[[:alnum:]]` accepts.
+
+### Should-fix
+
+Done in this round:
+
+* a GIT override reason has to hold a letter or a digit (`R3-5`);
+* an approval request is single use - it may carry one approval only
+  (`R3-7`, `R3-8`);
+* the rule "the requester may not confirm the payment schedule" has a test of
+  its own (`R3-S`);
+* `locked_by` is NULL while `locked_at` is NULL (`R3-S`);
+* the negative-amount assertions are renamed `H-1:` (`R2-3:` -> `H-1:`).
+
+Still open (next round, nothing was changed for them here):
+
+* the GIT re-check skips delivered and cancelled loads;
+* an approval request can be reset approved -> pending and keeps its old
+  `decided_by`;
+* a load can go draft -> delivered with 0 legs (the status transitions are not
+  checked);
+* the operations unlock attempt fails as a silent 0-row update - the front end
+  must check the affected row count;
+* the GIT "expired" test uses `current_date` (UTC) and not the SAST date;
+* the default privileges for future tables of `public` and for future
+  functions of `private`;
+* `git_overrides.created_by` / `created_at` and `loads.created_by` are still
+  trusted from the client;
+* the owner of `audit_log` can still TRUNCATE it;
+* the migration gap: the PR text says "no unprotected moment", but the RLS is
+  enabled in a later migration than the CREATE TABLE;
+* Hermes reads the base tables until PR6;
+* `legs.status` has no check constraint;
+* the stub makes `authenticated` a member of `anon`.
+
+The round-2 should-fix "an approved request can be reused" is therefore
+**closed** - the request is consumed by the final step that uses it.

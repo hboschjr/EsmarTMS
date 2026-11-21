@@ -162,7 +162,7 @@ create view public.leg_margins as
            * (case when f.customer_currency = 'USD' then f.usd_zar_rate else 1 end)
            - f.transporter_cost
            * (case when f.cost_currency = 'USD' then f.usd_zar_rate else 1 end)
-         )::numeric(18,2) as margin_zar
+         )::numeric as margin_zar
     from public.leg_financials f
     join public.legs l on l.id = f.leg_id
    where private.current_app_role() in ('finance', 'management');

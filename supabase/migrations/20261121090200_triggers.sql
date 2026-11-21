@@ -100,7 +100,9 @@ begin
     from public.transporter_vehicles v
    where v.id = p_vehicle_id;
 
-  if v_policy is null or v_cover is null or v_expiry is null then
+  -- a policy number that is empty or that is only blanks is a policy number
+  -- that is missing - the GIT check fails closed
+  if nullif(btrim(v_policy), '') is null or v_cover is null or v_expiry is null then
     raise exception 'GIT: missing policy';
   end if;
 
@@ -119,6 +121,43 @@ end
 $$;
 
 -- ===========================================================================
+-- the GIT locks
+--
+-- The GIT check reads the value of the load and the GIT data of the vehicle.
+-- Without a lock two sessions can slip past each other: one writes the leg,
+-- the other raises the load, and the committed state holds a leg whose load
+-- is worth more than the cover of its vehicle.
+--
+-- private.git_lock_leg() takes the rows the check reads:
+--   * the load row FOR UPDATE - a load that is raised or activated waits for
+--     the leg and is then re-checked by the GIT re-check of the load;
+--   * the vehicle row FOR SHARE - a vehicle whose GIT data is changed waits
+--     for the leg and is then re-checked by the GIT re-check of the vehicle.
+--
+-- The locks are always taken in the same order - the load first, the vehicle
+-- second - so that two sessions that walk in the opposite direction block
+-- each other instead of passing each other.
+-- ===========================================================================
+create or replace function private.git_lock_leg(
+  p_load_id    uuid,
+  p_vehicle_id uuid
+) returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if p_load_id is not null then
+    perform 1 from public.loads where id = p_load_id for update;
+  end if;
+
+  if p_vehicle_id is not null then
+    perform 1 from public.transporter_vehicles where id = p_vehicle_id for share;
+  end if;
+end
+$$;
+
+-- ===========================================================================
 -- the loads
 -- ===========================================================================
 create or replace function private.loads_guard() returns trigger
@@ -131,6 +170,13 @@ declare
   v_value numeric;
   r       record;
 begin
+  if tg_op = 'INSERT' then
+    -- a load is never born active: the activation checks (the leg count and
+    -- the GIT check of every leg) are skipped that way
+    new.status := 'draft';
+    return new;
+  end if;
+
   -- the loadcon and the kind can never change
   if new.loadcon is distinct from old.loadcon then
     raise exception 'the loadcon can never be changed';
@@ -159,6 +205,7 @@ begin
       if r.transporter_id is null or r.vehicle_id is null or r.delivery_date is null then
         raise exception 'activation refused: leg % needs a transporter, a vehicle and a delivery date', r.seq;
       end if;
+      perform private.git_lock_leg(new.id, r.vehicle_id);
       perform private.git_check_leg(r.id, new.id, new.load_value_zar,
                                    r.vehicle_id, r.delivery_date);
     end loop;
@@ -173,6 +220,7 @@ begin
        where l.load_id = new.id
          and lo.status not in ('cancelled', 'delivered')
     loop
+      perform private.git_lock_leg(new.id, r.vehicle_id);
       perform private.git_check_leg(r.id, new.id, new.load_value_zar,
                                    r.vehicle_id, r.delivery_date);
     end loop;
@@ -183,7 +231,7 @@ end
 $$;
 
 create trigger loads_trg_guard
-  before update on public.loads
+  before insert or update on public.loads
   for each row execute function private.loads_guard();
 
 -- a load is cancelled, never deleted
@@ -214,6 +262,17 @@ declare
   v_status text;
   v_value  numeric;
 begin
+  -- a leg never moves to another load: the leg count of a load and the GIT
+  -- check of the value of a load would be skipped that way
+  if tg_op = 'UPDATE' and new.load_id is distinct from old.load_id then
+    raise exception 'refused: a leg may never be moved to another load';
+  end if;
+
+  -- the load row is locked for update and the vehicle row for share before
+  -- the GIT check, so that a load that is raised and a vehicle whose GIT data
+  -- is changed cannot slip past the check
+  perform private.git_lock_leg(new.load_id, new.vehicle_id);
+
   -- a vehicle on a leg must belong to the transporter of that leg
   if new.vehicle_id is not null and new.transporter_id is not null then
     if not exists (select 1
@@ -273,6 +332,14 @@ as $$
 declare
   r record;
 begin
+  -- a vehicle that is on a leg may not be moved to another transporter: the
+  -- legs of that vehicle would point at a vehicle of another transporter
+  if new.transporter_id is distinct from old.transporter_id then
+    if exists (select 1 from public.legs where vehicle_id = new.id) then
+      raise exception 'refused: a vehicle that is on a leg may not be moved to another transporter';
+    end if;
+  end if;
+
   if new.git_cover_limit_zar is distinct from old.git_cover_limit_zar
      or new.git_expiry is distinct from old.git_expiry
      or new.git_policy_number is distinct from old.git_policy_number then
@@ -283,6 +350,9 @@ begin
        where l.vehicle_id = new.id
          and lo.status not in ('cancelled', 'delivered')
     loop
+      -- the same locks as on the leg itself: the load for update, the vehicle
+      -- for share
+      perform private.git_lock_leg(r.load_id, r.vehicle_id);
       perform private.git_check_leg(r.leg_id, r.load_id,
                                    (select lo2.load_value_zar
                                       from public.loads lo2
@@ -355,6 +425,20 @@ as $$
 declare
   v_role text := private.current_app_role()::text;
 begin
+  if tg_op = 'INSERT' then
+    -- a transporter is never born approved: the approval comes from an
+    -- approved request and from the user that approves it, never from the
+    -- client.  A transporter starts as a draft (or as pending an approval).
+    if new.status is null or new.status not in ('draft', 'pending_approval') then
+      new.status := 'draft';
+    end if;
+    new.approved_by                  := null;
+    new.approved_at                  := null;
+    new.payment_schedule_confirmed_by := null;
+    new.payment_schedule_confirmed_at := null;
+    return new;
+  end if;
+
   -- a transporter may only become approved by management, with an approved
   -- transporter_approval request
   if new.status is distinct from old.status and new.status = 'approved' then
@@ -371,8 +455,13 @@ begin
                       and r.status = 'approved') then
       raise exception 'approval refused: there is no approved transporter_approval request for this transporter';
     end if;
+    -- the approver is the user that approves, never the client
     new.approved_by := auth.uid();
     new.approved_at := now();
+  elsif new.approved_by is distinct from old.approved_by
+     or new.approved_at is distinct from old.approved_at then
+    -- outside the approval branch the client may not name an approver
+    raise exception 'approval refused: the approver belongs to the approval branch';
   end if;
 
   -- finance may only confirm the payment schedule, nothing else
@@ -402,7 +491,19 @@ begin
                       and r.status = 'approved') then
       raise exception 'approval refused: there is no approved payment_schedule_confirmation request for this transporter';
     end if;
+    -- the confirmer is the user that confirms, never the client
+    new.payment_schedule_confirmed_by := auth.uid();
     new.payment_schedule_confirmed_at := now();
+  elsif new.payment_schedule_confirmed_at is distinct from old.payment_schedule_confirmed_at then
+    -- outside the confirmation branch the client may not confirm anything
+    raise exception 'approval refused: the confirmer belongs to the confirmation branch';
+  end if;
+
+  -- a changed payment schedule has to be confirmed again: the confirmation
+  -- belongs to the payment schedule that was confirmed
+  if new.payment_schedule is distinct from old.payment_schedule then
+    new.payment_schedule_confirmed_by := null;
+    new.payment_schedule_confirmed_at := null;
   end if;
 
   return new;
@@ -410,7 +511,7 @@ end
 $$;
 
 create trigger transporters_trg_guard
-  before update on public.transporters
+  before insert or update on public.transporters
   for each row execute function private.transporters_guard();
 
 -- ===========================================================================
@@ -433,6 +534,25 @@ begin
     return new;
   end if;
 
+  -- the requester, the target and the operation are fixed when the request is
+  -- raised: an approval may not be moved onto another target, and the
+  -- requester may not be swapped for somebody else
+  if new.requested_by is distinct from old.requested_by
+     or new.target_id is distinct from old.target_id
+     or new.operation is distinct from old.operation then
+    raise exception 'approval refused: the requester, the target and the operation of an approval request may not be changed';
+  end if;
+
+  -- the decision fields belong to the decision branch - the client may not
+  -- write them
+  if new.decided_by is distinct from old.decided_by
+     or new.decided_at is distinct from old.decided_at then
+    if not (new.status is distinct from old.status
+            and new.status in ('approved', 'rejected')) then
+      raise exception 'approval refused: the decision fields belong to the decision branch';
+    end if;
+  end if;
+
   if new.status is distinct from old.status
      and new.status in ('approved', 'rejected') then
     if v_role = 'hermes' then
@@ -446,6 +566,7 @@ begin
       raise exception 'approval refused: only finance or management may decide a payment_schedule_confirmation request';
     end if;
 
+    -- the decision is the decision of the user that decides
     new.decided_by := auth.uid();
     new.decided_at := now();
   end if;
@@ -462,6 +583,37 @@ $$;
 create trigger approval_requests_trg_guard
   before insert or update on public.approval_requests
   for each row execute function private.approval_requests_guard();
+
+-- ===========================================================================
+-- the money - the row belongs to the user that entered it and it starts
+-- unlocked
+--
+-- The client may not name the user that entered the row and it may not hand
+-- in a row that is already locked: a lock is the final word of finance and it
+-- is set by finance, on a row that already exists.
+-- ===========================================================================
+create or replace function private.leg_financials_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'INSERT' then
+    -- the row is entered by the user that enters it (the seed and the
+    -- migrations run without a logged in user and keep their own value)
+    new.entered_by := coalesce(auth.uid(), new.entered_by);
+    new.locked_at  := null;
+    new.locked_by  := null;
+    return new;
+  end if;
+
+  return new;
+end
+$$;
+
+create trigger leg_financials_trg_guard
+  before insert on public.leg_financials
+  for each row execute function private.leg_financials_guard();
 
 -- ===========================================================================
 -- app_users - only management, and never their own row

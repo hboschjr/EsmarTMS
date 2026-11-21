@@ -118,12 +118,18 @@ create policy leg_financials_insert on public.leg_financials for insert
 
 -- operations may only change a row it entered and only while the row is not
 -- locked - only finance and management may lock a row and change a locked row
+--
+-- The USING clause looks at the row as it is BEFORE the change: a locked row
+-- is out of reach for operations, so a row that finance has locked can not be
+-- unlocked (and changed) by the user that entered it.
 create policy leg_financials_update on public.leg_financials for update
   using (private.current_app_role() in ('finance', 'management')
-         or (private.current_app_role() = 'operations' and entered_by = auth.uid()))
+         or (private.current_app_role() = 'operations'
+             and entered_by = auth.uid() and locked_at is null))
   with check (private.current_app_role() in ('finance', 'management')
          or (private.current_app_role() = 'operations'
-             and entered_by = auth.uid() and locked_at is null));
+             and entered_by = auth.uid()
+             and locked_at is null and locked_by is null));
 
 -- ===========================================================================
 -- the approval requests - hermes raises them, hermes never decides them

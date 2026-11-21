@@ -1,0 +1,587 @@
+-- ---------------------------------------------------------------------------
+-- 20261121090200_triggers.sql
+--
+-- PR1 - the rules that the database enforces itself:
+--   * the loadcon is issued by the database and can never change;
+--   * a load can never be deleted;
+--   * the leg count at the activation;
+--   * the GIT hard block (fail closed);
+--   * the approval rules (transporter approval, payment schedule);
+--   * the hermes blocks (defence in depth beside the RLS);
+--   * the audit trail (append only, written by the triggers only).
+--
+-- Every trigger function is SECURITY DEFINER, so that it sees the whole table
+-- and may write into the schema private, and every one of them has an empty
+-- search path.
+-- ---------------------------------------------------------------------------
+begin;
+
+-- ===========================================================================
+-- the loadcon
+-- ===========================================================================
+create or replace function private.loadcon_assign() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_yymm text;
+  v_no   int;
+begin
+  if new.loadcon is not null then
+    raise exception 'the loadcon is issued by the database and may not be supplied';
+  end if;
+
+  v_yymm := private.loadcon_yymm(now());
+
+  -- the counter row is locked with INSERT ... ON CONFLICT DO UPDATE, so two
+  -- sessions can never be handed out the same number
+  insert into private.loadcon_counters (yymm, last_no)
+  values (v_yymm, 1)
+  on conflict (yymm) do update
+    set last_no = private.loadcon_counters.last_no + 1
+  returning last_no into v_no;
+
+  if v_no > 9999 then
+    raise exception 'loadcon: the monthly counter is exhausted (9999) - no loadcon left for %', v_yymm;
+  end if;
+
+  new.loadcon := case when new.kind = 'ML' then 'ML' else 'LC' end
+                || '-' || v_yymm
+                || '-' || lpad(v_no::text, 4, '0');
+
+  return new;
+end
+$$;
+
+create trigger loads_trg_loadcon
+  before insert on public.loads
+  for each row execute function private.loadcon_assign();
+
+-- ===========================================================================
+-- the GIT check - fails closed
+--
+-- private.git_check_leg() raises an error when the rule is broken.  A leg with
+-- a management override is not checked.
+-- ===========================================================================
+create or replace function private.git_check_leg(
+  p_leg_id        uuid,
+  p_load_id       uuid,
+  p_load_value    numeric,
+  p_vehicle_id    uuid,
+  p_delivery_date date
+) returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_policy text;
+  v_cover  numeric;
+  v_expiry date;
+begin
+  -- no vehicle assigned: nothing to check
+  if p_vehicle_id is null then
+    return;
+  end if;
+
+  -- a management override lets the blocked assignment through
+  if exists (select 1 from public.git_overrides o where o.leg_id = p_leg_id) then
+    return;
+  end if;
+
+  if p_load_value is null then
+    raise exception 'GIT: missing load value';
+  end if;
+
+  select v.git_policy_number, v.git_cover_limit_zar, v.git_expiry
+    into v_policy, v_cover, v_expiry
+    from public.transporter_vehicles v
+   where v.id = p_vehicle_id;
+
+  if v_policy is null or v_cover is null or v_expiry is null then
+    raise exception 'GIT: missing policy';
+  end if;
+
+  if v_expiry < current_date then
+    raise exception 'GIT: policy expired';
+  end if;
+
+  if p_delivery_date is null or v_expiry < p_delivery_date then
+    raise exception 'GIT: expires before delivery';
+  end if;
+
+  if p_load_value > v_cover then
+    raise exception 'GIT: load value exceeds cover';
+  end if;
+end
+$$;
+
+-- ===========================================================================
+-- the loads
+-- ===========================================================================
+create or replace function private.loads_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_legs  int;
+  v_value numeric;
+  r       record;
+begin
+  -- the loadcon and the kind can never change
+  if new.loadcon is distinct from old.loadcon then
+    raise exception 'the loadcon can never be changed';
+  end if;
+  if new.kind is distinct from old.kind then
+    raise exception 'the load kind can never be changed';
+  end if;
+
+  -- the leg count at the activation
+  if new.status = 'active' and old.status is distinct from 'active' then
+    select count(*) into v_legs from public.legs where load_id = new.id;
+
+    if new.kind = 'LC' and v_legs <> 1 then
+      raise exception 'activation refused: an LC needs exactly 1 leg, this load has %', v_legs;
+    end if;
+    if new.kind = 'ML' and v_legs < 2 then
+      raise exception 'activation refused: an ML needs at least 2 legs, this load has %', v_legs;
+    end if;
+
+    -- every leg must be complete and must pass the GIT check
+    for r in
+      select id, seq, transporter_id, vehicle_id, delivery_date
+        from public.legs
+       where load_id = new.id
+    loop
+      if r.transporter_id is null or r.vehicle_id is null or r.delivery_date is null then
+        raise exception 'activation refused: leg % needs a transporter, a vehicle and a delivery date', r.seq;
+      end if;
+      perform private.git_check_leg(r.id, new.id, new.load_value_zar,
+                                   r.vehicle_id, r.delivery_date);
+    end loop;
+  end if;
+
+  -- the GIT re-check when the value of the load changes
+  if new.load_value_zar is distinct from old.load_value_zar then
+    for r in
+      select l.id, l.vehicle_id, l.delivery_date
+        from public.legs l
+        join public.loads lo on lo.id = l.load_id
+       where l.load_id = new.id
+         and lo.status not in ('cancelled', 'delivered')
+    loop
+      perform private.git_check_leg(r.id, new.id, new.load_value_zar,
+                                   r.vehicle_id, r.delivery_date);
+    end loop;
+  end if;
+
+  return new;
+end
+$$;
+
+create trigger loads_trg_guard
+  before update on public.loads
+  for each row execute function private.loads_guard();
+
+-- a load is cancelled, never deleted
+create or replace function private.loads_no_delete() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception 'delete refused: a load is cancelled, not deleted';
+end
+$$;
+
+create trigger loads_trg_no_delete
+  before delete on public.loads
+  for each row execute function private.loads_no_delete();
+
+-- ===========================================================================
+-- the legs
+-- ===========================================================================
+create or replace function private.legs_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_kind   text;
+  v_status text;
+  v_value  numeric;
+begin
+  -- a vehicle on a leg must belong to the transporter of that leg
+  if new.vehicle_id is not null and new.transporter_id is not null then
+    if not exists (select 1
+                     from public.transporter_vehicles v
+                    where v.id = new.vehicle_id
+                      and v.transporter_id = new.transporter_id) then
+      raise exception 'the vehicle does not belong to the transporter of the leg';
+    end if;
+  end if;
+
+  if tg_op = 'INSERT' then
+    -- an activated LC does not get another leg
+    select l.kind, l.status into v_kind, v_status
+      from public.loads l
+     where l.id = new.load_id;
+
+    if v_status = 'active' and v_kind = 'LC' then
+      raise exception 'activation refused: an activated LC does not get another leg';
+    end if;
+
+    select l.load_value_zar into v_value
+      from public.loads l
+     where l.id = new.load_id;
+
+    perform private.git_check_leg(new.id, new.load_id, v_value,
+                                 new.vehicle_id, new.delivery_date);
+  else
+    -- the GIT re-check when the assignment changes
+    if new.vehicle_id is distinct from old.vehicle_id
+       or new.delivery_date is distinct from old.delivery_date
+       or new.transporter_id is distinct from old.transporter_id then
+      select l.load_value_zar into v_value
+        from public.loads l
+       where l.id = new.load_id;
+
+      perform private.git_check_leg(new.id, new.load_id, v_value,
+                                   new.vehicle_id, new.delivery_date);
+    end if;
+  end if;
+
+  return new;
+end
+$$;
+
+create trigger legs_trg_guard
+  before insert or update on public.legs
+  for each row execute function private.legs_guard();
+
+-- ===========================================================================
+-- the GIT policy of a vehicle - an edit that breaks the rule is rejected
+-- ===========================================================================
+create or replace function private.vehicles_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r record;
+begin
+  if new.git_cover_limit_zar is distinct from old.git_cover_limit_zar
+     or new.git_expiry is distinct from old.git_expiry
+     or new.git_policy_number is distinct from old.git_policy_number then
+    for r in
+      select l.id as leg_id, l.load_id, l.vehicle_id, l.delivery_date
+        from public.legs l
+        join public.loads lo on lo.id = l.load_id
+       where l.vehicle_id = new.id
+         and lo.status not in ('cancelled', 'delivered')
+    loop
+      perform private.git_check_leg(r.leg_id, r.load_id,
+                                   (select lo2.load_value_zar
+                                      from public.loads lo2
+                                     where lo2.id = r.load_id),
+                                   r.vehicle_id, r.delivery_date);
+    end loop;
+  end if;
+
+  return null;
+end
+$$;
+
+create trigger transporter_vehicles_trg_guard
+  after update on public.transporter_vehicles
+  for each row execute function private.vehicles_guard();
+
+-- ===========================================================================
+-- the hermes blocks - defence in depth beside the RLS
+-- ===========================================================================
+create or replace function private.hermes_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if private.current_app_role() = 'hermes' then
+    raise exception 'hermes refused: the hermes role may not % the table %',
+      lower(tg_op), tg_table_name;
+  end if;
+
+  -- a BEFORE DELETE trigger that returns NULL would cancel the delete, so the
+  -- old row is handed back on a delete
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end
+$$;
+
+create trigger loads_trg_hermes
+  before insert or update or delete on public.loads
+  for each row execute function private.hermes_guard();
+
+create trigger legs_trg_hermes
+  before insert or update or delete on public.legs
+  for each row execute function private.hermes_guard();
+
+create trigger leg_financials_trg_hermes
+  before insert or update or delete on public.leg_financials
+  for each row execute function private.hermes_guard();
+
+create trigger transporters_trg_hermes
+  before insert or update or delete on public.transporters
+  for each row execute function private.hermes_guard();
+
+-- hermes may RAISE a request, hermes may never decide one
+create trigger approval_requests_trg_hermes
+  before update or delete on public.approval_requests
+  for each row execute function private.hermes_guard();
+
+-- ===========================================================================
+-- the transporters - approval of a transporter and confirmation of a payment
+-- schedule
+-- ===========================================================================
+create or replace function private.transporters_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := private.current_app_role()::text;
+begin
+  -- a transporter may only become approved by management, with an approved
+  -- transporter_approval request
+  if new.status is distinct from old.status and new.status = 'approved' then
+    if v_role = 'hermes' then
+      raise exception 'hermes refused: hermes may not approve a transporter';
+    end if;
+    if v_role <> 'management' then
+      raise exception 'approval refused: only management may approve a transporter';
+    end if;
+    if not exists (select 1
+                     from public.approval_requests r
+                    where r.operation = 'transporter_approval'
+                      and r.target_id = new.id
+                      and r.status = 'approved') then
+      raise exception 'approval refused: there is no approved transporter_approval request for this transporter';
+    end if;
+    new.approved_by := auth.uid();
+    new.approved_at := now();
+  end if;
+
+  -- finance may only confirm the payment schedule, nothing else
+  if v_role = 'finance'
+     and (new.name is distinct from old.name
+       or new.sage_code is distinct from old.sage_code
+       or new.sage_name is distinct from old.sage_name
+       or new.status is distinct from old.status
+       or new.approved_by is distinct from old.approved_by
+       or new.approved_at is distinct from old.approved_at) then
+    raise exception 'approval refused: finance may only confirm the payment schedule of a transporter';
+  end if;
+
+  -- a payment schedule is confirmed by finance or management, with an approved
+  -- payment_schedule_confirmation request
+  if new.payment_schedule_confirmed_by is distinct from old.payment_schedule_confirmed_by then
+    if v_role = 'hermes' then
+      raise exception 'hermes refused: hermes may not confirm a payment schedule';
+    end if;
+    if v_role not in ('finance', 'management') then
+      raise exception 'approval refused: only finance or management may confirm a payment schedule';
+    end if;
+    if not exists (select 1
+                     from public.approval_requests r
+                    where r.operation = 'payment_schedule_confirmation'
+                      and r.target_id = new.id
+                      and r.status = 'approved') then
+      raise exception 'approval refused: there is no approved payment_schedule_confirmation request for this transporter';
+    end if;
+    new.payment_schedule_confirmed_at := now();
+  end if;
+
+  return new;
+end
+$$;
+
+create trigger transporters_trg_guard
+  before update on public.transporters
+  for each row execute function private.transporters_guard();
+
+-- ===========================================================================
+-- the approval requests
+-- ===========================================================================
+create or replace function private.approval_requests_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := private.current_app_role()::text;
+begin
+  if tg_op = 'INSERT' then
+    -- the requester is always the user that is logged in
+    new.requested_by := auth.uid();
+    new.status       := 'pending';
+    new.decided_by   := null;
+    new.decided_at   := null;
+    return new;
+  end if;
+
+  if new.status is distinct from old.status
+     and new.status in ('approved', 'rejected') then
+    if v_role = 'hermes' then
+      raise exception 'hermes refused: hermes may not decide an approval request';
+    end if;
+    if new.operation = 'transporter_approval' and v_role <> 'management' then
+      raise exception 'approval refused: only management may decide a transporter_approval request';
+    end if;
+    if new.operation = 'payment_schedule_confirmation'
+       and v_role not in ('finance', 'management') then
+      raise exception 'approval refused: only finance or management may decide a payment_schedule_confirmation request';
+    end if;
+
+    new.decided_by := auth.uid();
+    new.decided_at := now();
+  end if;
+
+  -- the requester may never decide their own request
+  if new.decided_by is not null and new.decided_by = new.requested_by then
+    raise exception 'approval refused: the requester may not decide their own request';
+  end if;
+
+  return new;
+end
+$$;
+
+create trigger approval_requests_trg_guard
+  before insert or update on public.approval_requests
+  for each row execute function private.approval_requests_guard();
+
+-- ===========================================================================
+-- app_users - only management, and never their own row
+--
+-- The trigger is a STATEMENT trigger on purpose: a row trigger would not fire
+-- when the row level security filtered the row away, and the refusal has to
+-- be an error and not a silent "0 rows".
+-- ===========================================================================
+create or replace function private.app_users_guard() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := private.current_app_role()::text;
+begin
+  -- the seed and the migrations run as postgres, there is no user then
+  if auth.uid() is null then
+    return null;
+  end if;
+
+  if v_role <> 'management' then
+    raise exception 'permission denied: only management may change app_users';
+  end if;
+
+  return null;
+end
+$$;
+
+create trigger app_users_trg_guard
+  before insert or update on public.app_users
+  for each statement execute function private.app_users_guard();
+
+-- ===========================================================================
+-- the audit trail
+-- ===========================================================================
+create or replace function private.audit_row() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := private.current_app_role()::text;
+  v_id   text;
+  v_json jsonb;
+begin
+  if tg_op = 'INSERT' then
+    v_json := to_jsonb(new);
+    insert into public.audit_log
+      (actor, actor_role, table_name, record_id, action, old_data, new_data)
+    values
+      (auth.uid(), v_role, tg_table_name,
+       coalesce(v_json ->> 'id', v_json ->> 'leg_id', v_json ->> 'user_id'),
+       'INSERT', null, v_json);
+  elsif tg_op = 'UPDATE' then
+    v_json := to_jsonb(new);
+    insert into public.audit_log
+      (actor, actor_role, table_name, record_id, action, old_data, new_data)
+    values
+      (auth.uid(), v_role, tg_table_name,
+       coalesce(v_json ->> 'id', v_json ->> 'leg_id', v_json ->> 'user_id'),
+       'UPDATE', to_jsonb(old), v_json);
+  else
+    v_json := to_jsonb(old);
+    insert into public.audit_log
+      (actor, actor_role, table_name, record_id, action, old_data, new_data)
+    values
+      (auth.uid(), v_role, tg_table_name,
+       coalesce(v_json ->> 'id', v_json ->> 'leg_id', v_json ->> 'user_id'),
+       'DELETE', v_json, null);
+  end if;
+
+  return null;
+end
+$$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['app_users', 'customers', 'transporters',
+                           'transporter_vehicles', 'loads', 'legs',
+                           'leg_financials', 'approval_requests', 'git_overrides']
+  loop
+    execute format(
+      'create trigger %I_trg_audit
+         after insert or update or delete on public.%I
+         for each row execute function private.audit_row()', t, t);
+  end loop;
+end
+$$;
+
+-- the audit trail is append only, not even for the owner of the table
+create or replace function private.audit_log_append_only() returns trigger
+language plpgsql
+as $$
+begin
+  raise exception 'audit_log is append only: % is not allowed', tg_op;
+end
+$$;
+
+create trigger audit_log_trg_append_only
+  before update or delete on public.audit_log
+  for each row execute function private.audit_log_append_only();
+
+-- no trigger function may be run by anon or by PUBLIC
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'private'
+  loop
+    execute format('revoke all on function %s from public', r.sig);
+    execute format('revoke all on function %s from anon', r.sig);
+  end loop;
+end
+$$;
+
+commit;

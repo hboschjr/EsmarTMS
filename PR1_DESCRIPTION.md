@@ -219,6 +219,11 @@ and exits non-zero unless `passed == planned` and `failed == 0`.
 
 ## The test results
 
+The suite has **199** tests today (after the review round 2). The two runs
+below are the historical records of the round-1 suite (144 tests) and they are
+kept exactly as they were written - the round-1 and round-2 runs are in
+"Review round 1 fixes" and "Review round 2 fixes" below.
+
 Before the migrations (`docs/test-run-before.txt`): planned 144, passed 5,
 failed 139.
 
@@ -361,3 +366,125 @@ Still open (next round, nothing was changed for them here):
 The new cross-locking (the load FOR UPDATE, then the vehicle FOR SHARE) can
 deadlock with a concurrent change of the vehicle cover. PostgreSQL aborts one
 of the two transactions, so it fails closed.
+
+## Review round 2 fixes (Dennis, 21 Nov 2026)
+
+Dennis reviewed the PR head `e70833c` on 21 Nov 2026 (his 15e/15h pass of the
+round-1 result) and found 3 new must-fixes and a list of should-fixes. All 3
+must-fixes are fixed here, and 6 of the should-fixes came with them.
+
+Four commits, in this order:
+
+* `b5e1f3e` - the failing tests first. 31 new assertions: the 26 `R2-*`
+  assertions (all of them red on the schema of `e70833c`), 4 `setup (R2)`
+  lines and the strengthened `R1-8` assertion (that one is green before and
+  after - it only proves that the race really failed closed).
+* `abe3f6d` - the fixes. Only `supabase/migrations/` and the after-run record
+  changed. No test was changed.
+* `d1fe30e` - a test fix: the actor of the R1-2 test was wrong (see below).
+  The assertion itself is unchanged.
+* `5b2313a` - a follow-up fix: finance may never change the payment schedule
+  and the state dependent condition is gone.
+
+Before the fix (`docs/test-run-r2-before.txt`):
+
+```
+SUMMARY: planned=199 passed=173 failed=26
+RESULT: FAIL
+```
+
+After the fix (`docs/test-run-r2-after.txt`):
+
+```
+SUMMARY: planned=199 passed=199 failed=0
+RESULT: PASS
+```
+
+The after-run was repeated 3 times and was green every time.
+
+### The 3 must-fixes and Herman's rule
+
+| # | Must-fix | Root cause (15q) | Fix | Test(s) |
+| --- | --- | --- | --- | --- |
+| 1 | A policy number that holds nothing but a tab, a newline, a CRLF or a no-break space still passed the "missing policy" check, so the vehicle was accepted and the assignment to the leg went through. | `private.git_check_leg` decided that a policy number was missing with `btrim()`, and `btrim()` strips the spaces only - every other whitespace character survived it. | `private.git_check_leg` strips the whole Unicode whitespace class (`[[:space:]]` plus U+00A0, U+1680, U+2000-200B, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF). A policy number that is empty after that strip is a missing policy number and the GIT block fails closed. | `R2-1` x7 (tab, newline, CRLF, no-break space, em space, ideographic space, zero width no-break space) |
+| 2 | `NaN` was accepted as a number and PostgreSQL ranks `NaN` above every number, so "load value > cover" was FALSE for it: a vehicle with a NaN cover took a 99 999 999 ZAR load, and a NaN money row made the margin of a leg NaN. `Infinity` was accepted as well. | The money and cover columns carried no CHECK constraint at all. | CHECK constraints on `loads.load_value_zar`, `transporter_vehicles.git_cover_limit_zar`, `leg_financials.customer_rate_share` and `leg_financials.transporter_cost` (not null, not negative, not NaN, not Infinity) and on `leg_financials.usd_zar_rate` (greater than zero, not NaN, not Infinity) - `x < 'Infinity'` is FALSE for a NaN, so the check refuses a NaN too. `private.git_check_leg` fails closed on a cover that is not a finite number. | `R2-2` x6 (5 columns + Dennis's repro: a vehicle with a NaN cover may not take a 99 999 999 ZAR load) |
+| 3 | The requester of an approval request could do the final step of their own request: the requester of a `transporter_approval` request could set the transporter to `approved` and `approved_by` was stamped with the requester. The same gap was in the confirmation of the payment schedule. | The approval branch of `private.transporters_guard` accepted ANY approved request for the transporter and stamped `approved_by = auth.uid()` - it never compared the requester with the caller. | Both `exists` checks now require `r.requested_by <> auth.uid()` and `r.decided_by = auth.uid()`: the requester may never do the final step, the decider of the request does it and is the approver. | `R2-3` x3 (the requester may not approve, the requester may not confirm, the decider may and is the approver) |
+| H | The money columns accepted a negative amount. This was a round-1 should-fix that waited for Herman. | Herman ruled on 21 Nov 2026 at 20:44 SAST: no negative money amounts for now (credit notes are not in scope yet), so the columns carried no lower bound. | The CHECK constraints of row 2 now hold `>= 0` on the four amount/cover columns and `> 0` on `usd_zar_rate`; zero is still allowed. **This should-fix is CLOSED.** | `R2-3` x5 (one per column: the negative is refused and zero is still accepted) |
+
+A note on the names: the negative amount tests in `tests/03_money.sql` carry the
+prefix `R2-3:` as well, but they are Herman's rule, not Dennis's must-fix 3.
+Dennis's must-fix 3 (the requester rule) is the `R2-3:` block in
+`tests/05_approvals_hermes.sql`. The two blocks have the same prefix and sit
+in different files.
+
+### The R1-2 test actor (d1fe30e)
+
+Dennis's should-fix "finance may not change the payment schedule" collided with
+the R1-2 test: that test changed the payment schedule while logged in as
+finance, so it proved the state dependent rule (finance may not change an
+UNconfirmed schedule but may change a confirmed one). In the business
+administration (or management) SETS the payment schedule and finance only
+CONFIRMS it, so the actor of the test was wrong - the rule that the test
+checks (a change clears the confirmation) is right.
+
+In `d1fe30e` the change of the payment schedule in
+`tests/05_approvals_hermes.sql` runs as administration (a `tap.logout()` /
+`tap.login()` around the change, back to finance afterwards) and the
+confirmation setup stays finance. The assertion is unchanged. The RLS and the
+guards let administration update `transporters.payment_schedule`, so the
+management fallback was not needed.
+
+The state dependent condition itself was then removed in `5b2313a`: finance may
+never change `transporters.payment_schedule` and never change
+`transporters.id` - not even on a transporter whose schedule has not been
+confirmed yet. A changed schedule still clears the confirmation, whoever
+changes it (administration or management).
+
+### Should-fix
+
+Done in this round:
+
+* finance may never change `transporters.payment_schedule` and never change
+  `transporters.id` (`R2-S` x2);
+* `locked_by` is forced to `auth.uid()` when a money row is locked - the client
+  may not name somebody else (`R2-S` x2, finance and management);
+* the reason of a GIT override holds at least 10 characters that are not
+  whitespace - a reason of 10 newlines is refused (`R2-S` x1);
+* the lock-order comment above `private.git_lock_leg` is corrected: the locks
+  are NOT always taken in the same order (the vehicle-edit path locks the
+  vehicle first and the load second), the opposite order can deadlock and it
+  fails closed;
+* the README test count (144 -> 199);
+* `tests/concurrency.sh` R1-8 asserts the outcome of every session too -
+  exactly one of the two race statements is refused with a GIT error and the
+  other one succeeds.
+
+Still open (next round, nothing was changed for them here):
+
+* the GIT re-check skips delivered and cancelled loads;
+* an approval request can be reset approved -> pending and keeps its old
+  `decided_by`;
+* a load can go draft -> delivered with 0 legs (the status transitions are not
+  checked);
+* the operations unlock attempt fails as a silent 0-row update - the front end
+  must check the affected row count;
+* the GIT "expired" test uses `current_date` (UTC) and not the SAST date;
+* the default privileges for future tables of `public` and for future
+  functions of `private`;
+* `git_overrides.created_by` / `created_at` and `loads.created_by` are still
+  trusted from the client;
+* an approved request can be reused;
+* the owner of `audit_log` can still TRUNCATE it;
+* the migration gap: the PR text says "no unprotected moment", but the RLS is
+  enabled in a later migration than the CREATE TABLE;
+* Hermes reads the base tables until PR6;
+* `legs.status` has no check constraint;
+* the stub makes `authenticated` a member of `anon`.
+
+### Herman's decision - the negative money rule is closed
+
+Herman decided on 21 Nov 2026 at 20:44 SAST: no negative money amounts for
+now. The round-1 should-fix "the money columns accept negatives (this needs
+Herman: credit notes?)" is therefore **closed** - the four amount/cover columns
+now have `>= 0` and `usd_zar_rate` has `> 0` (see the table above). Credit
+notes, if they come, will be a separate decision.

@@ -100,14 +100,16 @@ begin
     from public.transporter_vehicles v
    where v.id = p_vehicle_id;
 
-  -- a policy number that is empty or that holds nothing but whitespace is a
-  -- policy number that is missing - the GIT check fails closed.  btrim() strips
-  -- the spaces only, so every other whitespace character (a tab, a newline, a
-  -- CRLF, a no-break space, an em space, an ideographic space, a zero width
-  -- no-break space) has to be stripped as well.
-  if regexp_replace(coalesce(v_policy, ''),
-                    U&'[[:space:]\00a0\1680\2000-\200b\2028\2029\202f\205f\3000\feff]',
-                    '', 'g') = ''
+  -- a policy number that holds no letter and no digit is a policy number that
+  -- is missing - the GIT check fails closed.  That covers the empty policy
+  -- number, the whitespace (a tab, a newline, a CRLF, a no-break space, an em
+  -- space, an ideographic space, a zero width no-break space), the invisible
+  -- characters that are no whitespace at all (U+0085, U+200B, U+FEFF, U+2060,
+  -- U+180E, U+200C, U+200D, U+00AD) and the punctuation ('---', '.').
+  -- [[:alnum:]] matches every letter and every digit of the database locale,
+  -- so a policy number of Cyrillic letters or of Arabic-Indic digits is a
+  -- policy number.
+  if coalesce(v_policy, '') !~ '[[:alnum:]]'
      or v_cover is null
      or v_expiry is null then
     raise exception 'GIT: missing policy';
@@ -440,7 +442,8 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_role text := private.current_app_role()::text;
+  v_role       text := private.current_app_role()::text;
+  v_request_id uuid;
 begin
   if tg_op = 'INSERT' then
     -- a transporter is never born approved: the approval comes from an
@@ -467,23 +470,40 @@ begin
     end if;
     -- the request that carries the approval has to be a request of somebody
     -- else, and the decider of that request is the one that does the final
-    -- step: the requester may never approve their own request
-    if not exists (select 1
-                     from public.approval_requests r
-                    where r.operation = 'transporter_approval'
-                      and r.target_id = new.id
-                      and r.status = 'approved'
-                      and r.requested_by <> auth.uid()
-                      and r.decided_by = auth.uid()) then
+    -- step: the requester may never approve their own request.  An approval
+    -- request is SINGLE USE: a request that has already carried an approval
+    -- is consumed and may never carry a second one.
+    select r.id into v_request_id
+      from public.approval_requests r
+     where r.operation = 'transporter_approval'
+       and r.target_id = new.id
+       and r.status = 'approved'
+       and r.consumed_at is null
+       and r.requested_by <> auth.uid()
+       and r.decided_by = auth.uid()
+     order by r.decided_at, r.id
+     limit 1;
+
+    if v_request_id is null then
       raise exception 'approval refused: there is no approved transporter_approval request for this transporter that was decided by another user';
     end if;
     -- the approver is the user that approves, never the client
     new.approved_by := auth.uid();
     new.approved_at := now();
+    -- the request is consumed in the same transaction as the approval: it may
+    -- never carry a second one
+    perform private.consume_approval_request(v_request_id);
   elsif new.approved_by is distinct from old.approved_by
      or new.approved_at is distinct from old.approved_at then
     -- outside the approval branch the client may not name an approver
     raise exception 'approval refused: the approver belongs to the approval branch';
+  end if;
+
+  -- a transporter that leaves the approved state carries no approver any more:
+  -- the approval belongs to the state that was approved
+  if new.status is distinct from old.status and new.status <> 'approved' then
+    new.approved_by := null;
+    new.approved_at := null;
   end if;
 
   -- finance may only confirm the payment schedule, nothing else
@@ -514,19 +534,29 @@ begin
     end if;
     -- the request that carries the confirmation has to be a request of
     -- somebody else, and the decider of that request is the one that does the
-    -- final step: the requester may never confirm their own request
-    if not exists (select 1
-                     from public.approval_requests r
-                    where r.operation = 'payment_schedule_confirmation'
-                      and r.target_id = new.id
-                      and r.status = 'approved'
-                      and r.requested_by <> auth.uid()
-                      and r.decided_by = auth.uid()) then
+    -- final step: the requester may never confirm their own request.  An
+    -- approval request is SINGLE USE: a request that has already carried a
+    -- confirmation is consumed and may never carry a second one.
+    select r.id into v_request_id
+      from public.approval_requests r
+     where r.operation = 'payment_schedule_confirmation'
+       and r.target_id = new.id
+       and r.status = 'approved'
+       and r.consumed_at is null
+       and r.requested_by <> auth.uid()
+       and r.decided_by = auth.uid()
+     order by r.decided_at, r.id
+     limit 1;
+
+    if v_request_id is null then
       raise exception 'approval refused: there is no approved payment_schedule_confirmation request for this transporter that was decided by another user';
     end if;
     -- the confirmer is the user that confirms, never the client
     new.payment_schedule_confirmed_by := auth.uid();
     new.payment_schedule_confirmed_at := now();
+    -- the request is consumed in the same transaction as the confirmation: it
+    -- may never carry a second one
+    perform private.consume_approval_request(v_request_id);
   elsif new.payment_schedule_confirmed_at is distinct from old.payment_schedule_confirmed_at then
     -- outside the confirmation branch the client may not confirm anything
     raise exception 'approval refused: the confirmer belongs to the confirmation branch';
@@ -548,6 +578,44 @@ create trigger transporters_trg_guard
   for each row execute function private.transporters_guard();
 
 -- ===========================================================================
+-- the consumption of an approval request - an approval request is SINGLE USE
+--
+-- The final step (the approval of a transporter, the confirmation of a payment
+-- schedule) consumes the request that carries it, in the same transaction as
+-- the final step itself.  A consumed request may never carry a second
+-- approval: an approval belongs to the state of the transporter at the moment
+-- of the decision.
+--
+-- The consumption fields of a request belong to this function - the guard of
+-- the approval requests refuses every other write of them.  The marker in the
+-- schema private is the proof for that guard that the write comes from the
+-- final step: the schema private has no grants for the application roles, so
+-- a client can neither write the marker nor reach it.
+-- ===========================================================================
+create or replace function private.consume_approval_request(p_request_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- the marker tells the guard of the approval requests that this write comes
+  -- from the final step and not from a client
+  insert into private.approval_consumption_writes (request_id)
+  values (p_request_id)
+  on conflict (request_id) do nothing;
+
+  update public.approval_requests
+     set consumed_at = now(),
+         consumed_by = auth.uid()
+   where id = p_request_id
+     and consumed_at is null;
+
+  delete from private.approval_consumption_writes where request_id = p_request_id;
+end
+$$;
+
+-- ===========================================================================
 -- the approval requests
 -- ===========================================================================
 create or replace function private.approval_requests_guard() returns trigger
@@ -564,6 +632,9 @@ begin
     new.status       := 'pending';
     new.decided_by   := null;
     new.decided_at   := null;
+    -- a request is born unconsumed: only the final step may consume it
+    new.consumed_at  := null;
+    new.consumed_by  := null;
     return new;
   end if;
 
@@ -609,6 +680,19 @@ begin
     raise exception 'approval refused: the requester may not decide their own request';
   end if;
 
+  -- the consumption fields belong to the final step: the client may not write
+  -- them.  private.consume_approval_request() writes them and leaves its
+  -- marker in the schema private while it does - the marker is the proof that
+  -- the write comes from the database and not from a client.
+  if new.consumed_at is distinct from old.consumed_at
+     or new.consumed_by is distinct from old.consumed_by then
+    if not exists (select 1
+                     from private.approval_consumption_writes w
+                    where w.request_id = new.id) then
+      raise exception 'approval refused: the consumption of an approval request belongs to the final step';
+    end if;
+  end if;
+
   return new;
 end
 $$;
@@ -649,6 +733,12 @@ begin
      and (new.locked_at is distinct from old.locked_at
           or new.locked_by is distinct from old.locked_by) then
     new.locked_by := coalesce(auth.uid(), new.locked_by);
+  end if;
+
+  -- a row that is not locked carries no locker: locked_by belongs to the lock,
+  -- so a client that writes locked_by without a lock loses the value
+  if new.locked_at is null then
+    new.locked_by := null;
   end if;
 
   return new;

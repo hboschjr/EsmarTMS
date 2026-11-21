@@ -141,6 +141,13 @@ create table public.approval_requests (
   decided_by   uuid null,
   decided_at   timestamptz null,
   note         text null,
+  -- an approval request is SINGLE USE: the final step (the approval of the
+  -- transporter or the confirmation of the payment schedule) marks the request
+  -- as consumed in the same transaction, and a consumed request may never
+  -- carry a second approval.  The consumption belongs to the final step: only
+  -- the database writes these two fields, never the client.
+  consumed_at  timestamptz null,
+  consumed_by  uuid null,
   -- the requester may never decide their own request
   constraint approval_requests_not_self_decided
     check (decided_by is null or decided_by <> requested_by)
@@ -162,6 +169,13 @@ create table public.git_overrides (
     length(regexp_replace(reason,
                           U&'[[:space:]\00a0\1680\2000-\200b\2028\2029\202f\205f\3000\feff]',
                           '', 'g')) >= 10
+  ),
+  -- the reason has to hold at least one letter or one digit: ten NEXT LINEs
+  -- (U+0085), ten zero width spaces or ten dashes are no reason at all - and
+  -- [[:alnum:]] matches the letters and the digits of the database locale
+  -- (Cyrillic and Arabic-Indic included)
+  constraint git_overrides_reason_alnum_check check (
+    reason ~ '[[:alnum:]]'
   )
 );
 
@@ -187,6 +201,22 @@ create table public.audit_log (
 create table private.loadcon_counters (
   yymm    text primary key,
   last_no int not null default 0
+);
+
+-- ---------------------------------------------------------------------------
+-- the marker of a consumption write
+--
+-- An approval request is single use and only the final step (the approval of
+-- a transporter, the confirmation of a payment schedule) may consume it.  The
+-- marker is written by private.consume_approval_request() while it writes the
+-- consumption and it is the proof for the guard of the approval requests that
+-- the write of the consumption comes from the database and not from a client.
+--
+-- The schema private has no grants for the application roles, so a client can
+-- neither read nor write this table.
+-- ---------------------------------------------------------------------------
+create table private.approval_consumption_writes (
+  request_id uuid primary key
 );
 
 -- ---------------------------------------------------------------------------

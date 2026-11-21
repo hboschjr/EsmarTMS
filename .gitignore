@@ -1,0 +1,15 @@
+# Editors / OS noise
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Logs and scratch output (the test run reports in docs/ ARE committed)
+*.log
+tmp/

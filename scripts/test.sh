@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# scripts/test.sh - PR1 database test runner
+#
+#   1. drops and recreates the database `tms_test`
+#   2. applies the LOCAL ONLY supabase stub (supabase/local/00_supabase_stub.sql)
+#   3. applies every migration in supabase/migrations/*.sql in filename order
+#   4. runs every tests/[0-9]*.sql file (each file runs in its own transaction)
+#   5. runs tests/concurrency.sh
+#
+# Every test file declares its planned number of assertions in its first line:
+#   -- plan: 12
+# The runner counts the result lines that start with "ok " and "not ok ".  Any
+# planned test that did not print a result counts as failed.
+#
+# Output ends with
+#   SUMMARY: planned=X passed=Y failed=Z
+# and the script exits 1 unless passed == planned and failed == 0.
+#
+# Usage:  scripts/test.sh        (run from anywhere; it cd's to the repo root)
+# ---------------------------------------------------------------------------
+set -u
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+PGHOST="${PGHOST:-/tmp}"
+PGPORT="${PGPORT:-54329}"
+PGUSER="${PGUSER:-postgres}"
+PGDATABASE="${PGDATABASE:-tms_test}"
+
+export PGHOST PGPORT PGUSER PGDATABASE
+
+PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=0 -q -X)
+
+echo "== PR1 test runner =="
+echo "repo:      $REPO_ROOT"
+echo "database:  $PGDATABASE @ $PGHOST:$PGPORT (user $PGUSER)"
+
+# --- 1. fresh database ------------------------------------------------------
+echo
+echo "-- recreating database $PGDATABASE"
+dropdb --if-exists --force -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$PGDATABASE" >/dev/null 2>&1
+if ! createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$PGDATABASE"; then
+  echo "RESULT: FAIL (cannot create database $PGDATABASE)"
+  exit 1
+fi
+
+# --- 2. local only supabase stub -------------------------------------------
+echo
+echo "-- applying supabase/local/00_supabase_stub.sql"
+"${PSQL[@]}" -d "$PGDATABASE" -f supabase/local/00_supabase_stub.sql
+
+# --- 3. migrations ----------------------------------------------------------
+echo
+echo "-- applying migrations from supabase/migrations/"
+shopt -s nullglob
+# bash expands the glob in alphabetical (filename) order
+migrations=( supabase/migrations/*.sql )
+if [ ${#migrations[@]} -eq 0 ]; then
+  echo "   (no migrations yet)"
+else
+  for m in "${migrations[@]}"; do
+    echo "-- migration: $m"
+    "${PSQL[@]}" -d "$PGDATABASE" -f "$m"
+  done
+fi
+
+# --- 4. test files ----------------------------------------------------------
+total_planned=0
+total_ok=0
+total_failed=0
+
+echo
+echo "-- running test files"
+for f in tests/[0-9]*.sql; do
+  [ -e "$f" ] || continue
+  plan="$(head -n 1 "$f" | sed -n 's/^--[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\).*/\1/p')"
+  [ -n "$plan" ] || plan=0
+  echo
+  echo "-- test file: $f (plan $plan)"
+  out="$("${PSQL[@]}" -At -d "$PGDATABASE" -f "$f" 2>&1)"
+  printf '%s\n' "$out"
+  ok="$(printf '%s\n' "$out" | grep -c '^ok ' || true)"
+  nok="$(printf '%s\n' "$out" | grep -c '^not ok ' || true)"
+  got=$((ok + nok))
+  missing=0
+  if [ "$got" -lt "$plan" ]; then
+    missing=$((plan - got))
+  fi
+  total_planned=$((total_planned + plan))
+  total_ok=$((total_ok + ok))
+  total_failed=$((total_failed + nok + missing))
+  echo "--   ok=$ok notok=$nok missing=$missing"
+done
+
+# --- 5. concurrency ---------------------------------------------------------
+echo
+echo "-- running tests/concurrency.sh (planned 1)"
+cout="$(bash tests/concurrency.sh 2>&1)"
+printf '%s\n' "$cout"
+cok="$(printf '%s\n' "$cout" | grep -c '^ok ' || true)"
+cnok="$(printf '%s\n' "$cout" | grep -c '^not ok ' || true)"
+cgot=$((cok + cnok))
+cmissing=0
+if [ "$cgot" -lt 1 ]; then
+  cmissing=1
+fi
+total_planned=$((total_planned + 1))
+total_ok=$((total_ok + cok))
+total_failed=$((total_failed + cnok + cmissing))
+
+# --- summary ----------------------------------------------------------------
+echo
+echo "SUMMARY: planned=$total_planned passed=$total_ok failed=$total_failed"
+if [ "$total_ok" -eq "$total_planned" ] && [ "$total_failed" -eq 0 ]; then
+  echo "RESULT: PASS"
+  exit 0
+fi
+echo "RESULT: FAIL"
+exit 1

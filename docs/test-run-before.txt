@@ -1,0 +1,212 @@
+== PR1 test runner ==
+repo:      /workspace/bots/tommy/tms-repo
+database:  tms_test @ /tmp:54329 (user postgres)
+
+-- recreating database tms_test
+
+-- applying supabase/local/00_supabase_stub.sql
+
+-- applying migrations from supabase/migrations/
+   (no migrations yet)
+
+-- running test files
+
+-- test file: tests/01_roles.sql (plan 15)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - finance can read customers [error: relation "public.customers" does not exist]
+not ok - finance can read transporters [error: relation "public.transporters" does not exist]
+not ok - finance can read transporter_vehicles [error: relation "public.transporter_vehicles" does not exist]
+not ok - administration can read customers [error: relation "public.customers" does not exist]
+not ok - administration can read loads [error: relation "public.loads" does not exist]
+not ok - operations can read loads [error: relation "public.loads" does not exist]
+not ok - operations can read legs [error: relation "public.legs" does not exist]
+not ok - management can read loads [error: relation "public.loads" does not exist]
+not ok - hermes can read loads [error: relation "public.loads" does not exist]
+not ok - administration cannot insert loads [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - operations cannot insert customers [the statement failed because the object does not exist yet: relation "public.customers" does not exist]
+not ok - a user cannot change their own role in app_users [the statement failed because the object does not exist yet: relation "public.app_users" does not exist]
+not ok - a non-management user cannot change app_users [the statement failed because the object does not exist yet: relation "public.app_users" does not exist]
+not ok - management can change the role of another user in app_users [error: relation "public.app_users" does not exist]
+not ok - a user can read their own app_users row [error: relation "public.app_users" does not exist]
+--   ok=0 notok=15 missing=0
+
+-- test file: tests/02_default_deny.sql (plan 12)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - every table in schema public has RLS enabled [expected true, got false]
+not ok - no policy uses "true" or only checks that auth.uid() is not null [error: column p.qual does not exist]
+not ok - anon has no table privileges in schema public [expected true, got false]
+not ok - the no-row user sees zero rows in every public table and view [expected true, got false]
+not ok - the no-row user cannot insert into loads [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - the no-row user cannot insert into customers [the statement failed because the object does not exist yet: relation "public.customers" does not exist]
+not ok - a no-row user whose jwt claims claim management still sees zero rows [expected true, got false]
+not ok - the customer user sees zero rows in every public table and view [expected true, got false]
+not ok - the transporter user sees zero rows in every public table and view [expected true, got false]
+not ok - the customer user cannot insert into loads [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - the transporter user cannot insert into customers [the statement failed because the object does not exist yet: relation "public.customers" does not exist]
+not ok - no DELETE grant exists on the business tables [expected true, got false]
+--   ok=0 notok=12 missing=0
+
+-- test file: tests/03_money.sql (plan 25)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - finance reads all leg_financials rows [error: relation "public.leg_financials" does not exist]
+not ok - finance sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins [error: relation "public.leg_margins" does not exist]
+not ok - management reads all leg_financials rows [error: relation "public.leg_financials" does not exist]
+not ok - management sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins [error: relation "public.leg_margins" does not exist]
+not ok - operations reads only the leg_financials rows it entered [error: relation "public.leg_financials" does not exist]
+not ok - operations gets zero rows from the leg_margins view [error: relation "public.leg_margins" does not exist]
+not ok - administration sees zero rows in leg_financials [error: relation "public.leg_financials" does not exist]
+not ok - administration gets zero rows from the leg_margins view [error: relation "public.leg_margins" does not exist]
+not ok - hermes sees zero rows in leg_financials [error: relation "public.leg_financials" does not exist]
+not ok - hermes gets zero rows from the leg_margins view [error: relation "public.leg_margins" does not exist]
+not ok - hermes cannot insert into leg_financials [the statement failed because the object does not exist yet: relation "public.leg_financials" does not exist]
+not ok - operations cannot update a leg_financials row it did not enter [the statement failed because the object does not exist yet: public.leg_financials does not exist]
+not ok - operations can update a leg_financials row it entered before the row is locked [error: relation "public.leg_financials" does not exist]
+not ok - operations cannot set locked_at on a leg_financials row [the statement failed because the object does not exist yet: relation "public.leg_financials" does not exist]
+not ok - finance can lock a leg_financials row (locked_at and locked_by are set) [error: relation "public.leg_financials" does not exist]
+not ok - finance can update the locked leg_financials row [error: relation "public.leg_financials" does not exist]
+not ok - operations cannot update a leg_financials row after it is locked [the statement failed because the object does not exist yet: public.leg_financials does not exist]
+not ok - the finance update after the lock is written to audit_log [error: relation "public.audit_log" does not exist]
+not ok - a customer_currency of BWP is refused [the statement failed because the object does not exist yet: relation "public.leg_financials" does not exist]
+not ok - a cost_currency of BWP is refused [the statement failed because the object does not exist yet: relation "public.leg_financials" does not exist]
+not ok - a USD amount without usd_zar_rate and rate_date is refused [the statement failed because the object does not exist yet: relation "public.leg_financials" does not exist]
+not ok - loads and legs have no rate/cost/margin/price/amount column [error: relation "public.loads" does not exist]
+not ok - no column of the money tables is a float/real/double precision [error: relation "public.leg_financials" does not exist]
+not ok - no column of the public tables and views is a float/real/double precision [expected true, got false]
+not ok - the leg_financials money columns are of the numeric type [error: relation "public.leg_financials" does not exist]
+--   ok=0 notok=25 missing=0
+
+-- test file: tests/04_audit.sql (plan 10)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - setup: operations inserted a load (the audited insert) [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - setup: operations changed the rate on its own leg_financials row (the audited update) [the statement failed because the object does not exist yet: relation "public.leg_financials" does not exist]
+not ok - operations cannot read audit_log [error: relation "public.audit_log" does not exist]
+not ok - a direct insert into audit_log by the authenticated role is refused [the statement failed because the object does not exist yet: relation "public.audit_log" does not exist]
+not ok - the insert wrote an audit_log row with the right actor and actor_role [error: relation "public.audit_log" does not exist]
+not ok - the update wrote an audit_log row with the right actor and actor_role [error: relation "public.audit_log" does not exist]
+not ok - the update audit_log row records the new rate in new_data [error: relation "public.audit_log" does not exist]
+not ok - audit_log rows cannot be updated (refused even as postgres) [the statement failed because the object does not exist yet: relation "public.audit_log" does not exist]
+not ok - audit_log rows cannot be deleted (refused even as postgres) [the statement failed because the object does not exist yet: relation "public.audit_log" does not exist]
+not ok - management can read audit_log [error: relation "public.audit_log" does not exist]
+--   ok=0 notok=10 missing=0
+
+-- test file: tests/05_approvals_hermes.sql (plan 21)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - setup: created the app_users, transporter, load, leg and money row this file works with [the statement failed because the object does not exist yet: relation "public.app_users" does not exist]
+not ok - setup: management user 1 raised the five approval requests [the statement failed because the object does not exist yet: relation "public.approval_requests" does not exist]
+not ok - the requester cannot approve their own approval request [the statement failed because the object does not exist yet: relation "public.approval_requests" does not exist]
+not ok - hermes cannot decide an approval request [the statement failed because the object does not exist yet: relation "public.approval_requests" does not exist]
+not ok - administration cannot approve a transporter_approval request [the statement failed because the object does not exist yet: relation "public.approval_requests" does not exist]
+not ok - management (a different management user) can approve a transporter_approval request [error: relation "public.approval_requests" does not exist]
+not ok - management can set the transporter to approved once its request is approved [error: relation "public.transporters" does not exist]
+not ok - a transporter cannot become approved without an approved transporter_approval request [the statement failed because the object does not exist yet: relation "public.transporters" does not exist]
+not ok - hermes cannot set the transporter status to approved [the statement failed because the object does not exist yet: relation "public.transporters" does not exist]
+not ok - hermes cannot decide a payment_schedule_confirmation request [the statement failed because the object does not exist yet: relation "public.approval_requests" does not exist]
+not ok - operations cannot decide a payment_schedule_confirmation request [the statement failed because the object does not exist yet: relation "public.approval_requests" does not exist]
+not ok - finance can decide a payment_schedule_confirmation request [error: relation "public.approval_requests" does not exist]
+not ok - finance cannot confirm the payment schedule without an approved payment_schedule_confirmation request [the statement failed because the object does not exist yet: relation "public.transporters" does not exist]
+not ok - finance can confirm the payment schedule when an approved payment_schedule_confirmation request exists [error: relation "public.transporters" does not exist]
+not ok - hermes cannot confirm the payment schedule [the statement failed because the object does not exist yet: relation "public.transporters" does not exist]
+not ok - hermes can create an approval request and requested_by is forced to auth.uid() [error: relation "public.approval_requests" does not exist]
+not ok - hermes cannot update loads [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - hermes cannot update legs (assignments) [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - hermes cannot set the loadcon [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - hermes cannot read leg_financials [error: relation "public.leg_financials" does not exist]
+not ok - hermes cannot read the leg_margins view [error: relation "public.leg_margins" does not exist]
+--   ok=0 notok=21 missing=0
+
+-- test file: tests/06_loadcon.sql (plan 12)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - setup: created the customer and the load this file works with [the statement failed because the object does not exist yet: relation "public.customers" does not exist]
+not ok - a generated loadcon matches the format LC-YYMM-NNNN [error: relation "public.loads" does not exist]
+not ok - a generated loadcon matches the format ML-YYMM-NNNN [error: relation "public.loads" does not exist]
+not ok - LC and ML share one running number per month [error: relation "public.loads" does not exist]
+not ok - a loadcon supplied by the user on insert is refused [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - the loadcon can never be updated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - the load kind can never be updated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - deleting a load is refused [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a cancelled load keeps its number and the next load gets a higher number [error: relation "public.loads" does not exist]
+not ok - private.loadcon_yymm uses Africa/Johannesburg time (2026-11-30 22:30+00 is 2612) [error: schema "private" does not exist]
+not ok - setup: the loadcon counter of the current month is set to 9999 [error: relation "public.loadcon_counters" does not exist]
+not ok - an insert fails when the monthly loadcon counter is at 9999 [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+--   ok=0 notok=12 missing=0
+
+-- test file: tests/07_legs_activation.sql (plan 14)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - setup: created the eleven loads and the legs this file works with [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - setup: activated the LC the second leg test works on [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - an LC with 0 legs cannot be activated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - an LC with 2 legs cannot be activated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - an ML with 1 leg cannot be activated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - an ML with 2 legs can be activated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - the ML with 2 legs is active after the activation [error: relation "public.loads" does not exist]
+not ok - an LC with 1 leg can be activated [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - the LC with 1 leg is active after the activation [error: relation "public.loads" does not exist]
+not ok - a draft ML may save its first leg [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - inserting a 2nd leg on an ACTIVE LC is refused [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - a duplicate (load_id, seq) is refused [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - a vehicle of another transporter is refused on a leg [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - related_load_id can link a load to another load [error: relation "public.loads" does not exist]
+--   ok=0 notok=14 missing=0
+
+-- test file: tests/08_git.sql (plan 21)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - setup: created the two dedicated GIT test vehicles [the statement failed because the object does not exist yet: relation "public.transporter_vehicles" does not exist]
+not ok - setup: created the loads and the legs of the edit tests and of the override tests [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - an expired GIT policy blocks the assignment [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a GIT expiry before the leg delivery date blocks it [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a load value above the cover limit blocks it [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a missing load value blocks it [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a vehicle without a GIT policy number blocks the assignment [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a vehicle without a GIT expiry date blocks the assignment [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a vehicle without a GIT cover limit blocks the assignment [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - a valid assignment passes [error: relation "public.loads" does not exist]
+not ok - raising loads.load_value_zar above the GIT cover is blocked [the statement failed because the object does not exist yet: relation "public.loads" does not exist]
+not ok - moving legs.delivery_date past the GIT expiry is blocked [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - lowering transporter_vehicles.git_cover_limit_zar below the load value is blocked [the statement failed because the object does not exist yet: relation "public.transporter_vehicles" does not exist]
+not ok - moving transporter_vehicles.git_expiry earlier is blocked [the statement failed because the object does not exist yet: relation "public.transporter_vehicles" does not exist]
+not ok - the assignment is blocked while the load value is above the cover [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - a non-management user cannot insert a git_override [the statement failed because the object does not exist yet: relation "public.git_overrides" does not exist]
+not ok - a git_override with a blank reason is refused [the statement failed because the object does not exist yet: relation "public.git_overrides" does not exist]
+not ok - a git_override with a too short reason is refused [the statement failed because the object does not exist yet: relation "public.git_overrides" does not exist]
+not ok - management can insert a git_override with a proper reason [the statement failed because the object does not exist yet: relation "public.git_overrides" does not exist]
+not ok - a management override lets the blocked assignment through [the statement failed because the object does not exist yet: relation "public.legs" does not exist]
+not ok - the management override appears in audit_log [error: relation "public.audit_log" does not exist]
+--   ok=0 notok=21 missing=0
+
+-- running tests/concurrency.sh (planned 1)
+not ok - concurrent creation issues 100 unique loadcons (created=0 distinct=0 expected=100)
+
+SUMMARY: planned=131 passed=0 failed=131
+RESULT: FAIL

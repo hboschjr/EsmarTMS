@@ -164,10 +164,12 @@ create table public.git_overrides (
   created_at timestamptz not null default now(),
   -- a reason is a reason and not a blank: at least 10 characters that are not
   -- whitespace.  btrim() strips the spaces only, so a reason of 10 newlines
-  -- would pass - every whitespace character is stripped here.
+  -- would pass - every whitespace character is stripped here.  U+0085 (NEXT
+  -- LINE) is a whitespace character too and [[:space:]] does not match it
+  -- under C and C.UTF-8, so it is on the list of its own.
   constraint git_overrides_reason_length_check check (
     length(regexp_replace(reason,
-                          U&'[[:space:]\00a0\1680\2000-\200b\2028\2029\202f\205f\3000\feff]',
+                          U&'[[:space:]\00a0\0085\1680\2000-\200b\2028\2029\202f\205f\3000\feff]',
                           '', 'g')) >= 10
   ),
   -- the reason has to hold at least one letter or one digit: ten NEXT LINEs

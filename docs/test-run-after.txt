@@ -1,0 +1,192 @@
+== PR1 test runner ==
+repo:      /workspace/bots/tommy/tms-repo
+database:  tms_test @ /tmp:54329 (user postgres)
+
+-- recreating database tms_test
+
+-- applying supabase/local/00_supabase_stub.sql
+
+-- applying migrations from supabase/migrations/
+-- migration: supabase/migrations/20261121090000_private_schema_roles.sql
+-- migration: supabase/migrations/20261121090100_tables.sql
+-- migration: supabase/migrations/20261121090200_triggers.sql
+-- migration: supabase/migrations/20261121090300_rls.sql
+-- migration: supabase/migrations/20261121090400_grants.sql
+
+-- running test files
+
+-- test file: tests/01_roles.sql (plan 15)
+ok - finance can read customers
+ok - finance can read transporters
+ok - finance can read transporter_vehicles
+ok - administration can read customers
+ok - administration can read loads
+ok - operations can read loads
+ok - operations can read legs
+ok - management can read loads
+ok - hermes can read loads
+ok - administration cannot insert loads
+ok - operations cannot insert customers
+ok - a user cannot change their own role in app_users
+ok - a non-management user cannot change app_users
+ok - management can change the role of another user in app_users
+ok - a user can read their own app_users row
+--   ok=15 notok=0 missing=0
+
+-- test file: tests/02_default_deny.sql (plan 12)
+ok - every table in schema public has RLS enabled
+ok - no policy uses "true" or only checks that auth.uid() is not null
+ok - anon has no table privileges in schema public
+ok - the no-row user sees zero rows in every public table and view
+ok - the no-row user cannot insert into loads
+ok - the no-row user cannot insert into customers
+ok - a no-row user whose jwt claims claim management still sees zero rows
+ok - the customer user sees zero rows in every public table and view
+ok - the transporter user sees zero rows in every public table and view
+ok - the customer user cannot insert into loads
+ok - the transporter user cannot insert into customers
+ok - no DELETE grant exists on the business tables
+--   ok=12 notok=0 missing=0
+
+-- test file: tests/03_money.sql (plan 25)
+ok - finance reads all leg_financials rows
+ok - finance sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins
+ok - management reads all leg_financials rows
+ok - management sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins
+ok - operations reads only the leg_financials rows it entered
+ok - operations gets zero rows from the leg_margins view
+ok - administration sees zero rows in leg_financials
+ok - administration gets zero rows from the leg_margins view
+ok - hermes sees zero rows in leg_financials
+ok - hermes gets zero rows from the leg_margins view
+ok - hermes cannot insert into leg_financials
+ok - operations cannot update a leg_financials row it did not enter
+ok - operations can update a leg_financials row it entered before the row is locked
+ok - operations cannot set locked_at on a leg_financials row
+ok - finance can lock a leg_financials row (locked_at and locked_by are set)
+ok - finance can update the locked leg_financials row
+ok - operations cannot update a leg_financials row after it is locked
+ok - the finance update after the lock is written to audit_log
+ok - a customer_currency of BWP is refused
+ok - a cost_currency of BWP is refused
+ok - a USD amount without usd_zar_rate and rate_date is refused
+ok - loads and legs have no rate/cost/margin/price/amount column
+ok - no column of the money tables is a float/real/double precision
+ok - no column of the public tables and views is a float/real/double precision
+ok - the leg_financials money columns are of the numeric type
+--   ok=25 notok=0 missing=0
+
+-- test file: tests/04_audit.sql (plan 10)
+ok - setup: operations inserted a load (the audited insert)
+ok - setup: operations changed the rate on its own leg_financials row (the audited update)
+ok - operations cannot read audit_log
+ok - a direct insert into audit_log by the authenticated role is refused
+ok - the insert wrote an audit_log row with the right actor and actor_role
+ok - the update wrote an audit_log row with the right actor and actor_role
+ok - the update audit_log row records the new rate in new_data
+ok - audit_log rows cannot be updated (refused even as postgres)
+ok - audit_log rows cannot be deleted (refused even as postgres)
+ok - management can read audit_log
+--   ok=10 notok=0 missing=0
+
+-- test file: tests/05_approvals_hermes.sql (plan 21)
+ok - setup: created the app_users, transporter, load, leg and money row this file works with
+ok - setup: management user 1 raised the five approval requests
+ok - the requester cannot approve their own approval request
+ok - hermes cannot decide an approval request
+ok - administration cannot approve a transporter_approval request
+ok - management (a different management user) can approve a transporter_approval request
+ok - management can set the transporter to approved once its request is approved
+ok - a transporter cannot become approved without an approved transporter_approval request
+ok - hermes cannot set the transporter status to approved
+ok - hermes cannot decide a payment_schedule_confirmation request
+ok - operations cannot decide a payment_schedule_confirmation request
+ok - finance can decide a payment_schedule_confirmation request
+ok - finance cannot confirm the payment schedule without an approved payment_schedule_confirmation request
+ok - finance can confirm the payment schedule when an approved payment_schedule_confirmation request exists
+ok - hermes cannot confirm the payment schedule
+ok - hermes can create an approval request and requested_by is forced to auth.uid()
+ok - hermes cannot update loads
+ok - hermes cannot update legs (assignments)
+ok - hermes cannot set the loadcon
+ok - hermes cannot read leg_financials
+ok - hermes cannot read the leg_margins view
+--   ok=21 notok=0 missing=0
+
+-- test file: tests/06_loadcon.sql (plan 12)
+ok - setup: created the customer and the load this file works with
+ok - a generated loadcon matches the format LC-YYMM-NNNN
+ok - a generated loadcon matches the format ML-YYMM-NNNN
+ok - LC and ML share one running number per month
+ok - a loadcon supplied by the user on insert is refused
+ok - the loadcon can never be updated
+ok - the load kind can never be updated
+ok - deleting a load is refused
+ok - a cancelled load keeps its number and the next load gets a higher number
+ok - private.loadcon_yymm uses Africa/Johannesburg time (2026-11-30 22:30+00 is 2612)
+ok - setup: the loadcon counter of the current month is set to 9999
+ok - an insert fails when the monthly loadcon counter is at 9999
+--   ok=12 notok=0 missing=0
+
+-- test file: tests/07_legs_activation.sql (plan 14)
+ok - setup: created the eleven loads and the legs this file works with
+ok - setup: activated the LC the second leg test works on
+ok - an LC with 0 legs cannot be activated
+ok - an LC with 2 legs cannot be activated
+ok - an ML with 1 leg cannot be activated
+ok - an ML with 2 legs can be activated
+ok - the ML with 2 legs is active after the activation
+ok - an LC with 1 leg can be activated
+ok - the LC with 1 leg is active after the activation
+ok - a draft ML may save its first leg
+ok - inserting a 2nd leg on an ACTIVE LC is refused
+ok - a duplicate (load_id, seq) is refused
+ok - a vehicle of another transporter is refused on a leg
+ok - related_load_id can link a load to another load
+--   ok=14 notok=0 missing=0
+
+-- test file: tests/08_git.sql (plan 21)
+ok - setup: created the two dedicated GIT test vehicles
+ok - setup: created the loads and the legs of the edit tests and of the override tests
+ok - an expired GIT policy blocks the assignment
+ok - a GIT expiry before the leg delivery date blocks it
+ok - a load value above the cover limit blocks it
+ok - a missing load value blocks it
+ok - a vehicle without a GIT policy number blocks the assignment
+ok - a vehicle without a GIT expiry date blocks the assignment
+ok - a vehicle without a GIT cover limit blocks the assignment
+ok - a valid assignment passes
+ok - raising loads.load_value_zar above the GIT cover is blocked
+ok - moving legs.delivery_date past the GIT expiry is blocked
+ok - lowering transporter_vehicles.git_cover_limit_zar below the load value is blocked
+ok - moving transporter_vehicles.git_expiry earlier is blocked
+ok - the assignment is blocked while the load value is above the cover
+ok - a non-management user cannot insert a git_override
+ok - a git_override with a blank reason is refused
+ok - a git_override with a too short reason is refused
+ok - management can insert a git_override with a proper reason
+ok - a management override lets the blocked assignment through
+ok - the management override appears in audit_log
+--   ok=21 notok=0 missing=0
+
+-- test file: tests/09_grants_anon.sql (plan 13)
+ok - private.loadcon_counters exists
+ok - anon has no SELECT privilege on any table or view of schema public
+ok - anon has no INSERT privilege on any table or view of schema public
+ok - anon has no privilege at all on any table or view of schema public
+ok - anon has no privilege on any sequence of schema public
+ok - anon really cannot SELECT from any table or view of schema public
+ok - anon really cannot INSERT into any table or view of schema public
+ok - anon has no EXECUTE privilege on any function of schema public
+ok - anon has no EXECUTE privilege on any function of schema private
+ok - no function of schema public or schema private is executable by PUBLIC
+ok - anon has no USAGE privilege on schema private
+ok - authenticated has no privilege on private.loadcon_counters
+ok - authenticated really cannot read private.loadcon_counters
+--   ok=13 notok=0 missing=0
+
+-- running tests/concurrency.sh (planned 1)
+ok - concurrent creation issues 100 unique loadcons
+
+SUMMARY: planned=144 passed=144 failed=0
+RESULT: PASS

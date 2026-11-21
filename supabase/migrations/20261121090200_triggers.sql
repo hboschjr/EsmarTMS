@@ -100,10 +100,24 @@ begin
     from public.transporter_vehicles v
    where v.id = p_vehicle_id;
 
-  -- a policy number that is empty or that is only blanks is a policy number
-  -- that is missing - the GIT check fails closed
-  if nullif(btrim(v_policy), '') is null or v_cover is null or v_expiry is null then
+  -- a policy number that is empty or that holds nothing but whitespace is a
+  -- policy number that is missing - the GIT check fails closed.  btrim() strips
+  -- the spaces only, so every other whitespace character (a tab, a newline, a
+  -- CRLF, a no-break space, an em space, an ideographic space, a zero width
+  -- no-break space) has to be stripped as well.
+  if regexp_replace(coalesce(v_policy, ''),
+                    U&'[[:space:]\00a0\1680\2000-\200b\2028\2029\202f\205f\3000\feff]',
+                    '', 'g') = ''
+     or v_cover is null
+     or v_expiry is null then
     raise exception 'GIT: missing policy';
+  end if;
+
+  -- the cover has to be a finite number: PostgreSQL ranks NaN above every
+  -- number, so "load value > cover" would be FALSE for a NaN cover and the
+  -- assignment would slip through the GIT block
+  if v_cover <> v_cover or v_cover < 0 or v_cover >= 'Infinity' then
+    raise exception 'GIT: invalid cover limit';
   end if;
 
   if v_expiry < current_date then
@@ -134,9 +148,12 @@ $$;
 --   * the vehicle row FOR SHARE - a vehicle whose GIT data is changed waits
 --     for the leg and is then re-checked by the GIT re-check of the vehicle.
 --
--- The locks are always taken in the same order - the load first, the vehicle
--- second - so that two sessions that walk in the opposite direction block
--- each other instead of passing each other.
+-- The locks are NOT always taken in the same order.  The leg, the load-value
+-- and the activation paths lock the load first and the vehicle second; the
+-- vehicle-edit path locks the vehicle first (the UPDATE holds that row already)
+-- and the load second.  The opposite order can deadlock - PostgreSQL then
+-- aborts one of the two transactions.  The survivor still runs the GIT check,
+-- so the rule fails closed.
 -- ===========================================================================
 create or replace function private.git_lock_leg(
   p_load_id    uuid,
@@ -448,12 +465,17 @@ begin
     if v_role <> 'management' then
       raise exception 'approval refused: only management may approve a transporter';
     end if;
+    -- the request that carries the approval has to be a request of somebody
+    -- else, and the decider of that request is the one that does the final
+    -- step: the requester may never approve their own request
     if not exists (select 1
                      from public.approval_requests r
                     where r.operation = 'transporter_approval'
                       and r.target_id = new.id
-                      and r.status = 'approved') then
-      raise exception 'approval refused: there is no approved transporter_approval request for this transporter';
+                      and r.status = 'approved'
+                      and r.requested_by <> auth.uid()
+                      and r.decided_by = auth.uid()) then
+      raise exception 'approval refused: there is no approved transporter_approval request for this transporter that was decided by another user';
     end if;
     -- the approver is the user that approves, never the client
     new.approved_by := auth.uid();
@@ -471,7 +493,15 @@ begin
        or new.sage_name is distinct from old.sage_name
        or new.status is distinct from old.status
        or new.approved_by is distinct from old.approved_by
-       or new.approved_at is distinct from old.approved_at) then
+       or new.approved_at is distinct from old.approved_at
+       or new.id is distinct from old.id
+       -- finance does not write the terms of a transporter: it may not set the
+       -- payment schedule of a transporter whose schedule has not been
+       -- confirmed yet.  A change of a schedule that has been confirmed stays
+       -- allowed and clears the confirmation - the confirmation belongs to the
+       -- schedule that was confirmed.
+       or (new.payment_schedule is distinct from old.payment_schedule
+           and old.payment_schedule_confirmed_by is null)) then
     raise exception 'approval refused: finance may only confirm the payment schedule of a transporter';
   end if;
 
@@ -484,12 +514,17 @@ begin
     if v_role not in ('finance', 'management') then
       raise exception 'approval refused: only finance or management may confirm a payment schedule';
     end if;
+    -- the request that carries the confirmation has to be a request of
+    -- somebody else, and the decider of that request is the one that does the
+    -- final step: the requester may never confirm their own request
     if not exists (select 1
                      from public.approval_requests r
                     where r.operation = 'payment_schedule_confirmation'
                       and r.target_id = new.id
-                      and r.status = 'approved') then
-      raise exception 'approval refused: there is no approved payment_schedule_confirmation request for this transporter';
+                      and r.status = 'approved'
+                      and r.requested_by <> auth.uid()
+                      and r.decided_by = auth.uid()) then
+      raise exception 'approval refused: there is no approved payment_schedule_confirmation request for this transporter that was decided by another user';
     end if;
     -- the confirmer is the user that confirms, never the client
     new.payment_schedule_confirmed_by := auth.uid();
@@ -591,6 +626,9 @@ create trigger approval_requests_trg_guard
 -- The client may not name the user that entered the row and it may not hand
 -- in a row that is already locked: a lock is the final word of finance and it
 -- is set by finance, on a row that already exists.
+--
+-- The lock belongs to the user that locks the row: locked_by is forced to
+-- auth.uid(), the client may not name somebody else.
 -- ===========================================================================
 create or replace function private.leg_financials_guard() returns trigger
 language plpgsql
@@ -607,12 +645,20 @@ begin
     return new;
   end if;
 
+  -- the lock belongs to the user that locks the row (the seed and the
+  -- migrations run without a logged in user and keep their own value)
+  if new.locked_at is not null
+     and (new.locked_at is distinct from old.locked_at
+          or new.locked_by is distinct from old.locked_by) then
+    new.locked_by := coalesce(auth.uid(), new.locked_by);
+  end if;
+
   return new;
 end
 $$;
 
 create trigger leg_financials_trg_guard
-  before insert on public.leg_financials
+  before insert or update on public.leg_financials
   for each row execute function private.leg_financials_guard();
 
 -- ===========================================================================

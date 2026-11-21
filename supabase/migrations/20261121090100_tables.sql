@@ -43,7 +43,14 @@ create table public.transporter_vehicles (
   git_insurer          text null,
   git_cover_limit_zar  numeric(14,2) null,
   git_expiry           date null,
-  driver_licence_expiry date null
+  driver_licence_expiry date null,
+  -- a cover limit is money: no negative amount (Herman, 21 Nov 2026 20:44 SAST)
+  -- and no NaN and no Infinity.  PostgreSQL ranks NaN above every number, so
+  -- "x < 'Infinity'" is FALSE for a NaN - the check refuses a NaN as well.
+  constraint transporter_vehicles_cover_limit_check check (
+    git_cover_limit_zar is null
+    or (git_cover_limit_zar >= 0 and git_cover_limit_zar < 'Infinity')
+  )
 );
 
 -- ---------------------------------------------------------------------------
@@ -61,7 +68,14 @@ create table public.loads (
   notes           text null,
   created_by      uuid null default auth.uid(),
   created_at      timestamptz not null default now(),
-  constraint loads_related_not_self check (related_load_id is null or related_load_id <> id)
+  constraint loads_related_not_self check (related_load_id is null or related_load_id <> id),
+  -- the value of a load is money: no negative amount (Herman, 21 Nov 2026
+  -- 20:44 SAST) and no NaN and no Infinity.  PostgreSQL ranks NaN above every
+  -- number, so "x < 'Infinity'" is FALSE for a NaN - the check refuses it too.
+  constraint loads_load_value_zar_check check (
+    load_value_zar is null
+    or (load_value_zar >= 0 and load_value_zar < 'Infinity')
+  )
 );
 
 create table public.legs (
@@ -94,6 +108,22 @@ create table public.leg_financials (
   constraint leg_financials_usd_rate_check check (
     customer_currency <> 'USD' and cost_currency <> 'USD'
     or (usd_zar_rate is not null and usd_zar_rate > 0 and rate_date is not null)
+  ),
+  -- the money of a leg is money: no negative amount (Herman, 21 Nov 2026 20:44
+  -- SAST) and no NaN and no Infinity.  PostgreSQL ranks NaN above every number,
+  -- so "x < 'Infinity'" is FALSE for a NaN - the checks refuse it as well.
+  constraint leg_financials_rate_share_check check (
+    customer_rate_share is null
+    or (customer_rate_share >= 0 and customer_rate_share < 'Infinity')
+  ),
+  constraint leg_financials_transporter_cost_check check (
+    transporter_cost is null
+    or (transporter_cost >= 0 and transporter_cost < 'Infinity')
+  ),
+  -- a rate is a factor, not an amount: it has to be greater than zero
+  constraint leg_financials_usd_zar_rate_check check (
+    usd_zar_rate is null
+    or (usd_zar_rate > 0 and usd_zar_rate < 'Infinity')
   )
 );
 
@@ -122,9 +152,17 @@ create table public.approval_requests (
 create table public.git_overrides (
   id         uuid primary key default gen_random_uuid(),
   leg_id     uuid not null references public.legs (id),
-  reason     text not null check (length(btrim(reason)) >= 10),
+  reason     text not null,
   created_by uuid null default auth.uid(),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- a reason is a reason and not a blank: at least 10 characters that are not
+  -- whitespace.  btrim() strips the spaces only, so a reason of 10 newlines
+  -- would pass - every whitespace character is stripped here.
+  constraint git_overrides_reason_length_check check (
+    length(regexp_replace(reason,
+                          U&'[[:space:]\00a0\1680\2000-\200b\2028\2029\202f\205f\3000\feff]',
+                          '', 'g')) >= 10
+  )
 );
 
 -- ---------------------------------------------------------------------------

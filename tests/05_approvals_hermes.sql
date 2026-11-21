@@ -819,6 +819,10 @@ select tap.throws($sql$
 -- ---------------------------------------------------------------------------
 -- R1-2: a changed payment schedule clears the confirmation - the confirmation
 --       belongs to the payment schedule that was confirmed
+--
+--       In the business administration (or management) SETS the payment schedule
+--       and finance only CONFIRMS it, so the change of the schedule below runs
+--       as administration - the confirmation setup stays finance.
 -- ---------------------------------------------------------------------------
 select tap.throws($sql$
   do $$
@@ -837,6 +841,10 @@ select tap.throws($sql$
            payment_schedule_confirmed_at = now()
      where id = 'e1000000-0000-4000-8000-000000000013';
 
+    -- the schedule itself is changed by administration, not by finance
+    perform tap.logout();
+    perform tap.login('a0000000-0000-4000-8000-000000000002');
+
     begin
       update public.transporters
          set payment_schedule = 'Net 30 days from the delivery date'
@@ -844,6 +852,10 @@ select tap.throws($sql$
     exception when others then
       v_err := sqlerrm;
     end;
+
+    -- back to finance
+    perform tap.logout();
+    perform tap.login('a0000000-0000-4000-8000-000000000001');
 
     select payment_schedule_confirmed_by, payment_schedule_confirmed_at
       into v_by, v_at

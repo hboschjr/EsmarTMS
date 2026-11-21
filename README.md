@@ -4,12 +4,12 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**The schema is in place and the 168 tests of the review round 1 are green**
-(`SUMMARY: planned=199 passed=173 failed=26`).  The suite has 199 tests in
-all: the 26 new `R2-*` tests of the review round 2 fail on purpose - they are
-the failing tests that the round 2 fixes have to make pass (test first).  The
-migrations in `supabase/migrations/` are applied in filename order and they
-never touch the schema `auth`, so they stay valid on a real Supabase project.
+**The schema is in place and the whole suite is green**: the suite has 199 tests
+and all of them pass (`SUMMARY: planned=199 passed=199 failed=0`).  The `R1-*` and
+`R2-*` tests of the review rounds are ordinary tests of that suite - they are not
+failing tests any more.  The migrations in `supabase/migrations/` are applied in
+filename order and they never touch the schema `auth`, so they stay valid on a
+real Supabase project.
 
 ## Layout
 

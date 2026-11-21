@@ -205,8 +205,29 @@ not ok - a management override lets the blocked assignment through [the statemen
 not ok - the management override appears in audit_log [error: relation "public.audit_log" does not exist]
 --   ok=0 notok=21 missing=0
 
+-- test file: tests/09_grants_anon.sql (plan 13)
+psql:tests/seed.sql:66: NOTICE:  seed: public.app_users does not exist yet - skipped
+psql:tests/seed.sql:88: NOTICE:  seed: public.customers does not exist yet - skipped
+psql:tests/seed.sql:105: NOTICE:  seed: public.transporters does not exist yet - skipped
+psql:tests/seed.sql:147: NOTICE:  seed: public.transporter_vehicles does not exist yet - skipped
+psql:tests/seed.sql:203: NOTICE:  seed: public.loads does not exist yet - skipped
+not ok - private.loadcon_counters exists [expected true, got false]
+not ok - anon has no SELECT privilege on any table or view of schema public [expected true, got false]
+not ok - anon has no INSERT privilege on any table or view of schema public [expected true, got false]
+not ok - anon has no privilege at all on any table or view of schema public [expected true, got false]
+ok - anon has no privilege on any sequence of schema public
+ok - anon really cannot SELECT from any table or view of schema public
+ok - anon really cannot INSERT into any table or view of schema public
+ok - anon has no EXECUTE privilege on any function of schema public
+ok - anon has no EXECUTE privilege on any function of schema private
+not ok - no function of schema public or schema private is executable by PUBLIC [expected true, got false]
+not ok - anon has no USAGE privilege on schema private [error: schema "private" does not exist]
+not ok - authenticated has no privilege on private.loadcon_counters [error: schema "private" does not exist]
+not ok - authenticated really cannot read private.loadcon_counters [the statement failed because the object does not exist yet: relation "private.loadcon_counters" does not exist]
+--   ok=5 notok=8 missing=0
+
 -- running tests/concurrency.sh (planned 1)
 not ok - concurrent creation issues 100 unique loadcons (created=0 distinct=0 expected=100)
 
-SUMMARY: planned=131 passed=0 failed=131
+SUMMARY: planned=144 passed=5 failed=139
 RESULT: FAIL

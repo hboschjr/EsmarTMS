@@ -189,7 +189,12 @@ select tap.is_count($sql$
 
 -- ---------------------------------------------------------------------------
 -- 8. anon has no EXECUTE privilege on any function of the schema public
+--
+-- back to postgres first: the catalog lookups below resolve the names in the
+-- schema private, and anon may not even look there.
 -- ---------------------------------------------------------------------------
+do $$ begin perform tap.logout(); end $$;
+
 select tap.is_true($sql$
   select (select count(*)
             from pg_proc p

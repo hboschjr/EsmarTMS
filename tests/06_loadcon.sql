@@ -19,7 +19,7 @@
 --   * the loads are created with an INSERT that leaves the loadcon empty - the
 --     database has to issue it - and are found again through a distinctive
 --     notes value;
---   * the counter table (public.loadcon_counters) and the private schema are
+--   * the counter table (private.loadcon_counters) and the private schema are
 --     not exposed to authenticated, so those two assertions run as postgres.
 
 begin;
@@ -148,7 +148,7 @@ select tap.is_true($sql$
 -- ---------------------------------------------------------------------------
 select tap.is_count($sql$
   with u as (
-    update public.loadcon_counters
+    update private.loadcon_counters
        set last_no = 9999
      where yymm = to_char(now() at time zone 'Africa/Johannesburg', 'YYMM')
     returning 1

@@ -75,10 +75,10 @@ select tap.is_true($sql$
             join pg_class c on c.oid = p.polrelid
             join pg_namespace ns on ns.oid = c.relnamespace
            where ns.nspname = 'public'
-             and (lower(coalesce(pg_get_expr(p.qual, p.polrelid), '')) in ('true', '(true)')
-                  or lower(coalesce(pg_get_expr(p.with_check, p.polrelid), '')) in ('true', '(true)')
-                  or lower(coalesce(pg_get_expr(p.qual, p.polrelid), '')) like 'auth.uid() is not null%'
-                  or lower(coalesce(pg_get_expr(p.with_check, p.polrelid), '')) like 'auth.uid() is not null%')) = 0
+             and (lower(coalesce(pg_get_expr(p.polqual, p.polrelid), '')) in ('true', '(true)')
+                  or lower(coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')) in ('true', '(true)')
+                  or lower(coalesce(pg_get_expr(p.polqual, p.polrelid), '')) like 'auth.uid() is not null%'
+                  or lower(coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')) like 'auth.uid() is not null%')) = 0
      and (select count(*) from pg_policy p
             join pg_class c on c.oid = p.polrelid
             join pg_namespace ns on ns.oid = c.relnamespace

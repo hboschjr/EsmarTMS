@@ -75,9 +75,9 @@ select tap.lives($sql$
   insert into public.transporter_vehicles
     (id, transporter_id, registration, git_policy_number, git_insurer,
      git_cover_limit_zar, git_expiry, driver_licence_expiry)
-  values ('v0000000-0000-4000-8000-0000000000a1', 't0000000-0000-4000-8000-000000000001',
+  values ('f0000000-0000-4000-8000-0000000000a1', 'b0000000-0000-4000-8000-000000000001',
           'TEST-A-GIT-01', 'GIT-T08-001', 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30'),
-         ('v0000000-0000-4000-8000-0000000000a2', 't0000000-0000-4000-8000-000000000001',
+         ('f0000000-0000-4000-8000-0000000000a2', 'b0000000-0000-4000-8000-000000000001',
           'TEST-A-GIT-02', 'GIT-T08-002', 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30')
   on conflict (id) do nothing;$sql$,
   'setup: created the two dedicated GIT test vehicles');
@@ -98,11 +98,11 @@ select tap.lives($sql$
          ('e8000000-0000-4000-8000-000000000013', 'LC', 'c0000000-0000-4000-8000-000000000001', 1000.00, 't08 git expiry earlier');
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
-  values ('e9000000-0000-4000-8000-000000000008', 'e8000000-0000-4000-8000-000000000008', 1, 't0000000-0000-4000-8000-000000000001', null, current_date + 10),
-         ('e9000000-0000-4000-8000-000000000010', 'e8000000-0000-4000-8000-000000000010', 1, 't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-0000000000a1', current_date + 10),
-         ('e9000000-0000-4000-8000-000000000011', 'e8000000-0000-4000-8000-000000000011', 1, 't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-0000000000a1', current_date + 10),
-         ('e9000000-0000-4000-8000-000000000012', 'e8000000-0000-4000-8000-000000000012', 1, 't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-0000000000a1', current_date + 10),
-         ('e9000000-0000-4000-8000-000000000013', 'e8000000-0000-4000-8000-000000000013', 1, 't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-0000000000a2', current_date + 10);$sql$,
+  values ('e9000000-0000-4000-8000-000000000008', 'e8000000-0000-4000-8000-000000000008', 1, 'b0000000-0000-4000-8000-000000000001', null, current_date + 10),
+         ('e9000000-0000-4000-8000-000000000010', 'e8000000-0000-4000-8000-000000000010', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a1', current_date + 10),
+         ('e9000000-0000-4000-8000-000000000011', 'e8000000-0000-4000-8000-000000000011', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a1', current_date + 10),
+         ('e9000000-0000-4000-8000-000000000012', 'e8000000-0000-4000-8000-000000000012', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a1', current_date + 10),
+         ('e9000000-0000-4000-8000-000000000013', 'e8000000-0000-4000-8000-000000000013', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a2', current_date + 10);$sql$,
   'setup: created the loads and the legs of the edit tests and of the override tests');
 
 -- ---------------------------------------------------------------------------
@@ -116,7 +116,7 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000001', 'e8000000-0000-4000-8000-000000000001', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000007',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000007',
           current_date + 10);$sql$,
   'GIT: policy expired',
   'an expired GIT policy blocks the assignment');
@@ -131,9 +131,9 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000002', 'e8000000-0000-4000-8000-000000000002', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000008',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000008',
           (select git_expiry + 1 from public.transporter_vehicles
-            where id = 'v0000000-0000-4000-8000-000000000008'));$sql$,
+            where id = 'f0000000-0000-4000-8000-000000000008'));$sql$,
   'GIT: expires before delivery',
   'a GIT expiry before the leg delivery date blocks it');
 
@@ -147,7 +147,7 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000003', 'e8000000-0000-4000-8000-000000000003', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000006',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000006',
           current_date + 10);$sql$,
   'GIT: load value exceeds cover',
   'a load value above the cover limit blocks it');
@@ -161,7 +161,7 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000004', 'e8000000-0000-4000-8000-000000000004', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000001',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
           current_date + 10);$sql$,
   'GIT: missing load value',
   'a missing load value blocks it');
@@ -175,7 +175,7 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000005', 'e8000000-0000-4000-8000-000000000005', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000003',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000003',
           current_date + 10);$sql$,
   'GIT: missing policy',
   'a vehicle without a GIT policy number blocks the assignment');
@@ -189,7 +189,7 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000006', 'e8000000-0000-4000-8000-000000000006', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000004',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000004',
           current_date + 10);$sql$,
   'GIT: missing policy',
   'a vehicle without a GIT expiry date blocks the assignment');
@@ -203,7 +203,7 @@ select tap.throws($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000007', 'e8000000-0000-4000-8000-000000000007', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000005',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000005',
           current_date + 10);$sql$,
   'GIT: missing policy',
   'a vehicle without a GIT cover limit blocks the assignment');
@@ -219,7 +219,7 @@ select tap.is_count($sql$
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000009', 'e8000000-0000-4000-8000-000000000009', 1,
-          't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000001',
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
           current_date + 10);
 
   select count(*)
@@ -252,11 +252,16 @@ select tap.throws($sql$
 -- ---------------------------------------------------------------------------
 -- 13. lowering the cover limit below the load value is blocked
 --     (the load of this leg is worth 100000, the cover drops to 50000)
+--
+--     Only administration and management may change a vehicle (the access
+--     matrix), so the edit is made by management.
 -- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
+
 select tap.throws($sql$
   update public.transporter_vehicles
      set git_cover_limit_zar = 50000.00
-   where id = 'v0000000-0000-4000-8000-0000000000a1';$sql$,
+   where id = 'f0000000-0000-4000-8000-0000000000a1';$sql$,
   'GIT: load value exceeds cover',
   'lowering transporter_vehicles.git_cover_limit_zar below the load value is blocked');
 
@@ -267,7 +272,7 @@ select tap.throws($sql$
 select tap.throws($sql$
   update public.transporter_vehicles
      set git_expiry = current_date + 5
-   where id = 'v0000000-0000-4000-8000-0000000000a2';$sql$,
+   where id = 'f0000000-0000-4000-8000-0000000000a2';$sql$,
   'GIT: expires before delivery',
   'moving transporter_vehicles.git_expiry earlier is blocked');
 
@@ -275,9 +280,11 @@ select tap.throws($sql$
 -- 15. the assignment is blocked while the load value is above the cover
 --     (the load of this leg is worth 600000, v...001 covers 500000)
 -- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000003'); end $$;  -- operations
+
 select tap.throws($sql$
   update public.legs
-     set vehicle_id = 'v0000000-0000-4000-8000-000000000001'
+     set vehicle_id = 'f0000000-0000-4000-8000-000000000001'
    where id = 'e9000000-0000-4000-8000-000000000008';$sql$,
   'GIT: load value exceeds cover',
   'the assignment is blocked while the load value is above the cover');
@@ -326,7 +333,7 @@ select tap.lives($sql$
 -- ---------------------------------------------------------------------------
 select tap.lives($sql$
   update public.legs
-     set vehicle_id = 'v0000000-0000-4000-8000-000000000001'
+     set vehicle_id = 'f0000000-0000-4000-8000-000000000001'
    where id = 'e9000000-0000-4000-8000-000000000008';$sql$,
   'a management override lets the blocked assignment through');
 

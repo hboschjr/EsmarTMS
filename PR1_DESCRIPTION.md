@@ -287,3 +287,77 @@ The grants of the `auth` schema and the roles `anon` / `authenticated` /
   on a vehicle is exercised by management. Operations may not write a vehicle
   at all.
 * **Currency:** ZAR and USD only.
+
+## Review round 1 fixes (Dennis, 21 Nov 2026)
+
+Dennis reviewed the PR on 21 Nov 2026 (his 15e/15h pass of `21c54c1`) and found
+8 must-fixes and a list of should-fixes. All 8 must-fixes are fixed here.
+
+Two commits, in this order:
+
+* `0b2056f` - the failing tests first. 20 new `R1-*` assertions were added and
+  the suite was run and recorded as a FAIL. The test dates were made relative
+  to `current_date` and the runner now reads the planned number of the
+  concurrency test from its `# plan: N` line.
+* `50fba9f` - the fixes. Only `supabase/migrations/` and the after-run record
+  changed. No test was changed.
+
+Before the fix (`docs/test-run-mustfix-before.txt`):
+
+```
+SUMMARY: planned=168 passed=148 failed=20
+RESULT: FAIL
+```
+
+All 144 old tests and the 4 R1 setup lines passed; the 20 new R1 assertions
+failed. After the fix (`docs/test-run-mustfix-after.txt`):
+
+```
+SUMMARY: planned=168 passed=168 failed=0
+RESULT: PASS
+```
+
+The after-run was repeated 3 times and was green every time.
+
+### The 8 must-fixes
+
+| # | Must-fix | Root cause (15q) | Fix | Test(s) |
+| --- | --- | --- | --- | --- |
+| 1 | An approval request could be re-pointed at another target, a requester could approve their own request by moving `requested_by`, and the client could write `decided_by` / `decided_at` itself. | The `approval_requests` guard did not protect `requested_by`, `target_id` and `operation`, and it accepted a client written `decided_by` / `decided_at`. | `private.approval_requests_guard` refuses an UPDATE that changes `requested_by`, `target_id` or `operation`, and refuses a client written `decided_by` / `decided_at` outside the decision branch. The decision branch takes `decided_by` from `auth.uid()` and `decided_at` from `now()`. | `R1-1` x4 |
+| 2 | A transporter could be inserted as already approved, its approval fields could be forged on the insert, and a changed payment schedule kept its confirmation. | The `transporters` guard ran on UPDATE only and trusted the client for `approved_by` and `payment_schedule_confirmed_by`. | `private.transporters_guard` gets a BEFORE INSERT branch that forces the status to `draft` (or `pending_approval`) and NULLs `approved_by`, `approved_at`, `payment_schedule_confirmed_by` and `payment_schedule_confirmed_at`. On UPDATE the approver and the confirmer come from `auth.uid()`, never from the client, and a changed `payment_schedule` clears the confirmation. | `R1-2` x5 |
+| 3 | Operations could unlock a finance-locked money row and change it, could insert a money row that was already locked, and could name the user that entered the row. | The `leg_financials` UPDATE policy checked `locked_at` only in the WITH CHECK clause (on the new row) and not in the USING clause, and the INSERT took the client's `locked_at`, `locked_by` and `entered_by`. | `private.leg_financials_guard` (BEFORE INSERT) forces `entered_by` to `auth.uid()` and NULLs the lock fields. The UPDATE policy of `leg_financials` now also requires `locked_at is null` in the USING clause. | `R1-3` x3 |
+| 4 | A leg could be moved to another load and skip the GIT check and the leg count rule. | `legs_guard` never looked at `load_id` on an UPDATE. | `private.legs_guard`: a leg may never be moved to another load. | `R1-4` x2 |
+| 5 | A vehicle that was on a leg could be moved to another transporter. | The vehicle guard never looked at `transporter_id`. | `private.vehicles_guard`: a vehicle that is on a leg may not be moved to another transporter. | `R1-5` x1 |
+| 6 | A vehicle with an empty or a blank (spaces only) GIT policy number passed the missing policy check. | The GIT check tested "v_policy is null" only. | `private.git_check_leg`: a policy number that is empty or only blanks is a missing policy number (`nullif(btrim(policy), '') is null`). | `R1-6` x2 |
+| 7 | A load could be inserted as `active` and skip the activation checks (the leg count and the GIT check). | `loads_guard` ran on UPDATE only. | `private.loads_guard`: a BEFORE INSERT branch forces the status to `draft`. | `R1-7` x2 |
+| 8 | Two sessions could interleave and commit a leg whose load is worth more than the cover of its vehicle. | The GIT checks took no row locks. | `private.git_lock_leg`: the load row is locked FOR UPDATE and the vehicle row FOR SHARE before the GIT check. The load value, the delivery date and the policy re-check paths take the same locks, so the race fails closed. | `R1-8` x1 |
+
+### Should-fix
+
+Done in this round:
+
+* the test dates are relative to `current_date` instead of fixed dates that
+  went stale;
+* `leg_margins` casts to a plain `numeric` instead of `numeric(18,2)`.
+
+Still open (next round, nothing was changed for them here):
+
+* the GIT "expired" test uses `current_date` (UTC) and not the SAST date;
+* the default privileges for future tables of `public` and for future functions
+  of `private`;
+* `git_overrides.created_by` / `created_at` and `loads.created_by` are still
+  trusted from the client;
+* an approved request can be reused;
+* the money columns accept negatives (this needs Herman: credit notes?);
+* the owner of `audit_log` can still TRUNCATE it;
+* the migration gap: the PR text says "no unprotected moment", but the RLS is
+  enabled in a later migration than the CREATE TABLE;
+* Hermes reads the base tables until PR6;
+* `legs.status` has no check constraint;
+* the stub makes `authenticated` a member of `anon`.
+
+### A note for the 15h pass
+
+The new cross-locking (the load FOR UPDATE, then the vehicle FOR SHARE) can
+deadlock with a concurrent change of the vehicle cover. PostgreSQL aborts one
+of the two transactions, so it fails closed.

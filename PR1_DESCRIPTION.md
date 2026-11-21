@@ -1,0 +1,277 @@
+# PR1 - database security framework (Esmar TMS)
+
+Branch: `tms-pr1-database-security-framework` - the database layer of PR1 of the
+transport management system of a freight broker. All data in this repository is
+made up.
+
+## Summary
+
+PR1 puts the rules of the business into the database, so that the application
+cannot get them wrong:
+
+* the role of a user lives in ONE table (`app_users`) and nowhere else - never
+  in the user metadata, never in the jwt claims;
+* every table of the schema `public` has row level security enabled, and every
+  policy looks the role of the caller up through `private.current_app_role()`;
+* `anon` gets nothing at all, `authenticated` gets exactly the privileges of
+  the access matrix - granted explicitly, never by default;
+* the loadcon (the load confirmation number) is issued by the database and can
+  never be typed in, changed or reused;
+* the GIT (goods in transit) block fails closed in the database;
+* every change is written to an append only `audit_log`.
+
+The whole rule set is proved by a plain SQL test suite (no pgTAP) that runs
+against a local PostgreSQL and a local only imitation of Supabase.
+
+## Plan on record
+
+* Plan v3 was approved by Herman on 21 Nov 2026 at 18:06 SAST.
+* Max's phase split is the split that this PR follows: phase 1 is the
+  operational skeleton (the address book, the cargo details, the depot and the
+  Ops controller), phase 2 is the money (the invoicing and the matching) and the
+  Sage One export.
+
+## Phase 1 as Max locked it
+
+* The address book: the customers and the transporters, with their Sage One
+  code and name.
+* The cargo details of a load.
+* The depot and the Ops controller (the screen that the operations office
+  works on).
+* When the load confirmation was sent - that is the loadcon.
+* A basic status per leg.
+* The GIT and the licence fields.
+* The incident log is the notes field only - there is no incident table in
+  phase 1.
+* The matching of the invoice moves to phase 2.
+* The Sage One customer and supplier code and name are stored ONCE, on
+  `customers` and on `transporters`. The Sage CSV export moves to phase 2.
+
+## PR1 scope
+
+* **Roles.** The app roles are `finance`, `administration`, `operations`,
+  `management`, `hermes`, `customer`, `transporter`. Hermes is the AI
+  assistant's own login: an ordinary `authenticated` login with the app role
+  `hermes` - it is NOT administration.
+* **The role lookup.** `app_users(user_id, role, active, customer_id,
+  transporter_id, created_at)`. The role of the caller is read through
+  `private.current_app_role()` - a SECURITY DEFINER, STABLE function in the non
+  exposed schema `private` with an empty search path. The user metadata and the
+  jwt claims are never used for a decision.
+* **Who may change a role.** Only management. Nobody - management included -
+  may change their OWN role, their own active flag or their own association.
+  A user may read their own `app_users` row, management reads all of them.
+* **Default deny.** RLS on every table of the schema `public`. No policy is a
+  blanket `true` and no policy only checks that `auth.uid()` is not null.
+  `anon` gets no privileges on any table, view, sequence or function. A login
+  without an `app_users` row sees zero rows everywhere and inserts nowhere. The
+  customer and the transporter users (phase 2) see zero rows everywhere and
+  insert nowhere. No DELETE grants on the business tables - a record is
+  cancelled, not deleted.
+* **The money.** The money lives in ONE place: `leg_financials`. `loads` and
+  `legs` carry no rate, cost, margin, price or amount column at all. The
+  amounts are `numeric`, never a float.
+* **The access matrix.** `customers`, `transporters`, `transporter_vehicles`:
+  read for every office role (hermes included), written by administration and
+  management. `loads`, `legs`: read for every office role, written by
+  operations and management. `leg_financials`: finance and management read
+  everything and write everything, operations reads and writes only the rows it
+  entered and may not touch a row once it is locked - only finance and
+  management may set `locked_at` and change a locked row. Administration and
+  hermes get nothing. `leg_margins` (the view): finance and management only.
+  `approval_requests`: every office role and hermes may raise one, only
+  management decides a transporter approval, only finance or management decides
+  a payment schedule confirmation, hermes never decides. `git_overrides`:
+  management writes them, every office role reads them. `audit_log`: management
+  reads it, nobody writes it.
+* **Currency.** ZAR and USD only - no BWP. A USD amount needs a rate and the
+  date of that rate.
+* **The audit trail.** One generic trigger on `app_users`, `customers`,
+  `transporters`, `transporter_vehicles`, `loads`, `legs`, `leg_financials`,
+  `approval_requests` and `git_overrides`. It records `auth.uid()` as the actor
+  and the app role of the actor. `audit_log` is append only, not even for the
+  owner of the table, and there is no INSERT grant for anybody.
+* **The approvals.** A transporter only becomes `approved` with an approved
+  `transporter_approval` request and management. A payment schedule is only
+  confirmed by finance or management with an approved
+  `payment_schedule_confirmation` request. The requester may never decide their
+  own request (a CHECK and a trigger).
+* **The hermes blocks.** Hermes may not approve a transporter, may not confirm a
+  payment schedule, may not touch `leg_financials` (read or write), may not
+  lock a row, may not change `loads` or `legs` (including the loadcon and the
+  assignments) and may not read the margin. The errors say `hermes`.
+* **The loadcon.** `LC-YYMM-NNNN` / `ML-YYMM-NNNN`, LC and ML share ONE
+  running number per month, the counter resets every month, four digits, the
+  counter only goes up (a cancelled load keeps its number), the number is never
+  typed in by a person, the loadcon and the kind can never be changed, a load
+  can never be deleted and after 9999 loads in a month no further loadcon is
+  issued. The month comes from Africa/Johannesburg local time.
+* **The leg count at the activation.** An LC needs exactly one leg, an ML needs
+  two or more, zero legs is never enough, a draft may have fewer legs and an
+  activated LC does not get a second leg.
+* **The GIT block.** A leg with a vehicle assigned is refused unless the
+  vehicle has a GIT policy that covers the load: missing load value, missing
+  policy (number, cover limit or expiry), expired policy, expiry before the
+  delivery date, or a load value above the cover limit. The same check runs
+  again on every edit that can break it - the load value, the delivery date,
+  the vehicle of a leg and the cover limit, the expiry and the policy number
+  of a vehicle. Only management may insert an override, the reason may not be
+  blank and has to be at least 10 characters, and the override is written to the
+  audit trail.
+
+## Supabase project settings assumed
+
+* **"Auto-grant API access to new tables": OFF.** The migrations therefore
+  grant every table, view, sequence and function privilege to `authenticated`
+  EXPLICITLY. Hermes is an `authenticated` login with the app role `hermes` -
+  the RLS and the triggers restrict it, not a separate role.
+* **"Auto-enable RLS": ON.** Every table that the migrations create has
+  `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` in the migration itself, so the
+  table is never unprotected, not even for the moment between the CREATE and
+  the ALTER.
+* **Open sign-ups: OFF.** A login without an `app_users` row sees zero rows
+  everywhere and inserts nowhere.
+* **`anon` gets NOTHING.** Every table, view, sequence and function of the
+  schema `public` is revoked from `anon` AND from `PUBLIC` (Postgres grants
+  EXECUTE on a new function to PUBLIC by default - that default is revoked),
+  and `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ... FROM anon,
+  public` makes sure that a table created later is not handed over by accident.
+  The functions of the schema `private` and the trigger functions are not
+  executable by `anon` and not by PUBLIC.
+* The local stub imitates the WORST case of stock Supabase
+  (`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES/SEQUENCES/
+  FUNCTIONS TO anon, authenticated`), so the migrations are proved to REVOKE
+  those privileges again.
+
+## Not in PR1
+
+* Storage policies - they need the real Supabase project, they are not in this
+  repository.
+* The Hermes allowlisted functions - PR6.
+* The POD gating ("no paperwork, no payment") - PR4.
+* The full business fields of the loads, the legs and the address book -
+  PR2 and PR3.
+
+## The PR step list
+
+| PR | what it is |
+| --- | --- |
+| PR1 | the database security framework: the schema, the roles, the RLS, the loadcon, the GIT block, the audit trail (this PR) |
+| PR2 | the full business fields of the loads and the legs (the cargo details) |
+| PR3 | the address book, the depot and the Ops controller |
+| PR4 | the POD gating: no paperwork, no payment |
+| PR5 | the Sage One CSV export of the customers and the suppliers |
+| PR6 | the Hermes allowlisted functions |
+| PR7 | the invoicing and the matching of the invoice (phase 2) |
+
+## How to test
+
+```bash
+scripts/test.sh
+```
+
+The runner drops and recreates the database `tms_test`, applies the local only
+Supabase stub (`supabase/local/00_supabase_stub.sql`), applies every migration
+in `supabase/migrations/` in filename order, runs every `tests/NN_*.sql` file
+(each in its own `begin ... rollback` transaction) and finally
+`tests/concurrency.sh`.
+
+Environment: a local PostgreSQL 17 on the socket `/tmp`, port `54329`, user
+`postgres`, trust authentication. Override with `PGHOST`, `PGPORT`, `PGUSER`,
+`PGDATABASE`. There is no Docker and no Supabase CLI here, so
+`supabase/local/` imitates the part of Supabase that the rules depend on. The
+migrations themselves never create anything inside the `auth` schema, so they
+stay valid on a real Supabase project.
+
+The runner counts the lines that start with `ok ` / `not ok `, prints
+
+```
+SUMMARY: planned=X passed=Y failed=Z
+```
+
+and exits non-zero unless `passed == planned` and `failed == 0`.
+
+## The test list
+
+| file | what it proves |
+| --- | --- |
+| `tests/01_roles.sql` | the roles work: every office role reads what the matrix allows, administration may not insert a load, operations may not insert a customer, nobody may change their own role and only management may change `app_users` |
+| `tests/02_default_deny.sql` | RLS on every public table, no blanket policy, `anon` has no table privileges, a login without an `app_users` row sees nothing and inserts nothing (also with a user metadata that claims management), the customer and the transporter users see nothing, no DELETE grant |
+| `tests/03_money.sql` | the money lives in `leg_financials` only, finance and management read everything, operations only its own rows and only before the lock, hermes and administration see nothing, the margin view is exact and only for finance and management, no float columns, only ZAR and USD |
+| `tests/04_audit.sql` | every insert and update writes an audit row with the right actor and actor role, `audit_log` is append only (not even for postgres), nobody writes it by hand, management reads it and operations does not |
+| `tests/05_approvals_hermes.sql` | the requester may not decide their own request, hermes may not decide anything, administration may not approve a transporter, management may, a transporter may not become approved without an approved request, the payment schedule rules, hermes may raise a request but may not touch loads, legs or the money |
+| `tests/06_loadcon.sql` | the format, the shared monthly number, a typed loadcon is refused, the loadcon and the kind can never change, a load can never be deleted, a cancelled load keeps its number, the Africa/Johannesburg month, the 9999 limit |
+| `tests/07_legs_activation.sql` | the leg count at the activation (LC 1, ML 2 or more, never 0), a draft may have fewer legs, an activated LC gets no second leg, (load_id, seq) is unique, a vehicle must belong to the transporter of the leg, `related_load_id` links two loads |
+| `tests/08_git.sql` | the GIT block on every rule (expired, expires before the delivery date, value above the cover, missing value, missing policy), the re-check on every edit that can break it, only management may override, the reason is required and has to be long enough, the override lets the assignment through and lands in the audit trail |
+| `tests/09_grants_anon.sql` | the addendum (Dennis 18:12): `anon` has no SELECT, no INSERT and no privilege at all on any public table or view - in the catalog and in a real attempt - no EXECUTE on any function of `public` or `private`, no function executable by PUBLIC, no USAGE on `private`, and `authenticated` has no privilege on `private.loadcon_counters` |
+| `tests/concurrency.sh` | 4 parallel sessions x 25 loads end up with 100 distinct loadcons |
+
+## The test results
+
+Before the migrations (`docs/test-run-before.txt`):
+
+```
+SUMMARY: planned=144 passed=5 failed=139
+```
+
+After the migrations (`docs/test-run-after.txt`):
+
+```
+SUMMARY: planned=144 passed=144 failed=0
+```
+
+The 5 assertions that passed before the migrations were the ones that are
+vacuously true while there is no schema at all (there is no table that `anon`
+could read and no function that `anon` could execute).
+
+## Rollback
+
+There is no data to keep and no data to lose - PR1 only creates the schema
+objects. A rollback drops the new objects:
+
+```sql
+drop view if exists public.leg_margins;
+drop table if exists public.audit_log, public.git_overrides,
+                    public.approval_requests, public.leg_financials,
+                    public.legs, public.loads, public.transporter_vehicles,
+                    public.transporters, public.customers, public.app_users;
+drop table if exists private.loadcon_counters;
+drop schema if exists private cascade;
+drop type if exists public.app_role;
+```
+
+The grants of the `auth` schema and the roles `anon` / `authenticated` /
+`service_role` are left alone - they belong to the platform, not to this PR.
+
+## Review notes for Dennis
+
+* **The Supabase auth is a local stub.** `supabase/local/00_supabase_stub.sql`
+  creates the roles `anon`, `authenticated` and `service_role`, the schema
+  `auth`, the table `auth.users` and the functions `auth.uid()` and
+  `auth.jwt()` exactly as Supabase behaves. It is LOCAL ONLY and is never
+  deployed. The migrations never touch the schema `auth`, so they run on a real
+  project unchanged.
+* **The stub imitates the worst case.** It grants ALL on new tables, sequences
+  and functions of the schema `public` to `anon` and `authenticated`, like
+  stock Supabase, so that the migrations are proved to REVOKE those
+  privileges instead of relying on a project setting that may change.
+* **Open point 1 - the `private` schema.** The counter `loadcon_counters` and
+  all the functions live there. `authenticated` gets `USAGE` on the schema (it
+  has to call `private.current_app_role()` from the policies) but no privilege
+  on any table of it. If you would rather have the whole schema closed, the
+  policies would have to be moved into a SECURITY DEFINER function in the
+  schema `public` - that is a bigger change and was not made here.
+* **Open point 2 - the margin view.** `leg_margins` checks the role of the
+  caller inside the view (a view cannot have a policy). It runs as the owner of
+  the view, so the margin of a leg is computed over all the rows and then
+  filtered by the role. The alternative - a SECURITY DEFINER function behind
+  the view - is more code and was not needed.
+* **Open point 3 - the customer and the transporter users.** They see zero rows
+  everywhere, including their own `app_users` row, because the brief says
+  "zero rows everywhere" for phase 2 users. Their own row becomes readable in
+  phase 2, when they get their own screens.
+* **Open point 4 - the transport policy of a vehicle.** The access matrix gives
+  `transporter_vehicles` to administration and management, so the GIT re-check
+  on a vehicle is exercised by management. Operations may not write a vehicle
+  at all.
+* **Currency:** ZAR and USD only.

@@ -7,6 +7,10 @@
 -- All inserts run as postgres (superuser) inside the test transaction, so they
 -- are rolled back with the test file.
 --
+-- Every date of the seed is RELATIVE to current_date (a policy that expires in
+-- the past, a delivery date in the future, ...) - a hard coded date would make
+-- the suite start failing the day it passes.
+--
 -- The inserts are guarded: while the application schema does not exist yet the
 -- seed is simply skipped (with a NOTICE) instead of aborting the transaction.
 
@@ -57,7 +61,7 @@ begin
     ('a0000000-0000-4000-8000-000000000007', 'customer',       true,
      'c0000000-0000-4000-8000-000000000001', null),
     ('a0000000-0000-4000-8000-000000000008', 'transporter',    true, null,
-     't0000000-0000-4000-8000-000000000001')
+     'b0000000-0000-4000-8000-000000000001')
   on conflict (user_id) do nothing;
 exception
   when others then
@@ -92,8 +96,8 @@ begin
   if to_regclass('public.transporters') is not null then
     insert into public.transporters (id, name, sage_code, sage_name, status)
     values
-      ('t0000000-0000-4000-8000-000000000001', 'Test Transporter A', 'TR-001', 'Test Transporter A', 'draft'),
-      ('t0000000-0000-4000-8000-000000000002', 'Test Transporter B', 'TR-002', 'Test Transporter B', 'draft')
+      ('b0000000-0000-4000-8000-000000000001', 'Test Transporter A', 'TR-001', 'Test Transporter A', 'draft'),
+      ('b0000000-0000-4000-8000-000000000002', 'Test Transporter B', 'TR-002', 'Test Transporter B', 'draft')
     on conflict (id) do nothing;
   else
     raise notice 'seed: public.transporters does not exist yet - skipped';
@@ -105,14 +109,17 @@ end
 $$;
 
 -- Vehicle variants used by the GIT tests:
---   ...001  valid policy of transporter A (cover 500000, expiry 2030-12-31)
+--
+-- Every date of the fixtures is RELATIVE to current_date, so that the suite
+-- never starts failing because a hard coded date has passed:
+--   ...001  valid policy of transporter A (cover 500000, expiry current_date + 3650)
 --   ...002  valid policy of transporter B (used for the "wrong transporter" test)
 --   ...003  no policy number
 --   ...004  no expiry date
 --   ...005  no cover limit
 --   ...006  cover limit too low (1000)
---   ...007  expired policy (2026-01-01)
---   ...008  expires before the delivery date (2026-12-15)
+--   ...007  expired policy (current_date - 30 - already in the past)
+--   ...008  expires before the delivery date (current_date + 24)
 do $$
 begin
   if to_regclass('public.transporter_vehicles') is not null then
@@ -120,22 +127,22 @@ begin
       (id, transporter_id, registration, git_policy_number, git_insurer,
        git_cover_limit_zar, git_expiry, driver_licence_expiry)
     values
-      ('v0000000-0000-4000-8000-000000000001', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-001', 'GIT-A-001', 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30'),
-      ('v0000000-0000-4000-8000-000000000002', 't0000000-0000-4000-8000-000000000002',
-       'TEST-B-001', 'GIT-B-001', 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30'),
-      ('v0000000-0000-4000-8000-000000000003', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-002', null, 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30'),
-      ('v0000000-0000-4000-8000-000000000004', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-003', 'GIT-A-004', 'Test Insurer', 500000.00, null, '2030-06-30'),
-      ('v0000000-0000-4000-8000-000000000005', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-004', 'GIT-A-005', 'Test Insurer', null, '2030-12-31', '2030-06-30'),
-      ('v0000000-0000-4000-8000-000000000006', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-005', 'GIT-A-006', 'Test Insurer', 1000.00, '2030-12-31', '2030-06-30'),
-      ('v0000000-0000-4000-8000-000000000007', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-006', 'GIT-A-007', 'Test Insurer', 500000.00, '2026-01-01', '2026-06-30'),
-      ('v0000000-0000-4000-8000-000000000008', 't0000000-0000-4000-8000-000000000001',
-       'TEST-A-007', 'GIT-A-008', 'Test Insurer', 500000.00, '2026-12-15', '2030-06-30')
+      ('f0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-001', 'GIT-A-001', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-000000000002',
+       'TEST-B-001', 'GIT-B-001', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-002', null, 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-003', 'GIT-A-004', 'Test Insurer', 500000.00, null, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000005', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-004', 'GIT-A-005', 'Test Insurer', null, current_date + 3650, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000006', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-005', 'GIT-A-006', 'Test Insurer', 1000.00, current_date + 3650, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000007', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-006', 'GIT-A-007', 'Test Insurer', 500000.00, current_date - 30, current_date + 900),
+      ('f0000000-0000-4000-8000-000000000008', 'b0000000-0000-4000-8000-000000000001',
+       'TEST-A-007', 'GIT-A-008', 'Test Insurer', 500000.00, current_date + 24, current_date + 900)
     on conflict (id) do nothing;
   else
     raise notice 'seed: public.transporter_vehicles does not exist yet - skipped';
@@ -169,14 +176,14 @@ begin
     insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
     values
       ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 1,
-       't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000001',
-       '2026-12-01', 'planned'),
+       'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+       current_date + 30, 'planned'),
       ('20000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 1,
-       't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000001',
-       '2026-12-01', 'planned'),
+       'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+       current_date + 30, 'planned'),
       ('20000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000002', 2,
-       't0000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-000000000001',
-       '2026-12-02', 'planned')
+       'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+       current_date + 31, 'planned')
     on conflict (id) do nothing;
   else
     raise notice 'seed: public.legs does not exist yet - skipped';
@@ -189,7 +196,7 @@ begin
        usd_zar_rate, rate_date, rate_source, entered_by)
     values
       ('20000000-0000-4000-8000-000000000001', 1000.00, 'USD', 500.00, 'ZAR',
-       18.000000, '2026-11-01', 'test', 'a0000000-0000-4000-8000-000000000003'),
+       18.000000, current_date - 7, 'test', 'a0000000-0000-4000-8000-000000000003'),
       ('20000000-0000-4000-8000-000000000002', 2000.00, 'ZAR', 900.00, 'ZAR',
        null, null, null, 'a0000000-0000-4000-8000-000000000001')
     on conflict (leg_id) do nothing;

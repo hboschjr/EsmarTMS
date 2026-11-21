@@ -10,6 +10,7 @@
 #
 # Every test file declares its planned number of assertions in its first line:
 #   -- plan: 12
+# tests/concurrency.sh declares the same thing in a "# plan: N" line.
 # The runner counts the result lines that start with "ok " and "not ok ".  Any
 # planned test that did not print a result counts as failed.
 #
@@ -96,17 +97,21 @@ done
 
 # --- 5. concurrency ---------------------------------------------------------
 echo
-echo "-- running tests/concurrency.sh (planned 1)"
+# the number of expected result lines is declared in tests/concurrency.sh
+cplan="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$REPO_ROOT/tests/concurrency.sh" \
+         | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\).*/\1/p')"
+[ -n "$cplan" ] || cplan=1
+echo "-- running tests/concurrency.sh (planned $cplan)"
 cout="$(bash tests/concurrency.sh 2>&1)"
 printf '%s\n' "$cout"
 cok="$(printf '%s\n' "$cout" | grep -c '^ok ' || true)"
 cnok="$(printf '%s\n' "$cout" | grep -c '^not ok ' || true)"
 cgot=$((cok + cnok))
 cmissing=0
-if [ "$cgot" -lt 1 ]; then
-  cmissing=1
+if [ "$cgot" -lt "$cplan" ]; then
+  cmissing=$((cplan - cgot))
 fi
-total_planned=$((total_planned + 1))
+total_planned=$((total_planned + cplan))
 total_ok=$((total_ok + cok))
 total_failed=$((total_failed + cnok + cmissing))
 

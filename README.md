@@ -4,9 +4,19 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**This branch is at step 1 of the PR1 plan: the tests exist, the schema does not.**
-Every assertion therefore fails on purpose - that is the "failing tests first"
-commit. The migrations that make them pass land in a later commit.
+**The schema is in place and the suite of the review rounds 1, 2 and 3 is green**: the
+suite has 226 tests.  The 215 tests of the rounds 1, 2 and 3 all pass; the 11 new
+tests of review round 4 come on top of them: the 6 `R4-A*` assertions of the
+single-use guard of the approval requests PASS on the current code (the guard already
+works - they are the missing coverage, not a finding) and the 2 `R4-B*` assertions
+of the override reason refuse a reason of ten NEXT LINEs.  `R4-B1` (ten NEXT LINEs
+plus one letter) fails on purpose and becomes green with the round 4 fix
+(`SUMMARY: planned=226 passed=225 failed=1`, see `docs/test-run-r4-before.txt`).
+The `R1-*` and `R2-*` tests of the review rounds are ordinary tests of that suite -
+they are not failing tests any more - and the negative amount tests of Herman's
+rule carry the prefix `H-1:`.  The migrations in `supabase/migrations/` are applied
+in filename order and they never touch the schema `auth`, so they stay valid on a
+real Supabase project.
 
 ## Layout
 

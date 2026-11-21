@@ -88,3 +88,20 @@ grant usage on schema auth to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
 grant execute on function auth.jwt() to anon, authenticated;
 grant usage on schema public to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Default privileges - the WORST CASE, like stock Supabase
+--
+-- A stock Supabase project grants ALL on every new table, sequence and
+-- function of the schema public to anon and to authenticated ("auto-grant API
+-- access to new tables").  The local stub imitates exactly that, so the
+-- migrations are forced to REVOKE those privileges again and to grant only
+-- what the application really needs - see the addendum (Dennis 18:12).
+--
+-- ALTER DEFAULT PRIVILEGES only applies to the objects that are created
+-- LATER by the same role, and the migrations are applied as postgres, so this
+-- really hits the tables, sequences and functions of the migrations.
+-- ---------------------------------------------------------------------------
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant all on sequences to anon, authenticated;
+alter default privileges in schema public grant all on functions to anon, authenticated;

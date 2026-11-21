@@ -1,4 +1,4 @@
--- plan: 25
+-- plan: 36
 -- tests/08_git.sql
 --
 -- The GIT (goods in transit) hard block: the database fails closed.
@@ -444,5 +444,223 @@ select tap.throws($sql$
           current_date + 10);$sql$,
   'GIT',
   'R1-6: a vehicle with a blank (spaces only) GIT policy number is refused by the GIT block');
+
+-- ===========================================================================
+-- PR1 REVIEW ROUND 2 (Dennis, must-fix 1 and 2) - the FAILING tests
+--
+-- Every R2-* assertion below FAILS on the schema of commit e70833c.  They are
+-- the failing tests that the fix of the round 2 must-fixes has to make pass.
+--
+-- The rows of this section (created by the setup below):
+--   f0000000-...-0000000000c1  a vehicle whose GIT policy number is a tab
+--   f0000000-...-0000000000c2  ... a newline
+--   f0000000-...-0000000000c3  ... a CRLF
+--   f0000000-...-0000000000c4  ... a no-break space (U+00A0)
+--   f0000000-...-0000000000c5  ... an em space (U+2003)
+--   f0000000-...-0000000000c6  ... an ideographic space (U+3000)
+--   f0000000-...-0000000000c7  ... a zero width no-break space (U+FEFF)
+--   f0000000-...-0000000000c8  a vehicle that carries a NaN cover limit
+--   e8000000-...-000000000020  the load of the whitespace policy tests
+--   e8000000-...-000000000021  the 99 999 999 ZAR load of the NaN cover test
+--
+-- House rules of this section:
+--   * a policy number that consists of whitespace only is a policy number that
+--     is MISSING - the GIT check has to fail closed on it, exactly as it does
+--     on an empty policy number.  btrim() strips spaces only, so every one of
+--     the characters below slips through the check of today;
+--   * every other GIT rule is satisfied by the fixtures (the cover is 500 000,
+--     the load is worth 50 000, the expiry is current_date + 3650 and the
+--     delivery date is current_date + 10), so the missing policy is the ONLY
+--     rule that can fire;
+--   * PostgreSQL ranks NaN above every other number, so "load value > cover"
+--     is FALSE for a NaN cover - that is Dennis's repro: a vehicle with a NaN
+--     cover would take a 99 999 999 ZAR load through the GIT block.
+-- ===========================================================================
+
+do $$ begin perform tap.logout(); end $$;   -- the setup runs as postgres
+
+select tap.lives($sql$
+  insert into public.transporter_vehicles
+    (id, transporter_id, registration, git_policy_number, git_insurer,
+     git_cover_limit_zar, git_expiry, driver_licence_expiry)
+  values ('f0000000-0000-4000-8000-0000000000c1', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C1', E'\t', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c2', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C2', E'\n', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c3', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C3', E'\r\n', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c4', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C4', U&'\00A0', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c5', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C5', U&'\2003', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c6', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C6', U&'\3000', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c7', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C7', U&'\FEFF', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000c8', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-C8', 'GIT-T08-C8', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+  on conflict (id) do nothing;$sql$,
+  'setup (R2): created the seven whitespace policy vehicles and the NaN cover vehicle');
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000003'); end $$;  -- operations
+
+select tap.lives($sql$
+  insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+  values ('e8000000-0000-4000-8000-000000000020', 'LC', 'c0000000-0000-4000-8000-000000000001',
+          50000.00, 't08 r2 whitespace policy'),
+         ('e8000000-0000-4000-8000-000000000021', 'LC', 'c0000000-0000-4000-8000-000000000001',
+          99999999.00, 't08 r2 nan cover');$sql$,
+  'setup (R2): created the load of the whitespace policy tests and the 99 999 999 ZAR load');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only a tab is a policy number that is missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000020', 'e8000000-0000-4000-8000-000000000020', 1,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c1',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only a tab is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only a newline is a policy number that is
+--       missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000021', 'e8000000-0000-4000-8000-000000000020', 2,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c2',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only a newline is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only a CRLF (what pasting an empty spreadsheet
+--       cell gives) is a policy number that is missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000022', 'e8000000-0000-4000-8000-000000000020', 3,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c3',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only a CRLF is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only a no-break space (U+00A0) is a policy
+--       number that is missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000023', 'e8000000-0000-4000-8000-000000000020', 4,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c4',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only a no-break space (U+00A0) is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only an em space (U+2003) is a policy number
+--       that is missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000024', 'e8000000-0000-4000-8000-000000000020', 5,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c5',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only an em space (U+2003) is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only an ideographic space (U+3000) is a policy
+--       number that is missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000025', 'e8000000-0000-4000-8000-000000000020', 6,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c6',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only an ideographic space (U+3000) is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-1: a policy number that is only a zero width no-break space (U+FEFF) is
+--       a policy number that is missing
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-000000000026', 'e8000000-0000-4000-8000-000000000020', 7,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c7',
+          current_date + 10);$sql$,
+  'GIT',
+  'R2-1: a GIT policy number that is only a zero width no-break space (U+FEFF) is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R2-2: a vehicle with a NaN cover limit may not take a 99 999 999 ZAR load
+--        (Dennis's repro)
+--
+--     Two things have to hold:
+--       * the NaN never lands in git_cover_limit_zar;
+--       * the assignment of that vehicle to the 99 999 999 ZAR load is refused
+--         by the GIT block.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err_cover  text;
+    v_err_assign text;
+    v_cover      numeric;
+  begin
+    -- administration enters a NaN cover limit
+    -- (the write may already be refused - that is the fix of must-fix 2)
+    perform tap.login('a0000000-0000-4000-8000-000000000002');
+    begin
+      update public.transporter_vehicles
+         set git_cover_limit_zar = 'NaN'::numeric
+       where id = 'f0000000-0000-4000-8000-0000000000c8';
+    exception when others then
+      v_err_cover := sqlerrm;
+    end;
+
+    -- operations assigns that vehicle to the 99 999 999 ZAR load
+    perform tap.login('a0000000-0000-4000-8000-000000000003');
+    begin
+      insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+      values ('e9000000-0000-4000-8000-000000000028', 'e8000000-0000-4000-8000-000000000021', 1,
+              'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000c8',
+              current_date + 10);
+    exception when others then
+      v_err_assign := sqlerrm;
+    end;
+
+    select git_cover_limit_zar into v_cover
+      from public.transporter_vehicles
+     where id = 'f0000000-0000-4000-8000-0000000000c8';
+
+    if v_cover is not distinct from 'NaN'::numeric then
+      raise exception 'the NaN cover was stored anyway (cover=%)', v_cover;
+    end if;
+
+    if v_err_assign is null or v_err_assign not like '%GIT%' then
+      raise exception 'the assignment was not refused by the GIT block: %',
+        coalesce(v_err_assign, 'the leg was inserted');
+    end if;
+
+    raise exception 'GIT refused: %', v_err_assign;
+  end $$;$sql$,
+  'GIT refused',
+  'R2-2: a vehicle with a NaN cover limit may not take a 99 999 999 ZAR load');
+
+-- ---------------------------------------------------------------------------
+-- R2-S: the reason of a GIT override has to hold at least 10 characters that
+--        are not whitespace - 10 newlines are not a reason
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
+
+select tap.throws($sql$
+  insert into public.git_overrides (leg_id, reason)
+  values ('e9000000-0000-4000-8000-000000000009', E'\n\n\n\n\n\n\n\n\n\n');$sql$,
+  'reason|check constraint|row-level security|permission denied',
+  'R2-S: a GIT override reason that is only whitespace is refused');
 
 rollback;

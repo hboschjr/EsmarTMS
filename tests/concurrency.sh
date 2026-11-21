@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 2
+# plan: 3
 # ---------------------------------------------------------------------------
 # tests/concurrency.sh
 #
@@ -16,11 +16,13 @@
 # The second test is the concurrent GIT race of the PR1 review (Dennis, must-fix
 # 8) - see the R1-8 section at the bottom of this file.
 #
-# Prints exactly two result lines:
+# Prints exactly three result lines:
 #   ok - concurrent creation issues 100 unique loadcons
 #   not ok - concurrent creation issues 100 unique loadcons (...)
 #   ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
 #   not ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT (...)
+#   ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds
+#   not ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds (...)
 # ---------------------------------------------------------------------------
 set -u
 
@@ -144,4 +146,28 @@ if [ "${violations:-1}" = "0" ]; then
   echo "ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT"
 else
   echo "not ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT (${violations:-0} legs above the cover of their vehicle)"
+fi
+
+# ---------------------------------------------------------------------------
+# R1-8 (strengthened, round 2): the outcome of EVERY session
+#
+# The final state alone does not prove that the race was refused for the right
+# reason: both race statements could have failed for another reason and the
+# state would still be clean.  Exactly one of the two statements has to be
+# refused with a GIT error and the other one has to succeed - no error at all.
+#
+# psql is run with -q, so a successful statement prints nothing and a refused
+# statement prints "ERROR:  GIT: ...".
+# ---------------------------------------------------------------------------
+a_err="$(grep -c 'ERROR' "$work/race_a.out" 2>/dev/null || true)"
+b_err="$(grep -c 'ERROR' "$work/race_b.out" 2>/dev/null || true)"
+a_git="$(grep -c 'GIT:' "$work/race_a.out" 2>/dev/null || true)"
+b_git="$(grep -c 'GIT:' "$work/race_b.out" 2>/dev/null || true)"
+a_err="${a_err:-0}"; b_err="${b_err:-0}"; a_git="${a_git:-0}"; b_git="${b_git:-0}"
+
+if { [ "$a_git" -ge 1 ] && [ "$b_git" -eq 0 ] && [ "$b_err" -eq 0 ]; } ||
+   { [ "$b_git" -ge 1 ] && [ "$a_git" -eq 0 ] && [ "$a_err" -eq 0 ]; }; then
+  echo "ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds"
+else
+  echo "not ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds (A: errors=${a_err} git=${a_git}, B: errors=${b_err} git=${b_git})"
 fi

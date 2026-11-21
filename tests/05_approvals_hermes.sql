@@ -1,4 +1,4 @@
--- plan: 31
+-- plan: 37
 -- tests/05_approvals_hermes.sql
 --
 -- Approval requests (who may ask, who may decide) and the Hermes blocks.
@@ -892,5 +892,272 @@ select tap.throws($sql$
   end $$;$sql$,
   'approval refused',
   'R1-2: approved_by may not be set by the client outside the approval branch');
+
+-- ===========================================================================
+-- PR1 REVIEW ROUND 2 (Dennis, must-fix 3) - the FAILING tests
+--
+-- Every R2-* assertion below FAILS on the schema of commit e70833c.  They are
+-- the failing tests that the fix of the round 2 must-fixes has to make pass.
+--
+-- The rule: the REQUESTER of an approval request may never do the final step
+-- of that request.
+--   * management 1 raises a transporter_approval request, management 2
+--     approves it - management 1 may then NOT set the transporter to approved;
+--   * the same for the payment schedule: the user that raised the
+--     payment_schedule_confirmation request may not confirm the payment
+--     schedule;
+--   * the DECIDER may do the final step - and then approved_by (and
+--     payment_schedule_confirmed_by) is the decider.
+--
+-- The rows of this section (created by the setup below):
+--   e1000000-...-000000000020  Test R2 Transporter A (the requester test)
+--   e1000000-...-000000000021  Test R2 Transporter B (the schedule test)
+--   e1000000-...-000000000022  Test R2 Transporter C (the decider test)
+--   e1000000-...-000000000023  Test R2 Transporter D (the payment_schedule test)
+--   e1000000-...-000000000024  Test R2 Transporter E (the id test)
+--   e1000000-...-000000000025  the id that finance may not move
+--   d0000000-...-000000000020  transporter_approval          -> ...020
+--   d0000000-...-000000000021  payment_schedule_confirmation -> ...021
+--   d0000000-...-000000000022  transporter_approval          -> ...022
+--
+-- The requests are raised by management user 1 (...004), the decisions are
+-- made by management user 2 (...005).
+--
+-- House rules of this section:
+--   * a write that has to be REFUSED is checked on the state of the row: the
+--     write may be rejected with an error or it may be ignored silently - in
+--     both cases the row must not change.  The wrapper raises "approval
+--     refused" when the write was blocked and something else when it went
+--     through, and the error pattern then decides ok / not ok;
+--   * a field that has to be FORCED to the real user is checked on the value
+--     that is stored - the wrapper raises "approval fields forced" when the
+--     value is the right one.
+-- ===========================================================================
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management 1
+
+select tap.lives($sql$
+  insert into public.transporters (id, name, sage_code, sage_name, status)
+  values ('e1000000-0000-4000-8000-000000000020', 'Test R2 Transporter A', 'TR-R2-01', 'Test R2 Transporter A', 'draft'),
+         ('e1000000-0000-4000-8000-000000000021', 'Test R2 Transporter B', 'TR-R2-02', 'Test R2 Transporter B', 'draft'),
+         ('e1000000-0000-4000-8000-000000000022', 'Test R2 Transporter C', 'TR-R2-03', 'Test R2 Transporter C', 'draft'),
+         ('e1000000-0000-4000-8000-000000000023', 'Test R2 Transporter D', 'TR-R2-04', 'Test R2 Transporter D', 'draft'),
+         ('e1000000-0000-4000-8000-000000000024', 'Test R2 Transporter E', 'TR-R2-05', 'Test R2 Transporter E', 'draft')
+  on conflict (id) do nothing;
+
+  insert into public.approval_requests (id, operation, target_id)
+  values ('d0000000-0000-4000-8000-000000000020', 'transporter_approval', 'e1000000-0000-4000-8000-000000000020'),
+         ('d0000000-0000-4000-8000-000000000021', 'payment_schedule_confirmation', 'e1000000-0000-4000-8000-000000000021'),
+         ('d0000000-0000-4000-8000-000000000022', 'transporter_approval', 'e1000000-0000-4000-8000-000000000022')
+  on conflict (id) do nothing;$sql$,
+  'setup (R2): created the transporters and the approval requests of the review tests');
+
+-- ---------------------------------------------------------------------------
+-- R2-3: the requester of a transporter_approval request may not set the
+--       transporter to approved
+--
+--       management 1 raises the request, management 2 approves it - and now
+--       management 1 is NOT allowed to do the final step.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err    text;
+    v_status text;
+    v_by     uuid;
+  begin
+    -- management 2 approves the request of management 1
+    perform tap.login('a0000000-0000-4000-8000-000000000005');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000020';
+
+    -- management 1 is the requester and may NOT approve the transporter
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    begin
+      update public.transporters
+         set status = 'approved', approved_by = auth.uid(), approved_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000020';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select status, approved_by into v_status, v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000020';
+
+    if v_status = 'approved' or v_by is not null then
+      raise exception 'the requester approved the transporter anyway (status=%, approved_by=%)',
+        v_status, v_by;
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R2-3: the requester of a transporter_approval request may not set the transporter to approved');
+
+-- ---------------------------------------------------------------------------
+-- R2-3: the requester of a payment_schedule_confirmation request may not
+--       confirm the payment schedule
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_by  uuid;
+  begin
+    -- management 2 approves the request of management 1
+    perform tap.login('a0000000-0000-4000-8000-000000000005');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000021';
+
+    -- management 1 is the requester and may NOT confirm the payment schedule
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    begin
+      update public.transporters
+         set payment_schedule_confirmed_by = auth.uid(),
+             payment_schedule_confirmed_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000021';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select payment_schedule_confirmed_by into v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000021';
+
+    if v_by is not null then
+      raise exception 'the requester confirmed the payment schedule anyway (confirmed_by=%)', v_by;
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R2-3: the requester of a payment_schedule_confirmation request may not confirm the payment schedule');
+
+-- ---------------------------------------------------------------------------
+-- R2-3: the DECIDER may do the final step - and then approved_by is the
+--       decider, not the requester
+--
+--       The test proves both sides of the rule on the same transporter: the
+--       requester is refused and the decider gets the transporter approved.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err_req text;
+    v_err_dec text;
+    v_by      uuid;
+  begin
+    -- management 2 approves the request of management 1
+    perform tap.login('a0000000-0000-4000-8000-000000000005');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000022';
+
+    -- management 1 is the requester and may NOT do the final step
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    begin
+      update public.transporters
+         set status = 'approved', approved_by = auth.uid(), approved_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000022';
+    exception when others then
+      v_err_req := sqlerrm;
+    end;
+
+    -- management 2 is the decider and MAY do the final step
+    perform tap.login('a0000000-0000-4000-8000-000000000005');
+    begin
+      update public.transporters
+         set status = 'approved', approved_by = auth.uid(), approved_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000022';
+    exception when others then
+      v_err_dec := sqlerrm;
+    end;
+
+    select approved_by into v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000022';
+
+    if v_err_dec is not null then
+      raise exception 'the decider was refused: %', v_err_dec;
+    end if;
+
+    if v_by is distinct from 'a0000000-0000-4000-8000-000000000005' then
+      raise exception 'approved_by is not the decider (approved_by=%)', v_by;
+    end if;
+
+    if v_err_req is null then
+      raise exception 'the requester was allowed to do the final step';
+    end if;
+
+    raise exception 'approval fields forced: the requester was refused and the decider did the final step';
+  end $$;$sql$,
+  'approval fields forced',
+  'R2-3: the decider of the request may do the final step and approved_by is the decider');
+
+-- ---------------------------------------------------------------------------
+-- R2-S: finance may only confirm the payment schedule of a transporter - it
+--        may not change the payment schedule itself
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000001'); end $$;  -- finance
+
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_ps  text;
+  begin
+    begin
+      update public.transporters
+         set payment_schedule = 'Net 30 days from the delivery date'
+       where id = 'e1000000-0000-4000-8000-000000000023';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select payment_schedule into v_ps
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000023';
+
+    if v_ps is not null then
+      raise exception 'finance changed the payment schedule anyway (payment_schedule=%)', v_ps;
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R2-S: finance may not change transporters.payment_schedule');
+
+-- ---------------------------------------------------------------------------
+-- R2-S: finance may not change the id of a transporter
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err  text;
+    v_moved boolean;
+  begin
+    begin
+      update public.transporters
+         set id = 'e1000000-0000-4000-8000-000000000025'
+       where id = 'e1000000-0000-4000-8000-000000000024';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select exists (select 1 from public.transporters
+                    where id = 'e1000000-0000-4000-8000-000000000025')
+      into v_moved;
+
+    if v_moved then
+      raise exception 'finance moved the transporter to another id anyway';
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R2-S: finance may not change transporters.id');
 
 rollback;

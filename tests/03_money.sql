@@ -1,4 +1,4 @@
--- plan: 42
+-- plan: 44
 -- tests/03_money.sql
 --
 -- Money lives in ONE place: leg_financials.  loads and legs carry no
@@ -569,8 +569,9 @@ select tap.throws($sql$
 -- PR1 REVIEW ROUND 2 (Dennis, must-fix 2) and Herman's decision of the
 -- 21 Nov 2026 20:44 SAST - the FAILING tests
 --
--- Every R2-* assertion below FAILS on the schema of commit e70833c.  They are
--- the failing tests that the fix of the round 2 must-fixes has to make pass.
+-- Every R2-* and H-1-* assertion below FAILS on the schema of commit e70833c.
+-- They are the failing tests that the fix of the round 2 must-fixes has to
+-- make pass.
 --
 -- The numeric money and cover columns of the schema (PR1, the brief):
 --   loads.load_value_zar                numeric(14,2) null
@@ -878,7 +879,7 @@ select tap.throws($sql$
   'R2-2: leg_financials.usd_zar_rate refuses NaN, Infinity and -Infinity');
 
 -- ---------------------------------------------------------------------------
--- R2-3: loads.load_value_zar refuses a negative amount and still accepts zero
+-- H-1: loads.load_value_zar refuses a negative amount and still accepts zero
 --        (Herman, 21 Nov 2026 20:44 SAST: no negative money amounts)
 -- ---------------------------------------------------------------------------
 do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
@@ -936,10 +937,10 @@ select tap.throws($sql$
     raise exception 'value refused: %', coalesce(v_err, 'no error');
   end $$;$sql$,
   'value refused',
-  'R2-3: loads.load_value_zar refuses a negative amount and still accepts zero');
+  'H-1: loads.load_value_zar refuses a negative amount and still accepts zero');
 
 -- ---------------------------------------------------------------------------
--- R2-3: transporter_vehicles.git_cover_limit_zar refuses a negative amount
+-- H-1: transporter_vehicles.git_cover_limit_zar refuses a negative amount
 --        and still accepts zero
 -- ---------------------------------------------------------------------------
 do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
@@ -997,10 +998,10 @@ select tap.throws($sql$
     raise exception 'value refused: %', coalesce(v_err, 'no error');
   end $$;$sql$,
   'value refused',
-  'R2-3: transporter_vehicles.git_cover_limit_zar refuses a negative amount and still accepts zero');
+  'H-1: transporter_vehicles.git_cover_limit_zar refuses a negative amount and still accepts zero');
 
 -- ---------------------------------------------------------------------------
--- R2-3: leg_financials.customer_rate_share refuses a negative amount and
+-- H-1: leg_financials.customer_rate_share refuses a negative amount and
 --        still accepts zero
 -- ---------------------------------------------------------------------------
 do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000001'); end $$;  -- finance
@@ -1058,10 +1059,10 @@ select tap.throws($sql$
     raise exception 'value refused: %', coalesce(v_err, 'no error');
   end $$;$sql$,
   'value refused',
-  'R2-3: leg_financials.customer_rate_share refuses a negative amount and still accepts zero');
+  'H-1: leg_financials.customer_rate_share refuses a negative amount and still accepts zero');
 
 -- ---------------------------------------------------------------------------
--- R2-3: leg_financials.transporter_cost refuses a negative amount and still
+-- H-1: leg_financials.transporter_cost refuses a negative amount and still
 --        accepts zero
 -- ---------------------------------------------------------------------------
 select tap.throws($sql$
@@ -1117,10 +1118,10 @@ select tap.throws($sql$
     raise exception 'value refused: %', coalesce(v_err, 'no error');
   end $$;$sql$,
   'value refused',
-  'R2-3: leg_financials.transporter_cost refuses a negative amount and still accepts zero');
+  'H-1: leg_financials.transporter_cost refuses a negative amount and still accepts zero');
 
 -- ---------------------------------------------------------------------------
--- R2-3: leg_financials.usd_zar_rate refuses a negative rate and a rate of
+-- H-1: leg_financials.usd_zar_rate refuses a negative rate and a rate of
 --        zero - a rate has to be greater than zero
 --
 --     The rule is on the column: a rate that is stored is always greater than
@@ -1178,7 +1179,7 @@ select tap.throws($sql$
     raise exception 'value refused: %', coalesce(v_err, 'no error');
   end $$;$sql$,
   'value refused',
-  'R2-3: leg_financials.usd_zar_rate refuses a negative rate and a rate of zero');
+  'H-1: leg_financials.usd_zar_rate refuses a negative rate and a rate of zero');
 
 -- ---------------------------------------------------------------------------
 -- R2-S: when finance locks a money row, locked_by is the user that locks it
@@ -1257,5 +1258,73 @@ select tap.throws($sql$
   end $$;$sql$,
   'locked_by forced',
   'R2-S: locked_by is forced to the user that locks a money row (management)');
+
+-- ===========================================================================
+-- PR1 REVIEW ROUND 3 (Dennis, the trivial should-fix "locked_by") - the
+-- FAILING test
+--
+-- The rule: locked_by belongs to a lock.  A row that is not locked
+-- (locked_at IS NULL) carries no locked_by either: a client that writes
+-- locked_by without a lock is refused, or the value is overwritten with NULL.
+--
+-- The rows of this section (created by the setup below):
+--   3b000000-...-000000000011  the money row of the locked_by test
+--
+-- House rules of this section:
+--   * the stored value decides: a write that is ignored silently counts as
+--     "not refused" as well;
+--   * the row of this test is not locked, so the rule of the lock itself is
+--     never the reason why the write may be refused.
+-- ===========================================================================
+
+do $$ begin perform tap.logout(); end $$;   -- the setup runs as postgres
+
+select tap.lives($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('3b000000-0000-4000-8000-000000000011', '3a000000-0000-4000-8000-000000000002', 7,
+          'b0000000-0000-4000-8000-000000000001', null, current_date + 10);
+
+  insert into public.leg_financials
+    (leg_id, customer_rate_share, customer_currency, transporter_cost, cost_currency,
+     usd_zar_rate, rate_date, rate_source, entered_by)
+  values ('3b000000-0000-4000-8000-000000000011', 1000.00, 'ZAR', 500.00, 'ZAR',
+          null, null, null, 'a0000000-0000-4000-8000-000000000001');$sql$,
+  'setup (R3): created the leg and the money row of the locked_by test');
+
+-- ---------------------------------------------------------------------------
+-- R3-S: locked_by is NULL while locked_at is NULL - a client may not name
+--        the locker of a row that is not locked
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000001'); end $$;  -- finance
+
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_by  uuid;
+  begin
+    begin
+      update public.leg_financials
+         set locked_by = 'a0000000-0000-4000-8000-000000000004'
+       where leg_id = '3b000000-0000-4000-8000-000000000011';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select locked_by into v_by
+      from public.leg_financials
+     where leg_id = '3b000000-0000-4000-8000-000000000011';
+
+    -- the stored value decides: a refused write and a value that was
+    -- overwritten with NULL are both a refusal
+    if v_by is not null then
+      raise exception 'locked_by was stored without a lock (locked_by=%)', v_by;
+    end if;
+
+    raise exception 'locked_by refused: %',
+      coalesce(v_err, 'the value was overwritten with NULL');
+  end $$;$sql$,
+  'locked_by refused',
+  'R3-S: locked_by is NULL while locked_at is NULL');
 
 rollback;

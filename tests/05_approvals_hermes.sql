@@ -1,4 +1,4 @@
--- plan: 37
+-- plan: 44
 -- tests/05_approvals_hermes.sql
 --
 -- Approval requests (who may ask, who may decide) and the Hermes blocks.
@@ -1171,5 +1171,320 @@ select tap.throws($sql$
   end $$;$sql$,
   'approval refused',
   'R2-S: finance may not change transporters.id');
+
+-- ===========================================================================
+-- PR1 REVIEW ROUND 3 (Dennis, should-fix 2) and the trivial should-fixes -
+-- the FAILING tests
+--
+-- The rule: an approval request is SINGLE USE.  A request that has already
+-- carried an approval may not carry a second one - the approval belongs to
+-- the state of the transporter at the moment of the decision.
+--
+--   * administration raises a payment_schedule_confirmation request,
+--     management 1 decides it and confirms the payment schedule on it, the
+--     schedule is changed afterwards (which clears the confirmation) and
+--     management 1 tries to confirm again on the SAME old request: refused;
+--   * administration raises a transporter_approval request, management 1
+--     decides it and approves the transporter, the transporter leaves the
+--     approved state and management 1 tries to approve again on the SAME old
+--     request: refused;
+--   * a NEW request, decided by a user that is not the requester, still works:
+--     a request is not burned for good.
+--
+-- The trivial should-fix of round 3: the requester of a request may never do
+-- the final step - the rule is role independent, and this test proves it for
+-- finance as the requester of a payment_schedule_confirmation request.
+--
+-- The rows of this section (created by the setup below):
+--   e1000000-...-000000000030  Test R3 Transporter A (the payment schedule)
+--   e1000000-...-000000000031  Test R3 Transporter B (the transporter approval)
+--   e1000000-...-000000000032  Test R3 Transporter C (the new request)
+--   e1000000-...-000000000033  Test R3 Transporter D (the new request)
+--   e1000000-...-000000000034  Test R3 Transporter E (finance as requester)
+--   d0000000-...-000000000030  payment_schedule_confirmation -> ...030
+--   d0000000-...-000000000031  transporter_approval          -> ...031
+--
+-- The requests of the setup are raised by administration (...002), the
+-- decisions are made by management 1 (...004).
+--
+-- House rules of this section:
+--   * a write that has to be REFUSED is checked on the state of the row: the
+--     write may be rejected with an error or it may be ignored silently - in
+--     both cases the row must not change;
+--   * a request that is raised inside a test is raised by the user that the
+--     test logs in as, never by somebody else.
+-- ===========================================================================
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management 1
+
+select tap.lives($sql$
+  insert into public.transporters (id, name, sage_code, sage_name, status)
+  values ('e1000000-0000-4000-8000-000000000030', 'Test R3 Transporter A', 'TR-R3-01', 'Test R3 Transporter A', 'draft'),
+         ('e1000000-0000-4000-8000-000000000031', 'Test R3 Transporter B', 'TR-R3-02', 'Test R3 Transporter B', 'draft'),
+         ('e1000000-0000-4000-8000-000000000032', 'Test R3 Transporter C', 'TR-R3-03', 'Test R3 Transporter C', 'draft'),
+         ('e1000000-0000-4000-8000-000000000033', 'Test R3 Transporter D', 'TR-R3-04', 'Test R3 Transporter D', 'draft'),
+         ('e1000000-0000-4000-8000-000000000034', 'Test R3 Transporter E', 'TR-R3-05', 'Test R3 Transporter E', 'draft')
+  on conflict (id) do nothing;$sql$,
+  'setup (R3): created the transporters of the review tests');
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000002'); end $$;  -- administration
+
+select tap.lives($sql$
+  insert into public.approval_requests (id, operation, target_id)
+  values ('d0000000-0000-4000-8000-000000000030', 'payment_schedule_confirmation',
+          'e1000000-0000-4000-8000-000000000030'),
+         ('d0000000-0000-4000-8000-000000000031', 'transporter_approval',
+          'e1000000-0000-4000-8000-000000000031')
+  on conflict (id) do nothing;$sql$,
+  'setup (R3): created the approval requests of the review tests');
+
+-- ---------------------------------------------------------------------------
+-- R3-7: an approved payment_schedule_confirmation request is single use -
+--       the old request may not confirm the schedule a second time
+--
+--       The repro of Dennis: administration requests the confirmation,
+--       management 1 decides and confirms it, the schedule is changed
+--       afterwards (that clears the confirmation) and management 1 confirms
+--       again on the SAME old request.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_by  uuid;
+  begin
+    -- management 1 decides the request of administration
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000030';
+
+    -- management 1 confirms the payment schedule on that request
+    update public.transporters
+       set payment_schedule_confirmed_by = auth.uid(),
+           payment_schedule_confirmed_at = now()
+     where id = 'e1000000-0000-4000-8000-000000000030';
+
+    -- administration changes the schedule: the confirmation is cleared
+    perform tap.login('a0000000-0000-4000-8000-000000000002');
+    update public.transporters
+       set payment_schedule = 'Net 30 days from the delivery date'
+     where id = 'e1000000-0000-4000-8000-000000000030';
+
+    -- management 1 confirms again on the SAME old request
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    begin
+      update public.transporters
+         set payment_schedule_confirmed_by = auth.uid(),
+             payment_schedule_confirmed_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000030';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select payment_schedule_confirmed_by into v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000030';
+
+    if v_by is not null then
+      raise exception 'the old request was used a second time (payment_schedule_confirmed_by=%)', v_by;
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R3-7: an approved payment_schedule_confirmation request is single use');
+
+-- ---------------------------------------------------------------------------
+-- R3-8: an approved transporter_approval request is single use - the old
+--       request may not approve the transporter a second time
+--
+--       The transporter leaves the approved state (it is set inactive) and
+--       management 1 approves it again on the SAME old request.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err    text;
+    v_status text;
+    v_by     uuid;
+  begin
+    -- management 1 decides the request of administration
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000031';
+
+    -- management 1 approves the transporter on that request
+    update public.transporters
+       set status = 'approved', approved_by = auth.uid(), approved_at = now()
+     where id = 'e1000000-0000-4000-8000-000000000031';
+
+    -- administration sets the transporter inactive: it leaves the approved state
+    perform tap.login('a0000000-0000-4000-8000-000000000002');
+    update public.transporters
+       set status = 'inactive'
+     where id = 'e1000000-0000-4000-8000-000000000031';
+
+    -- management 1 approves again on the SAME old request
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    begin
+      update public.transporters
+         set status = 'approved', approved_by = auth.uid(), approved_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000031';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select status, approved_by into v_status, v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000031';
+
+    if v_status = 'approved' or v_by is not null then
+      raise exception 'the old request was used a second time (status=%, approved_by=%)',
+        v_status, v_by;
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R3-8: an approved transporter_approval request is single use');
+
+-- ---------------------------------------------------------------------------
+-- R3-9: a NEW payment_schedule_confirmation request, decided by a user that
+--       is not the requester, still carries the confirmation
+--
+--       The transporter of the test above is used again, so that a request is
+--       not burned for good.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_by  uuid;
+  begin
+    -- administration raises a NEW request for the same transporter
+    perform tap.login('a0000000-0000-4000-8000-000000000002');
+    insert into public.approval_requests (id, operation, target_id)
+    values ('d0000000-0000-4000-8000-000000000032', 'payment_schedule_confirmation',
+            'e1000000-0000-4000-8000-000000000030');
+
+    -- management 1 decides it
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000032';
+
+    -- management 1 confirms the payment schedule on the new request
+    update public.transporters
+       set payment_schedule_confirmed_by = auth.uid(),
+           payment_schedule_confirmed_at = now()
+     where id = 'e1000000-0000-4000-8000-000000000030';
+
+    select payment_schedule_confirmed_by into v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000030';
+
+    if v_by is distinct from 'a0000000-0000-4000-8000-000000000004' then
+      raise exception 'the new request did not carry the confirmation (confirmed_by=%)',
+        coalesce(v_by::text, 'null');
+    end if;
+
+    raise exception 'approval fields forced: the new request carried the confirmation';
+  end $$;$sql$,
+  'approval fields forced',
+  'R3-9: a new payment_schedule_confirmation request that is decided by a non-requester carries the confirmation');
+
+-- ---------------------------------------------------------------------------
+-- R3-10: a NEW transporter_approval request, decided by a user that is not
+--        the requester, still carries the approval
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err    text;
+    v_status text;
+    v_by     uuid;
+  begin
+    -- administration raises a NEW request for the same transporter
+    perform tap.login('a0000000-0000-4000-8000-000000000002');
+    insert into public.approval_requests (id, operation, target_id)
+    values ('d0000000-0000-4000-8000-000000000033', 'transporter_approval',
+            'e1000000-0000-4000-8000-000000000031');
+
+    -- management 1 decides it
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000033';
+
+    -- management 1 approves the transporter on the new request
+    update public.transporters
+       set status = 'approved', approved_by = auth.uid(), approved_at = now()
+     where id = 'e1000000-0000-4000-8000-000000000031';
+
+    select status, approved_by into v_status, v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000031';
+
+    if v_status is distinct from 'approved'
+       or v_by is distinct from 'a0000000-0000-4000-8000-000000000004' then
+      raise exception 'the new request did not carry the approval (status=%, approved_by=%)',
+        coalesce(v_status, 'null'), coalesce(v_by::text, 'null');
+    end if;
+
+    raise exception 'approval fields forced: the new request carried the approval';
+  end $$;$sql$,
+  'approval fields forced',
+  'R3-10: a new transporter_approval request that is decided by a non-requester carries the approval');
+
+-- ---------------------------------------------------------------------------
+-- R3-S: the requester of a payment_schedule_confirmation request may not
+--       confirm the payment schedule - the rule is role independent
+--
+--       This assertion passes already: it is the missing coverage of the
+--       round 3 review, not a finding of its own.
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_by  uuid;
+  begin
+    -- finance raises the request
+    perform tap.login('a0000000-0000-4000-8000-000000000001');
+    insert into public.approval_requests (id, operation, target_id)
+    values ('d0000000-0000-4000-8000-000000000034', 'payment_schedule_confirmation',
+            'e1000000-0000-4000-8000-000000000034');
+
+    -- management decides it
+    perform tap.login('a0000000-0000-4000-8000-000000000004');
+    update public.approval_requests
+       set status = 'approved'
+     where id = 'd0000000-0000-4000-8000-000000000034';
+
+    -- finance is the requester and may NOT confirm the payment schedule
+    perform tap.login('a0000000-0000-4000-8000-000000000001');
+    begin
+      update public.transporters
+         set payment_schedule_confirmed_by = auth.uid(),
+             payment_schedule_confirmed_at = now()
+       where id = 'e1000000-0000-4000-8000-000000000034';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select payment_schedule_confirmed_by into v_by
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000034';
+
+    if v_by is not null then
+      raise exception 'the requester confirmed the payment schedule anyway (confirmed_by=%)', v_by;
+    end if;
+
+    raise exception 'approval refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'approval refused',
+  'R3-S: finance as the requester of a payment_schedule_confirmation request may not confirm the payment schedule');
 
 rollback;

@@ -495,13 +495,11 @@ begin
        or new.approved_by is distinct from old.approved_by
        or new.approved_at is distinct from old.approved_at
        or new.id is distinct from old.id
-       -- finance does not write the terms of a transporter: it may not set the
-       -- payment schedule of a transporter whose schedule has not been
-       -- confirmed yet.  A change of a schedule that has been confirmed stays
-       -- allowed and clears the confirmation - the confirmation belongs to the
-       -- schedule that was confirmed.
-       or (new.payment_schedule is distinct from old.payment_schedule
-           and old.payment_schedule_confirmed_by is null)) then
+       -- finance does not write the terms of a transporter: the payment
+       -- schedule is set by administration (or management) and finance only
+       -- confirms it.  Finance may never change the schedule - not even the
+       -- schedule of a transporter that has not been confirmed yet.
+       or new.payment_schedule is distinct from old.payment_schedule) then
     raise exception 'approval refused: finance may only confirm the payment schedule of a transporter';
   end if;
 

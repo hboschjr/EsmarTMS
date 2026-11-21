@@ -1,4 +1,4 @@
--- plan: 25
+-- plan: 29
 -- tests/03_money.sql
 --
 -- Money lives in ONE place: leg_financials.  loads and legs carry no
@@ -400,5 +400,169 @@ select tap.is_count($sql$
      and atttypid = 1700;$sql$,
   3,
   'the leg_financials money columns are of the numeric type');
+
+-- ===========================================================================
+-- PR1 REVIEW ROUND 1 (Dennis, must-fix 3) - the FAILING tests
+--
+-- Every R1-* assertion below FAILS on the schema of commit 21c54c1.  They are
+-- the failing tests that the fix of the must-fixes has to make pass.
+--
+-- The rows of this section (created by the setup below):
+--   e3a000000-...-000000000001  the load of the review tests
+--   e3b000000-...-000000000001  the leg with the unlocked money row
+--   e3b000000-...-000000000002  the leg with the money row that finance locks
+--   e3b000000-...-000000000003  the leg of the locked insert test
+--   e3b000000-...-000000000004  the leg of the entered_by test
+--
+-- House rules of this section:
+--   * a write that has to be REFUSED is checked on the state of the row: the
+--     write may be rejected with an error or it may be ignored silently - in
+--     both cases the row must not change;
+--   * a field that has to be FORCED to the real user is checked on the value
+--     that is stored.
+-- ===========================================================================
+
+do $$ begin perform tap.logout(); end $$;   -- the setup runs as postgres
+
+select tap.lives($sql$
+  insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+  values ('3a000000-0000-4000-8000-000000000001', 'LC', 'draft',
+          'c0000000-0000-4000-8000-000000000001', 50000.00, 't03 r1 load');
+
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('3b000000-0000-4000-8000-000000000001', '3a000000-0000-4000-8000-000000000001', 1,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001', current_date + 10),
+         ('3b000000-0000-4000-8000-000000000002', '3a000000-0000-4000-8000-000000000001', 2,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001', current_date + 10),
+         ('3b000000-0000-4000-8000-000000000003', '3a000000-0000-4000-8000-000000000001', 3,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001', current_date + 10),
+         ('3b000000-0000-4000-8000-000000000004', '3a000000-0000-4000-8000-000000000001', 4,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001', current_date + 10);
+
+  insert into public.leg_financials
+    (leg_id, customer_rate_share, customer_currency, transporter_cost, cost_currency,
+     usd_zar_rate, rate_date, rate_source, entered_by)
+  values ('3b000000-0000-4000-8000-000000000001', 1000.00, 'ZAR', 500.00, 'ZAR',
+          null, null, null, 'a0000000-0000-4000-8000-000000000003'),
+         ('3b000000-0000-4000-8000-000000000002', 1000.00, 'ZAR', 500.00, 'ZAR',
+          null, null, null, 'a0000000-0000-4000-8000-000000000003');$sql$,
+  'setup (R1): created the load, the legs and the two money rows of the review tests');
+
+-- ---------------------------------------------------------------------------
+-- R1-3: operations may not unlock a money row that finance has locked and
+--       change it - a locked row is the final word of finance
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err    text;
+    v_locked timestamptz;
+    v_cost   numeric;
+  begin
+    -- setup: finance locks the second money row
+    perform tap.logout();
+    update public.leg_financials
+       set locked_at = now(), locked_by = 'a0000000-0000-4000-8000-000000000001'
+     where leg_id = '3b000000-0000-4000-8000-000000000002';
+
+    -- operations tries to unlock the row and to change the cost
+    perform tap.login('a0000000-0000-4000-8000-000000000003');
+    begin
+      update public.leg_financials
+         set locked_at = null, locked_by = null, transporter_cost = 1.00
+       where leg_id = '3b000000-0000-4000-8000-000000000002';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select locked_at, transporter_cost into v_locked, v_cost
+      from public.leg_financials
+     where leg_id = '3b000000-0000-4000-8000-000000000002';
+
+    if v_locked is null or v_cost is distinct from 500.00 then
+      raise exception 'the locked money row was changed anyway (locked_at=%, transporter_cost=%)',
+        v_locked, v_cost;
+    end if;
+
+    raise exception 'refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'refused',
+  'R1-3: operations cannot unlock a finance-locked money row and change it');
+
+-- ---------------------------------------------------------------------------
+-- R1-3: operations may not insert a money row that is already locked
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000003'); end $$;  -- operations
+
+select tap.throws($sql$
+  do $$
+  declare
+    v_err    text;
+    v_locked timestamptz;
+    v_by     uuid;
+  begin
+    begin
+      insert into public.leg_financials
+        (leg_id, customer_rate_share, customer_currency, transporter_cost, cost_currency,
+         locked_at, locked_by)
+      values ('3b000000-0000-4000-8000-000000000003', 100.00, 'ZAR', 50.00, 'ZAR',
+              now(), 'a0000000-0000-4000-8000-000000000001');
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    -- the row is read as postgres: operations may not read a row that carries
+    -- somebody else's lock
+    perform tap.logout();
+    select locked_at, locked_by into v_locked, v_by
+      from public.leg_financials
+     where leg_id = '3b000000-0000-4000-8000-000000000003';
+
+    if v_locked is not null or v_by is not null then
+      raise exception 'the money row was inserted locked anyway (locked_at=%, locked_by=%)',
+        v_locked, v_by;
+    end if;
+
+    raise exception 'refused: %', coalesce(v_err, 'the lock was cleared');
+  end $$;$sql$,
+  'refused',
+  'R1-3: operations cannot insert a money row that is already locked');
+
+-- ---------------------------------------------------------------------------
+-- R1-3: entered_by is the user that entered the row - the client may not
+--       write it
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_by  uuid;
+    v_uid uuid := auth.uid();
+  begin
+    begin
+      insert into public.leg_financials
+        (leg_id, customer_rate_share, customer_currency, transporter_cost, cost_currency,
+         entered_by)
+      values ('3b000000-0000-4000-8000-000000000004', 100.00, 'ZAR', 50.00, 'ZAR',
+              'a0000000-0000-4000-8000-000000000001');
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    -- the row is read as postgres: operations may not read a row that carries
+    -- somebody else's entered_by, and a row it may not read would prove nothing
+    perform tap.logout();
+    select entered_by into v_by
+      from public.leg_financials
+     where leg_id = '3b000000-0000-4000-8000-000000000004';
+
+    if v_by is not null and v_by <> v_uid then
+      raise exception 'the client chose entered_by (entered_by=%, the user is=%)', v_by, v_uid;
+    end if;
+
+    raise exception 'entered_by forced: %', coalesce(v_err, 'the row belongs to the user that entered it');
+  end $$;$sql$,
+  'entered_by forced',
+  'R1-3: entered_by of a money row is forced to the user that enters it');
 
 rollback;

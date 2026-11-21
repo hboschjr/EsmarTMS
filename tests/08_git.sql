@@ -1,4 +1,4 @@
--- plan: 21
+-- plan: 25
 -- tests/08_git.sql
 --
 -- The GIT (goods in transit) hard block: the database fails closed.
@@ -25,19 +25,19 @@
 --   a0000000-0000-4000-8000-000000000004  management  (the override)
 --
 -- Seeded vehicles this file uses (tests/seed.sql):
---   v...001  valid policy of transporter A (cover 500000, expiry 2030-12-31)
+--   v...001  valid policy of transporter A (cover 500000, expiry current_date + 3650)
 --   v...002  valid policy of transporter B
 --   v...003  no policy number
 --   v...004  no expiry date
 --   v...005  no cover limit
 --   v...006  cover limit too low (1000)
---   v...007  expired policy (2026-01-01)
---   v...008  expires before the delivery date (2026-12-15)
+--   v...007  expired policy (current_date - 30)
+--   v...008  expires before the delivery date (current_date + 24)
 --
 -- Two dedicated vehicles are added by this file (operations may not insert a
 -- vehicle, so they are added as postgres before the login):
---   v...a1  cover 500000, expiry 2030-12-31  (the edit tests)
---   v...a2  cover 500000, expiry 2030-12-31  (the expiry edit test)
+--   v...a1  cover 500000, expiry current_date + 3650  (the edit tests)
+--   v...a2  cover 500000, expiry current_date + 3650  (the expiry edit test)
 --
 -- Loads this file creates (every one of them has its own id and a distinctive
 -- notes value):
@@ -76,9 +76,9 @@ select tap.lives($sql$
     (id, transporter_id, registration, git_policy_number, git_insurer,
      git_cover_limit_zar, git_expiry, driver_licence_expiry)
   values ('f0000000-0000-4000-8000-0000000000a1', 'b0000000-0000-4000-8000-000000000001',
-          'TEST-A-GIT-01', 'GIT-T08-001', 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30'),
+          'TEST-A-GIT-01', 'GIT-T08-001', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
          ('f0000000-0000-4000-8000-0000000000a2', 'b0000000-0000-4000-8000-000000000001',
-          'TEST-A-GIT-02', 'GIT-T08-002', 'Test Insurer', 500000.00, '2030-12-31', '2030-06-30')
+          'TEST-A-GIT-02', 'GIT-T08-002', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
   on conflict (id) do nothing;$sql$,
   'setup: created the two dedicated GIT test vehicles');
 
@@ -107,7 +107,7 @@ select tap.lives($sql$
 
 -- ---------------------------------------------------------------------------
 -- 3. an expired GIT policy blocks the assignment
---    (v...007 expired on 2026-01-01, the load value and the delivery date
+--    (v...007 expired 30 days ago, the load value and the delivery date
 --     are in order)
 -- ---------------------------------------------------------------------------
 select tap.throws($sql$
@@ -240,11 +240,14 @@ select tap.throws($sql$
 
 -- ---------------------------------------------------------------------------
 -- 12. moving the delivery date past the GIT expiry is blocked
---     (the expiry of v...a1 is 2030-12-31)
+--     (the expiry of v...a1 is current_date + 3650, the delivery date moves
+--      15 days past it)
 -- ---------------------------------------------------------------------------
 select tap.throws($sql$
   update public.legs
-     set delivery_date = '2031-01-15'
+     set delivery_date = (select git_expiry + 15
+                            from public.transporter_vehicles
+                           where id = 'f0000000-0000-4000-8000-0000000000a1')
    where id = 'e9000000-0000-4000-8000-000000000011';$sql$,
   'GIT: expires before delivery',
   'moving legs.delivery_date past the GIT expiry is blocked');
@@ -352,5 +355,94 @@ select tap.is_true($sql$
              or a.new_data::text like '%e9000000-0000-4000-8000-000000000008%' )
   );$sql$,
   'the management override appears in audit_log');
+
+-- ===========================================================================
+-- PR1 REVIEW ROUND 1 (Dennis, must-fixes 5 and 6) - the FAILING tests
+--
+-- Every R1-* assertion below FAILS on the schema of commit 21c54c1.  They are
+-- the failing tests that the fix of the must-fixes has to make pass.
+--
+-- The rows of this section (created by the setup below):
+--   f0000000-...-0000000000b1  a vehicle whose GIT policy number is empty
+--   f0000000-...-0000000000b2  a vehicle whose GIT policy number is blanks
+--
+-- House rules of this section:
+--   * a write that has to be REFUSED is checked on the state of the row: the
+--     write may be rejected with an error or it may be ignored silently - in
+--     both cases the row must not change.
+-- ===========================================================================
+
+do $$ begin perform tap.logout(); end $$;   -- the setup runs as postgres
+
+select tap.lives($sql$
+  insert into public.transporter_vehicles
+    (id, transporter_id, registration, git_policy_number, git_insurer,
+     git_cover_limit_zar, git_expiry, driver_licence_expiry)
+  values ('f0000000-0000-4000-8000-0000000000b1', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-B1', '', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000b2', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-B2', '   ', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+  on conflict (id) do nothing;$sql$,
+  'setup (R1): created the two vehicles with a blank GIT policy number');
+
+-- ---------------------------------------------------------------------------
+-- R1-5: a vehicle that is on a leg may not be moved to another transporter -
+--       the legs of that vehicle would point at a vehicle of another
+--       transporter
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
+
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_tr  uuid;
+  begin
+    begin
+      update public.transporter_vehicles
+         set transporter_id = 'b0000000-0000-4000-8000-000000000002'
+       where id = 'f0000000-0000-4000-8000-000000000001';
+    exception when others then
+      v_err := sqlerrm;
+    end;
+
+    select transporter_id into v_tr
+      from public.transporter_vehicles
+     where id = 'f0000000-0000-4000-8000-000000000001';
+
+    if v_tr is distinct from 'b0000000-0000-4000-8000-000000000001' then
+      raise exception 'the vehicle was moved to another transporter anyway (transporter_id=%)', v_tr;
+    end if;
+
+    raise exception 'refused: %', coalesce(v_err, 'the update was ignored');
+  end $$;$sql$,
+  'refused',
+  'R1-5: a vehicle that is on a leg may not be moved to another transporter');
+
+-- ---------------------------------------------------------------------------
+-- R1-6: the GIT block fails closed - a vehicle without a policy number is
+--       refused, and an EMPTY policy number is a policy number that is
+--       missing
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000003'); end $$;  -- operations
+
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-0000000000b1', 'e8000000-0000-4000-8000-000000000009', 2,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000b1',
+          current_date + 10);$sql$,
+  'GIT',
+  'R1-6: a vehicle with an empty GIT policy number is refused by the GIT block');
+
+-- ---------------------------------------------------------------------------
+-- R1-6: the same for a policy number that is only blanks
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+  values ('e9000000-0000-4000-8000-0000000000b2', 'e8000000-0000-4000-8000-000000000009', 3,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000b2',
+          current_date + 10);$sql$,
+  'GIT',
+  'R1-6: a vehicle with a blank (spaces only) GIT policy number is refused by the GIT block');
 
 rollback;

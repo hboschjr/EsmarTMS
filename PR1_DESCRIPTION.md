@@ -1,6 +1,6 @@
 # PR1 - database security framework (Esmar TMS)
 
-Branch: `tms-pr1-database-security-framework` - the database layer of PR1 of the
+Branch: `tommy/pr1-framework` - the database layer of PR1 of the
 transport management system of a freight broker. All data in this repository is
 made up.
 
@@ -26,19 +26,26 @@ against a local PostgreSQL and a local only imitation of Supabase.
 ## Plan on record
 
 * Plan v3 was approved by Herman on 21 Nov 2026 at 18:06 SAST.
-* Max's phase split is the split that this PR follows: phase 1 is the
-  operational skeleton (the address book, the cargo details, the depot and the
-  Ops controller), phase 2 is the money (the invoicing and the matching) and the
-  Sage One export.
+* Max's phase split is the split that this PR follows: phase 1 is the office
+  operations, the onboarding records, the loads and the legs, the POD
+  completion, the margin, the exports and the controlled Hermes connection;
+  phase 2 is the external customer and transporter logins and dashboards, the
+  invoicing, the banking details, the compliance alerts and blocking (except
+  the GIT, which is phase 1), the matching of the invoice and the Sage One CSV
+  export.
+* Dennis said that plan v3 is fine to build from (21 Nov 2026).
+* Currency: ZAR and USD only.
 
 ## Phase 1 as Max locked it
 
 * The address book: the customers and the transporters, with their Sage One
   code and name.
 * The cargo details of a load.
-* The depot and the Ops controller (the screen that the operations office
-  works on).
-* When the load confirmation was sent - that is the loadcon.
+* The depot and the Ops controller are two fields on a load: the depot and the
+  Operations person (the controller) responsible - it is not a screen.
+* When the load confirmation was sent is a date/time field on the load that
+  records when the loadcon document was sent to the transporter - it is not the
+  loadcon number itself.
 * A basic status per leg.
 * The GIT and the licence fields.
 * The incident log is the notes field only - there is no incident table in
@@ -46,6 +53,8 @@ against a local PostgreSQL and a local only imitation of Supabase.
 * The matching of the invoice moves to phase 2.
 * The Sage One customer and supplier code and name are stored ONCE, on
   `customers` and on `transporters`. The Sage CSV export moves to phase 2.
+* Those business fields arrive in PR2 and PR3 - PR1 only has the minimal tables
+  that the security rules need.
 
 ## PR1 scope
 
@@ -145,10 +154,12 @@ against a local PostgreSQL and a local only imitation of Supabase.
 
 ## Not in PR1
 
-* Storage policies - they need the real Supabase project, they are not in this
-  repository.
+* Storage bucket policies - they need the real Supabase project (plan step 8),
+  they are not in this repository.
 * The Hermes allowlisted functions - PR6.
 * The POD gating ("no paperwork, no payment") - PR4.
+* The GIT 30-day expiry list for Ops - a later PR.
+* The concurrency test uses 4 local sessions only.
 * The full business fields of the loads, the legs and the address book -
   PR2 and PR3.
 
@@ -208,21 +219,22 @@ and exits non-zero unless `passed == planned` and `failed == 0`.
 
 ## The test results
 
-Before the migrations (`docs/test-run-before.txt`):
+Before the migrations (`docs/test-run-before.txt`): planned 144, passed 5,
+failed 139.
 
 ```
 SUMMARY: planned=144 passed=5 failed=139
 ```
 
-After the migrations (`docs/test-run-after.txt`):
+The 5 that passed were the `anon` and grant assertions - they pass vacuously
+when no tables or functions exist yet.
+
+After the migrations (`docs/test-run-after.txt`): planned 144, passed 144,
+failed 0.
 
 ```
 SUMMARY: planned=144 passed=144 failed=0
 ```
-
-The 5 assertions that passed before the migrations were the ones that are
-vacuously true while there is no schema at all (there is no table that `anon`
-could read and no function that `anon` could execute).
 
 ## Rollback
 

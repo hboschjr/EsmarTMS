@@ -50,6 +50,14 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //   applied, so the tests take the NEWEST row that carries the notes: the
 //   list of the loads is ordered by the newest first.
 //
+// THE LIST - THE TESTS WAIT FOR IT:
+//   the list of the loads and the table of the legs are fetched from the
+//   server, and Playwright's count(), innerText() and nth() do NOT wait: they
+//   read the page as it is at that moment.  A count right after the sign in
+//   therefore reads 0 while the table is still empty, and the test fails on
+//   a list that is on its way.  Every read of the rows waits for the rows
+//   FIRST (expect(...).toBeVisible()) and only then counts or reads.
+//
 // THE TEXTS - they are spelled out here on purpose: these tests check the
 // DEPLOYED build and not a constant of the source.
 //
@@ -124,10 +132,24 @@ function rowsWith(page: Page, notes: string) {
  */
 async function newestRow(page: Page, notes: string): Promise<Locator> {
   const rows = rowsWith(page, notes);
+
+  // The list of the loads is fetched from the server, and count() does NOT
+  // wait: it reads the page as it is at that moment.  The count right after
+  // the sign in was therefore 0 while the table was still empty, and the
+  // test threw "no open row" on a list that was on its way.  The wait for
+  // the FIRST row that carries the notes comes first, and only then the
+  // rows are counted and read.
+  await expect(rows.first()).toBeVisible();
+
   const count = await rows.count();
 
   for (let index = 0; index < count; index += 1) {
     const row = rows.nth(index);
+
+    // innerText() does not wait either: the row must be on the page before
+    // its text is read.
+    await expect(row).toBeVisible();
+
     const text = (await row.innerText()).toLowerCase();
 
     if (!text.includes('delivered') && !text.includes('cancelled')) {
@@ -148,8 +170,14 @@ async function newestRow(page: Page, notes: string): Promise<Locator> {
  * @returns the loadcon
  */
 async function loadconOf(row: Locator): Promise<string> {
-  const cells = await row.locator('td').allInnerTexts();
-  const loadcon = cells
+  const cells = row.locator('td');
+
+  // allInnerTexts() does not wait: the cells of the row must be on the page
+  // before their text is read.
+  await expect(cells.first()).toBeVisible();
+
+  const texts = await cells.allInnerTexts();
+  const loadcon = texts
     .map((cell) => cell.trim())
     .find((cell) => /^[A-Z]{2}-\d{4}-\d{4}$/.test(cell));
 
@@ -205,9 +233,22 @@ function legsTable(page: Page) {
   return page.getByRole('table', { name: 'The legs of the load' });
 }
 
-/** The row of the leg - the first row of the body of the table of the legs. */
-function legRow(page: Page) {
-  return legsTable(page).getByRole('row').nth(1);
+/**
+ * The row of the leg - the first row of the body of the table of the legs.
+ *
+ * The wait is INSIDE the helper: the table of the legs is fetched from the
+ * server and nth() does NOT wait, so the row was asked for before the table
+ * was on the page.  The caller therefore gets a row that is really there.
+ *
+ * @param page the page of the detail
+ * @returns the row of the leg
+ */
+async function legRow(page: Page): Promise<Locator> {
+  const row = legsTable(page).getByRole('row').nth(1);
+
+  await expect(row).toBeVisible();
+
+  return row;
 }
 
 // ---------------------------------------------------------------------------
@@ -281,6 +322,11 @@ test.describe('the close buttons', () => {
       await login(page, role);
       await page.waitForURL(/\/loads/);
 
+      // The list of the loads must be ON the page before the absence of the
+      // buttons is checked: a count of 0 on a page that has not rendered its
+      // list yet proves nothing.
+      await expect(page.getByRole('row', { name: /E2E / }).first()).toBeVisible();
+
       await expect(page.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
       await expect(page.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
     });
@@ -316,6 +362,7 @@ test.describe('the delivery of a load', () => {
 
     await page.reload();
     const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
     await expect(after).not.toContainText(/delivered/i);
   });
 
@@ -354,6 +401,7 @@ test.describe('the delivery of a load', () => {
     await page.reload();
 
     const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
     await expect(after).toContainText(/delivered/i);
     await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
     await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
@@ -419,6 +467,7 @@ test.describe('the cancellation of a load', () => {
     await page.reload();
 
     const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
     await expect(after).toContainText(/cancelled/i);
     await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
     await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
@@ -446,7 +495,7 @@ test.describe('the refusal of the GIT invariant', () => {
     await row.getByRole('button', { name: /^open$/i }).click();
     await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
 
-    const leg = legRow(page);
+    const leg = await legRow(page);
 
     await leg.getByRole('button', { name: /^deliver$/i }).click();
 
@@ -471,7 +520,7 @@ test.describe('the refusal of the GIT invariant', () => {
     // The leg was NOT closed: it is still active after a reload.
     await page.reload();
 
-    const after = legRow(page);
+    const after = await legRow(page);
     await expect(after.locator('td').nth(1)).toContainText(/active/i);
     await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(1);
   });

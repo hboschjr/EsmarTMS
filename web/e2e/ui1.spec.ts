@@ -36,12 +36,14 @@ import { expect, test, type Page } from '@playwright/test';
 // THE TEXTS - they are spelled out here on purpose: these tests check the
 // DEPLOYED build and not a constant of the source.
 //
-// The wording of the confirm step is checked with toContainText and NOT with
-// toHaveText: the dialog holds the "Yes" and the "No" button that this very
-// test clicks, and the text of a button is part of the text of the dialog -
-// the text of the dialog can therefore never be exactly the wording of
-// Herman.  The exact bytes of the wording are checked by the unit test
-// (tests/confirm.test.ts).
+// The wording of the confirm step is checked on the WORDING element (the one
+// that the aria-labelledby of the dialog points at) and NOT on the dialog
+// itself: the dialog holds the "Yes" and the "No" button that this very test
+// clicks, and the text of a button is part of the text of the dialog - the
+// text of the dialog can therefore never be exactly the wording of Herman.
+// On the wording element toHaveText is exact, so the bytes of Herman are
+// checked byte for byte here too (the unit test tests/confirm.test.ts checks
+// the same bytes in the source).
 // ---------------------------------------------------------------------------
 
 const DELIVER_TEXT = 'Are you sure you would like to mark this as delivered? As this cannot be edited.';
@@ -108,6 +110,11 @@ async function openRow(page: Page, notes: string) {
 /** The confirm dialog of the interface. */
 function confirmDialog(page: Page) {
   return page.getByRole('dialog');
+}
+
+/** The wording element of the confirm dialog - the one the dialog is labelled by. */
+function confirmWording(page: Page) {
+  return page.locator('#confirm-wording');
 }
 
 // ---------------------------------------------------------------------------
@@ -207,7 +214,7 @@ test.describe('the delivery of a leg', () => {
 
     const dialog = confirmDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText(DELIVER_TEXT);
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
 
     await dialog.getByRole('button', { name: /^no$/i }).click();
     await expect(dialog).toBeHidden();
@@ -227,7 +234,7 @@ test.describe('the delivery of a leg', () => {
     await row.getByRole('button', { name: /^deliver$/i }).click();
 
     const dialog = confirmDialog(page);
-    await expect(dialog).toHaveText(DELIVER_TEXT);
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
     await dialog.getByRole('button', { name: /^yes$/i }).click();
     await expect(dialog).toBeHidden();
 
@@ -257,7 +264,7 @@ test.describe('the cancellation of a load', () => {
 
     const dialog = confirmDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText(CANCEL_TEXT);
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
 
     await dialog.getByRole('button', { name: /^no$/i }).click();
     await expect(dialog).toBeHidden();

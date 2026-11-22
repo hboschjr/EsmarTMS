@@ -40,43 +40,20 @@ function headersPlugin(supabaseUrl: string): Plugin {
 }
 
 /**
- * The plugin of the literal of the secret-key prefix.
+ * The build of the interface.
  *
- * The edge-functions client of the Supabase SDK carries the bare literal
- * "sb_secret_" - it is the check of the SDK for the new format of the API
- * keys, NOT a key.  The quiet scan of the bundle cannot tell the two apart
- * and reads that literal as a secret that sits in the bundle.
- *
- * The build splits that ONE bare literal into two pieces AFTER the minifier
- * has run: the string at run time is exactly the same ("sb_" + "secret_"), so
- * the behaviour of the SDK does not change at all, and the scan then reports
- * the truth about the bundle.
- *
- * Only the BARE prefix is split: a real key ("sb_secret_" and a body) is
- * left alone and the scan still catches it.
+ * There is NO plugin that rewrites the shipped code: the bundle goes out of
+ * the build exactly as the minifier wrote it.  In particular the bare literal
+ * "sb_secret_" of the SDK of Supabase is NOT a key - it is the check of the
+ * SDK for the new format of the API keys - and it is left alone.  The rule
+ * of the quiet scan carries a key body (the prefix and at least eight
+ * characters), so the bare literal of the SDK passes the scan as itself.
  */
-function secretLiteralPlugin(): Plugin {
-  const bare = /(["'])sb_secret_(?![A-Za-z0-9_-])\1/g;
-
-  return {
-    name: 'tms-secret-literal',
-    apply: 'build',
-    enforce: 'post',
-    generateBundle(_options, bundle) {
-      for (const file of Object.values(bundle)) {
-        if (file.type !== 'chunk' || typeof file.code !== 'string') continue;
-
-        file.code = file.code.replace(bare, (_match, quote: string) => `${quote}sb_${quote}+${quote}secret_${quote}`);
-      }
-    },
-  };
-}
-
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, root, 'VITE_');
 
   return {
-    plugins: [secretLiteralPlugin(), headersPlugin(env.VITE_SUPABASE_URL ?? '')],
+    plugins: [headersPlugin(env.VITE_SUPABASE_URL ?? '')],
     build: {
       outDir: 'dist',
       emptyOutDir: true,

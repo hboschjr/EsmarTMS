@@ -11,7 +11,7 @@
 // something that has no business in a browser bundle:
 //
 //   jwt-service-role    a JWT whose payload carries the service-role role
-//   secret-key-prefix   the new Supabase secret-key prefix
+//   secret-key-prefix   the new Supabase secret-key prefix with a key body
 //   service-role-word   the plain text of the service-role role
 //   database-url        a postgres:// or postgresql:// connection URL
 //   environment-secret  the value of one of the three environment variables
@@ -29,6 +29,12 @@
 // The two words and the one prefix that the scan looks for are BUILT at run
 // time and never written out in this file, so that the scanner itself does
 // not trip over its own rules.
+//
+// The rule of the secret key needs a BODY: the prefix and at least eight
+// characters of [A-Za-z0-9_-].  The BARE prefix is not a key - it is the
+// check of the SDK of Supabase for the new format of the API keys, and that
+// SDK carries the literal in its own code.  A real key (the prefix and a
+// body) is caught.
 // ---------------------------------------------------------------------------
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -44,6 +50,9 @@ const SECRET_ENV_NAMES = [
 const SECRET_KEY_PREFIX = ['sb', 'secret'].join('_');
 const SERVICE_ROLE_WORD = ['service', 'role'].join('_');
 const DATABASE_URL = /(?:postgres|postgresql):\/\/[^\s"']*/i;
+
+// The prefix of the secret key WITH a body of at least eight characters.
+const SECRET_KEY = new RegExp(`${SECRET_KEY_PREFIX}[A-Za-z0-9_-]{8,}`);
 
 /**
  * Decodes the payload of a JWT without verifying it - the scan only has to
@@ -84,7 +93,7 @@ function brokenRules(text, envSecrets) {
     }
   }
 
-  if (text.includes(SECRET_KEY_PREFIX)) broken.push('secret-key-prefix');
+  if (SECRET_KEY.test(text)) broken.push('secret-key-prefix');
   if (text.includes(SERVICE_ROLE_WORD)) broken.push('service-role-word');
   if (DATABASE_URL.test(text)) broken.push('database-url');
 

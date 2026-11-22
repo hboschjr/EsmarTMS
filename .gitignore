@@ -18,3 +18,7 @@ tmp/
 # committed - only web/package-lock.json is.
 web/node_modules/
 web/dist/
+
+# The reports of Playwright are the result of a run and never a source.
+web/test-results/
+web/playwright-report/

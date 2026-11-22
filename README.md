@@ -4,19 +4,19 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**The schema is in place and the suite of the review rounds 1, 2 and 3 is green**: the
-suite has 226 tests.  The 215 tests of the rounds 1, 2 and 3 all pass; the 11 new
-tests of review round 4 come on top of them: the 6 `R4-A*` assertions of the
-single-use guard of the approval requests PASS on the current code (the guard already
-works - they are the missing coverage, not a finding) and the 2 `R4-B*` assertions
-of the override reason refuse a reason of ten NEXT LINEs.  `R4-B1` (ten NEXT LINEs
-plus one letter) fails on purpose and becomes green with the round 4 fix
-(`SUMMARY: planned=226 passed=225 failed=1`, see `docs/test-run-r4-before.txt`).
-The `R1-*` and `R2-*` tests of the review rounds are ordinary tests of that suite -
-they are not failing tests any more - and the negative amount tests of Herman's
-rule carry the prefix `H-1:`.  The migrations in `supabase/migrations/` are applied
-in filename order and they never touch the schema `auth`, so they stay valid on a
-real Supabase project.
+**The schema is in place and the suite of the review rounds 1, 2, 3 and 4 is green**:
+the suite has 273 tests.  The 226 tests of the rounds 1 to 4 all pass; the 47 new
+tests of PR2 come on top of them.  10 of the new assertions PASS on the current
+code - they are the missing COVERAGE of the rules that already work (`P2-02a`,
+`P2-02b`, `P2-05c`, `P2-08c`, `P2-11c`, `P2-15c`, `P2-15d`, `P2-15e`, `P2-15f`
+and the positive control `P2-01f`).  The other 27 FAIL on purpose: they are the
+RED tests of the PR1 review should-fixes (the plan of Kimi K3.1 Pro, rule 15o)
+that the fixes of PR2 have to make green (`SUMMARY: planned=273 passed=246
+failed=27`, see `docs/test-run-pr2-before.txt`).  The `R1-*` and `R2-*` tests of
+the review rounds are ordinary tests of that suite - they are not failing tests
+any more - and the negative amount tests of Herman's rule carry the prefix `H-1:`.
+The migrations in `supabase/migrations/` are applied in filename order and they
+never touch the schema `auth`, so they stay valid on a real Supabase project.
 
 ## Layout
 
@@ -27,6 +27,7 @@ real Supabase project.
 | `tests/helpers.sql` | the `tap` helper toolkit (`tap.ok`, `tap.is_count`, `tap.throws`, `tap.lives`, `tap.login`, ...). |
 | `tests/seed.sql` | shared seed data (made-up users, customers, transporters, vehicles, loads, legs, leg financials). |
 | `tests/NN_*.sql` | the test files, one per area, each with `-- plan: N` in the first line. |
+| `tests/11_pr2_should_fixes.sql` | the RED tests of the PR1 review should-fixes (the `P2-*` assertions). |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons. |
 | `scripts/test.sh` | the runner. |
 

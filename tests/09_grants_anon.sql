@@ -1,4 +1,4 @@
--- plan: 13
+-- plan: 14
 -- tests/09_grants_anon.sql
 --
 -- ADDENDUM (Dennis 18:12) - explicit grants, anon gets nothing.
@@ -260,5 +260,30 @@ select tap.throws($sql$
   select count(*) from private.loadcon_counters;$sql$,
   'permission denied|row-level security',
   'authenticated really cannot read private.loadcon_counters');
+
+-- ---------------------------------------------------------------------------
+-- P2-12 (the plan of Kimi K3.1 Pro, rule 15o): authenticated is NOT a member
+--         of the role anon
+--
+-- The LOCAL ONLY stub grants `anon` to `authenticated` - a real Supabase
+-- project does not do that.  The membership makes every privilege of anon a
+-- privilege of authenticated, so a test that proves "anon has nothing" says
+-- nothing about the grants of authenticated: the two roles share the same
+-- privileges and the proof of the one is the proof of the other.
+--
+-- The fix removes that one grant of the stub and revokes it when the cluster
+-- roles survive between two runs.  The assertion below is RED today.
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.logout(); end $$;   -- the catalog of the roles is read as postgres
+
+select tap.is_true($sql$
+  select not exists (
+    select 1
+      from pg_auth_members m
+      join pg_roles r on r.oid = m.roleid
+      join pg_roles g on g.oid = m.member
+     where r.rolname = 'anon'
+       and g.rolname = 'authenticated');$sql$,
+  'P2-12: authenticated is not a member of the role anon');
 
 rollback;

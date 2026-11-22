@@ -337,9 +337,9 @@ select tap.is_count($sql$
   'P3R1-3d: the value of the load of item 3 is unchanged');
 
 do $$ begin perform tap.p3_try($sql$
-  insert into public.git_overrides (leg_id, reason)
+  insert into public.git_overrides (leg_id, reason, granted_value_zar)
   values ('20000000-0000-4000-8000-000000000821',
-          'A reason long enough for the override rule');$sql$); end $$;
+          'A reason long enough for the override rule', 500000.00);$sql$); end $$;
 do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', 'update public.loads set load_value_zar = 500000.00, edit_reason = ''A reason long enough for the override rule'' where id = ''10000000-0000-4000-8000-000000000801'''); end $$;
 
 

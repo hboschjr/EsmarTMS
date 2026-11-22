@@ -761,9 +761,10 @@ select tap.is_true($sql$
   begin
     -- the override of management for the leg of the load
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
-      'insert into public.git_overrides (leg_id, reason)
+      'insert into public.git_overrides (leg_id, reason, granted_value_zar)
        values (''20000000-0000-4000-8000-000000000706'',
-               ''Management accepts the cargo value above the cover for this delivery'')');
+               ''Management accepts the cargo value above the cover for this delivery'',
+               600000.00)');
 
     if v_err is not null then
       raise exception 'the override of management was refused: %', v_err;

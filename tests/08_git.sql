@@ -1,4 +1,4 @@
--- plan: 51
+-- plan: 56
 -- tests/08_git.sql
 --
 -- The GIT (goods in transit) hard block: the database fails closed.
@@ -332,13 +332,58 @@ select tap.lives($sql$
   'management can insert a git_override with a proper reason');
 
 -- ---------------------------------------------------------------------------
--- 20. with the override the blocked assignment goes through
+-- 20. THE OVERRIDE IS BOUND TO THE TRUCK OF THE LEG (the owner review of N2)
+--
+-- A grant of an override records the truck of the leg at the moment of the
+-- grant.  A grant of a leg WITHOUT a truck does NOT carry the assignment of
+-- a truck that is made later: the assignment is refused and the leg stays
+-- without a truck.  The truck goes onto the leg the ordinary way (the value
+-- of the load is under the cover of the truck) and a FRESH override of the
+-- leg - with the truck on it - carries the raise of the cargo value.
 -- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  update public.legs
+     set vehicle_id = 'f0000000-0000-4000-8000-000000000001'
+   where id = 'e9000000-0000-4000-8000-000000000008';$sql$,
+  'GIT: load value exceeds cover',
+  'an override of a leg without a truck does not carry the assignment of a truck');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = 'e9000000-0000-4000-8000-000000000008'
+     and vehicle_id is null;$sql$,
+  1,
+  'the leg still has no truck after the refused assignment');
+
+-- the value of the load is lowered: the normal rule allows it (there is no
+-- truck on the leg, so there is nothing to check)
+select tap.lives($sql$
+  update public.loads
+     set load_value_zar = 400000.00
+   where id = 'e8000000-0000-4000-8000-000000000008';$sql$,
+  'the value of the load may be lowered while the leg has no truck');
+
+-- now the truck may be assigned (400 000 is within the cover of 500 000)
 select tap.lives($sql$
   update public.legs
      set vehicle_id = 'f0000000-0000-4000-8000-000000000001'
    where id = 'e9000000-0000-4000-8000-000000000008';$sql$,
-  'a management override lets the blocked assignment through');
+  'the truck goes onto the leg (the normal rule allows it)');
+
+-- a fresh override of the leg - with the truck on it - and the cargo value
+-- that the management approves
+select tap.lives($sql$
+  insert into public.git_overrides (leg_id, reason, granted_value_zar)
+  values ('e9000000-0000-4000-8000-000000000008',
+          'Management approves the cargo value of 600 000 for this delivery',
+          600000.00);$sql$,
+  'management may name the granted value of an override');
+
+select tap.lives($sql$
+  update public.loads
+     set load_value_zar = 600000.00
+   where id = 'e8000000-0000-4000-8000-000000000008';$sql$,
+  'the fresh override carries the raise of the cargo value to 600 000');
 
 -- ---------------------------------------------------------------------------
 -- 21. the override is written to the audit trail

@@ -837,9 +837,10 @@ select tap.is_true($sql$
     -- the override of THAT leg is the way through (a reason of ten visible
     -- characters and a letter - the rule of the overrides)
     perform tap.p3_try($s$
-      insert into public.git_overrides (leg_id, reason)
+      insert into public.git_overrides (leg_id, reason, granted_value_zar)
       values ('20000000-0000-4000-8000-000000000906',
-              'The load was cancelled after the cargo value was agreed');$s$);
+              'The load was cancelled after the cargo value was agreed',
+              2000.00);$s$);
 
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
       'update public.loads

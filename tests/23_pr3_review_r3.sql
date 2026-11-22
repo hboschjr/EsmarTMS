@@ -415,7 +415,7 @@ select tap.is_count($sql$
 -- ===========================================================================
 select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'delivered' where id = '13000000-0000-4000-8000-000000000007'$sql$) is null, 'P3R3-2n: the close of L7 passes');
 
-select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000002', $sql$update public.transporter_vehicles set git_cover_limit_zar = 700000.00 where id = 'f3000000-0000-4000-8000-000000000003'$sql$) is null, 'P3R3-2o: the cut of the cover of V3 is stored (its leg is closed)');
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000002', $sql$update public.transporter_vehicles set git_cover_limit_zar = 700000.00 where id = 'f3000000-0000-4000-8000-000000000003'$sql$) is null, 'P3R3-2o: the RAISE of the cover of V3 is stored (its leg is closed)');
 
 select tap.is_count($sql$
   select count(*) from public.transporter_vehicles

@@ -173,8 +173,29 @@ begin
     update public.loads set status = 'delivered'
      where id in ('10000000-0000-4000-8000-0000000000f2',
                   '10000000-0000-4000-8000-0000000000f4',
-                  '10000000-0000-4000-8000-0000000000f5',
-                  '10000000-0000-4000-8000-0000000000f6');$s$);
+                  '10000000-0000-4000-8000-0000000000f5');$s$);
+
+  -- THE REVIEW ROUND 4 (the must-fix T): a load may not be DELIVERED while
+  -- any leg of it has no truck, so the close of L6 (the second leg has no
+  -- truck) is refused.  The state that the rule closes - a DELIVERED load
+  -- with a leg without a truck and without a snapshot - is a LEGACY state (a
+  -- load that was delivered BEFORE PR3): it is built here the way the upgrade
+  -- builds it (the triggers of the close are switched off for those
+  -- statements).
+  perform tap.p3_try($s$
+    alter table public.loads disable trigger user;
+    update public.loads set status = 'delivered'
+     where id = '10000000-0000-4000-8000-0000000000f6';
+    alter table public.loads enable trigger user;
+    alter table public.legs disable trigger user;
+    update public.legs set status = 'delivered',
+                           git_snapshot_policy_number = 'GIT-A-001',
+                           git_snapshot_cover_limit_zar = 500000.00,
+                           git_snapshot_expiry = current_date + 3650
+     where id = '20000000-0000-4000-8000-0000000000f6';
+    update public.legs set status = 'delivered'
+     where id = '20000000-0000-4000-8000-0000000000f7';
+    alter table public.legs enable trigger user;$s$);
 
   perform tap.p3_try($s$
     update public.loads set status = 'cancelled'

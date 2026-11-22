@@ -1,4 +1,4 @@
--- plan: 90
+-- plan: 91
 -- tests/20_pr3_review_r1.sql
 --
 -- PR3 - REVIEW ROUND 1 (Dennis, head 77647925): the nine MUST-FIXES and the
@@ -313,17 +313,41 @@ select tap.is_count($sql$
 -- ===========================================================================
 -- P3R1-3: the close of a load closes EVERY open leg and a NULL snapshot is
 -- no cover
+--
+-- THE REVIEW ROUND 4 (the must-fix T): a load may not be DELIVERED while any
+-- leg of it has no truck, so the ORDINARY close of 801 (the second leg has
+-- no truck) is REFUSED.  The state that the rule closes - a DELIVERED load
+-- with a leg without a truck and without a snapshot - is a LEGACY state (a
+-- load that was delivered BEFORE PR3): it is built here the way the upgrade
+-- builds it (the triggers of the close are switched off for those two
+-- statements, the way the upgrade of a legacy row is built).
 -- ===========================================================================
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'delivered' where id = '10000000-0000-4000-8000-000000000801'$sql$)), 'P3R1-3a: the close of a load with a leg without a truck is refused');
+
+-- the LEGACY close (the state of a load that was delivered before PR3): the
+-- triggers are switched off for those statements, the snapshot of the leg
+-- with the truck is the one of its truck and the leg without a truck keeps
+-- an EMPTY snapshot
 do $$ begin perform tap.p3_try($sql$
-  update public.loads set status = 'delivered'
-   where id = '10000000-0000-4000-8000-000000000801';$sql$); end $$;
+  alter table public.loads disable trigger user;
+  update public.loads set status = 'delivered' where id = '10000000-0000-4000-8000-000000000801';
+  alter table public.loads enable trigger user;
+  alter table public.legs disable trigger user;
+  update public.legs set status = 'delivered',
+                         git_snapshot_policy_number = 'GIT-R1-A',
+                         git_snapshot_cover_limit_zar = 500000.00,
+                         git_snapshot_expiry = current_date + 3650
+   where id = '20000000-0000-4000-8000-000000000820';
+  update public.legs set status = 'delivered'
+   where id = '20000000-0000-4000-8000-000000000821';
+  alter table public.legs enable trigger user;$sql$); end $$;
 
 select tap.is_count($sql$
   select count(*) from public.legs
    where load_id = '10000000-0000-4000-8000-000000000801'
      and status = 'delivered';$sql$,
   2,
-  'P3R1-3a: the close of the load closes the leg without a vehicle too');
+  'P3R1-3a2: the legacy close of the load closes every open leg (the leg without a vehicle too)');
 
 select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000003', 'update public.legs set delivery_date = current_date + 40 where id = ''20000000-0000-4000-8000-000000000821''')), 'P3R1-3b: the leg without a vehicle is locked for operations after the close');
 

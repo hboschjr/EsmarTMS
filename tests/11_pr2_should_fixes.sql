@@ -415,7 +415,8 @@ select tap.lives($sql$
           1000.00, 't11 p2 05 lc one leg');
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('20000000-0000-4000-8000-000000000053', '10000000-0000-4000-8000-000000000053', 1,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10);$sql$,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+          current_date + 10);$sql$,
   'setup (P2-05): created the two loads without a leg and the load with one leg');
 
 -- ---------------------------------------------------------------------------

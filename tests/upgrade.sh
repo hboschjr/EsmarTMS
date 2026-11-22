@@ -1,4 +1,4 @@
-# plan: 19
+# plan: 24
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -112,6 +112,23 @@ EXPIRED_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f8'
 EXPIRED_LOAD_ID='10000000-0000-4000-8000-0000000000f8'
 EXPIRED_LEG_ID='20000000-0000-4000-8000-0000000000f8'
 
+# the fixture of the LEGACY ACTIVE load with a leg WITHOUT a truck (the
+# must-fix T of the review round 4): the truck of the leg is cleared before
+# PR3 (the GIT check of a leg without a truck was skipped) and the load stays
+# active - after the upgrade a raise of the value of that load is refused
+TRUCKLESS_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000fa'
+TRUCKLESS_VEHICLE_ID='f0000000-0000-4000-8000-0000000000fa'
+TRUCKLESS_LOAD_ID='10000000-0000-4000-8000-0000000000fa'
+TRUCKLESS_LEG_ID='20000000-0000-4000-8000-0000000000fa'
+
+# the fixture of the PR1-era OVERRIDE (the decision of Max): a grant that was
+# made BEFORE the migrations of PR3 - it is the only thing that lets the raise
+# of the value of the load go through
+LEGACY_OVERRIDE_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000fb'
+LEGACY_OVERRIDE_VEHICLE_ID='f0000000-0000-4000-8000-0000000000fb'
+LEGACY_OVERRIDE_LOAD_ID='10000000-0000-4000-8000-0000000000fb'
+LEGACY_OVERRIDE_LEG_ID='20000000-0000-4000-8000-0000000000fb'
+
 # the users (the seed of the suite creates them)
 FINANCE_ID='a0000000-0000-4000-8000-000000000001'
 ADMINISTRATION_ID='a0000000-0000-4000-8000-000000000002'
@@ -151,6 +168,11 @@ NAMES=(
   'the value edit of a delivered load with an expired policy is refused'
   'the confirmation of the legacy blank row that was already confirmed is cleared'
   'the legacy blank row that was already confirmed is confirmable again'
+  'the raise of a legacy ACTIVE load with a leg without a truck is refused'
+  'the PR1-era override is voided and the row is still there'
+  'the raise that the PR1-era override used to allow is refused'
+  'a fresh grant after the upgrade is stored'
+  'the raise of the load of the PR1-era override passes with the fresh grant'
 )
 
 # the number of the result lines this file prints
@@ -439,6 +461,65 @@ update public.loads set status = 'delivered' where id = '${EXPIRED_LOAD_ID}';
 update public.transporter_vehicles
    set git_expiry = current_date + 5
  where id = '${EXPIRED_VEHICLE_ID}';
+
+-- the LEGACY ACTIVE load with a leg WITHOUT a truck (the must-fix T of the
+-- review round 4): before PR3 the truck of the leg could be cleared (the GIT
+-- check of a leg without a truck was skipped) and the load stayed active
+insert into public.transporters (id, name, sage_code, sage_name, status)
+values ('${TRUCKLESS_TRANSPORTER_ID}', 'Test Upgrade Truckless Transporter', 'TR-UPG-09',
+        'Test Upgrade Truckless Transporter', 'draft')
+on conflict (id) do nothing;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${TRUCKLESS_VEHICLE_ID}', '${TRUCKLESS_TRANSPORTER_ID}', 'TEST-UPG-09', 'GIT-UPG-009',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+values ('${TRUCKLESS_LOAD_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'upgrade path fixture truckless leg')
+on conflict (id) do nothing;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+values ('${TRUCKLESS_LEG_ID}', '${TRUCKLESS_LOAD_ID}', 1, '${TRUCKLESS_TRANSPORTER_ID}',
+        '${TRUCKLESS_VEHICLE_ID}', current_date + 20, 'planned')
+on conflict (id) do nothing;
+
+update public.loads set status = 'active' where id = '${TRUCKLESS_LOAD_ID}';
+update public.legs set vehicle_id = null where id = '${TRUCKLESS_LEG_ID}';
+
+-- the PR1-era OVERRIDE (the decision of Max): a grant that was made BEFORE
+-- the migrations of PR3 - it is the only thing that lets a raise of the value
+-- of the load go through
+insert into public.transporters (id, name, sage_code, sage_name, status)
+values ('${LEGACY_OVERRIDE_TRANSPORTER_ID}', 'Test Upgrade Legacy Override', 'TR-UPG-10',
+        'Test Upgrade Legacy Override', 'draft')
+on conflict (id) do nothing;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${LEGACY_OVERRIDE_VEHICLE_ID}', '${LEGACY_OVERRIDE_TRANSPORTER_ID}', 'TEST-UPG-10', 'GIT-UPG-010',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+values ('${LEGACY_OVERRIDE_LOAD_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'upgrade path fixture legacy override')
+on conflict (id) do nothing;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+values ('${LEGACY_OVERRIDE_LEG_ID}', '${LEGACY_OVERRIDE_LOAD_ID}', 1, '${LEGACY_OVERRIDE_TRANSPORTER_ID}',
+        '${LEGACY_OVERRIDE_VEHICLE_ID}', current_date + 21, 'planned')
+on conflict (id) do nothing;
+
+insert into public.git_overrides (leg_id, reason)
+values ('${LEGACY_OVERRIDE_LEG_ID}', 'A reason long enough for the override rule')
+on conflict do nothing;
+
+update public.loads set status = 'active' where id = '${LEGACY_OVERRIDE_LOAD_ID}';
 "
 
 if ! "${PSQL[@]}" -d "$SCRATCH_DB" -c "$fixture_sql" >/dev/null 2>&1; then
@@ -921,6 +1002,134 @@ else
     reason="$reason: the confirmation was refused: ${confirmed_error:-no message of the server}"
   fi
   result_not_ok 19 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 20 - the LEGACY ACTIVE load with a leg WITHOUT a truck (the must-fix T of
+# the review round 4)
+#
+# Before PR3 the truck of the leg could be cleared (the GIT check of a leg
+# without a truck returned early) and the load stayed active.  After the
+# upgrade the GIT check FAILS CLOSED on a truckless leg of an active load, so
+# a raise of the value of that load is refused - and the refusal is the rule
+# of the truck and not a role problem.
+# ---------------------------------------------------------------------------
+truckless_before="$(query "select load_value_zar from public.loads where id = '${TRUCKLESS_LOAD_ID}';")"
+run_as "$OPERATIONS_ID" "update public.loads set load_value_zar = 9000000.00 where id = '${TRUCKLESS_LOAD_ID}';"
+truckless_status=$?
+truckless_error="$(server_error "$RUN_OUTPUT")"
+truckless_after="$(query "select load_value_zar from public.loads where id = '${TRUCKLESS_LOAD_ID}';")"
+
+truckless_lower="$(printf '%s' "$truckless_error" | tr '[:upper:]' '[:lower:]')"
+truck_rule=0
+case "$truckless_lower" in
+  *truck*) truck_rule=1 ;;
+esac
+role_problem=0
+case "$truckless_lower" in
+  *"row-level security"*|*"row level security"*|*"permission denied"*|*"may not be changed by"*)
+    role_problem=1 ;;
+esac
+
+if [ "$truckless_status" -ne 0 ] && [ "$truck_rule" -eq 1 ] \
+   && [ "$role_problem" -eq 0 ] && [ -n "$truckless_before" ] \
+   && [ "$truckless_before" = "$truckless_after" ]; then
+  result_ok 20
+else
+  reason="the raise of the legacy ACTIVE load with a truckless leg was not refused by the rule of the truck: ${truckless_error:-no message of the server}"
+  if [ "$truckless_status" -eq 0 ]; then
+    reason="the raise of the legacy ACTIVE load with a truckless leg was NOT refused"
+  elif [ "$truck_rule" -eq 0 ]; then
+    reason="the refusal is not the rule of the truck: ${truckless_error:-no message of the server}"
+  fi
+  if [ -n "$truckless_before" ] && [ "$truckless_before" != "$truckless_after" ]; then
+    reason="$reason and the value of the load changed (${truckless_before} -> ${truckless_after:-none})"
+  fi
+  result_not_ok 20 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 21 - the PR1-era OVERRIDE is VOIDED by the migration (the decision of Max)
+#
+# The row is NOT deleted: it is still there and it carries the voiding.
+# ---------------------------------------------------------------------------
+legacy_override_rows="$(query "select count(*) from public.git_overrides
+                                where leg_id = '${LEGACY_OVERRIDE_LEG_ID}'
+                                  and voided_at is not null
+                                  and voided_reason is not null;")"
+if [ "$legacy_override_rows" = "1" ]; then
+  result_ok 21
+else
+  result_not_ok 21 "the PR1-era override is not voided (${legacy_override_rows:-0} voided rows)"
+fi
+
+# ---------------------------------------------------------------------------
+# 22 - the raise that the PR1-era override used to allow is REFUSED
+# ---------------------------------------------------------------------------
+legacy_before="$(query "select load_value_zar from public.loads where id = '${LEGACY_OVERRIDE_LOAD_ID}';")"
+run_as "$OPERATIONS_ID" "update public.loads set load_value_zar = 9000000.00 where id = '${LEGACY_OVERRIDE_LOAD_ID}';"
+legacy_status=$?
+legacy_error="$(server_error "$RUN_OUTPUT")"
+legacy_after="$(query "select load_value_zar from public.loads where id = '${LEGACY_OVERRIDE_LOAD_ID}';")"
+
+if [ "$legacy_status" -ne 0 ] && [ -n "$legacy_before" ] && [ "$legacy_before" = "$legacy_after" ]; then
+  result_ok 22
+else
+  if [ "$legacy_status" -eq 0 ]; then
+    reason="the raise that the voided PR1-era override used to allow was NOT refused"
+  else
+    reason="the raise that the voided PR1-era override used to allow was refused: ${legacy_error:-no message of the server}"
+  fi
+  if [ -n "$legacy_before" ] && [ "$legacy_before" != "$legacy_after" ]; then
+    reason="$reason and the value of the load changed (${legacy_before} -> ${legacy_after:-none})"
+  fi
+  result_not_ok 22 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 23 - a FRESH grant after the upgrade is stored (the management grants a new
+# override when one is still needed)
+# ---------------------------------------------------------------------------
+run_as "$MANAGEMENT_ID" "insert into public.git_overrides
+                           (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+                         values ('${LEGACY_OVERRIDE_LEG_ID}',
+                                 'A reason long enough for the override rule',
+                                 '${LEGACY_OVERRIDE_VEHICLE_ID}', 9000000.00, current_date + 21);"
+fresh_status=$?
+fresh_error="$(server_error "$RUN_OUTPUT")"
+fresh_rows="$(query "select count(*) from public.git_overrides
+                      where leg_id = '${LEGACY_OVERRIDE_LEG_ID}'
+                        and voided_at is null
+                        and granted_value_zar = 9000000.00
+                        and granted_vehicle_id = '${LEGACY_OVERRIDE_VEHICLE_ID}';")"
+
+if [ "$fresh_status" -eq 0 ] && [ "$fresh_rows" = "1" ]; then
+  result_ok 23
+else
+  reason="the fresh grant after the upgrade is not stored (${fresh_rows:-0} rows)"
+  if [ "$fresh_status" -ne 0 ]; then
+    reason="$reason: the grant was refused: ${fresh_error:-no message of the server}"
+  fi
+  result_not_ok 23 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 24 - the raise of the load of the PR1-era override passes with the FRESH
+# grant
+# ---------------------------------------------------------------------------
+run_as "$OPERATIONS_ID" "update public.loads set load_value_zar = 9000000.00 where id = '${LEGACY_OVERRIDE_LOAD_ID}';"
+fresh_raise_status=$?
+fresh_raise_error="$(server_error "$RUN_OUTPUT")"
+fresh_value="$(query "select load_value_zar from public.loads where id = '${LEGACY_OVERRIDE_LOAD_ID}';")"
+
+if [ "$fresh_raise_status" -eq 0 ] && [ "$fresh_value" = "9000000.00" ]; then
+  result_ok 24
+else
+  reason="the raise with the fresh grant did not pass (the value is ${fresh_value:-none})"
+  if [ "$fresh_raise_status" -ne 0 ]; then
+    reason="$reason: the raise was refused: ${fresh_raise_error:-no message of the server}"
+  fi
+  result_not_ok 24 "$reason"
 fi
 
 # ---------------------------------------------------------------------------

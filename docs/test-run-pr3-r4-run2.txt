@@ -1,0 +1,1176 @@
+== PR1 test runner ==
+repo:      /workspace/bots/tommy/tms-repo
+database:  tms_test @ /tmp:54329 (user postgres)
+
+-- recreating database tms_test
+
+-- applying supabase/local/00_supabase_stub.sql
+
+-- applying supabase/local/01_storage_stub.sql
+
+-- applying migrations from supabase/migrations/
+-- migration: supabase/migrations/20261121090000_private_schema_roles.sql
+-- migration: supabase/migrations/20261121090100_tables.sql
+-- migration: supabase/migrations/20261121090200_triggers.sql
+-- migration: supabase/migrations/20261121090300_rls.sql
+-- migration: supabase/migrations/20261121090400_grants.sql
+-- migration: supabase/migrations/20261122090000_workflow_guards.sql
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+-- migration: supabase/migrations/20261122090100_constraints_and_audit.sql
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+-- migration: supabase/migrations/20261122090200_security_hardening.sql
+-- migration: supabase/migrations/20261122090300_review_r1.sql
+-- migration: supabase/migrations/20261122100000_onboarding_records.sql
+-- migration: supabase/migrations/20261122100100_onboarding_rules.sql
+-- migration: supabase/migrations/20261122100200_onboarding_storage.sql
+-- migration: supabase/migrations/20261122100300_delivered_lock.sql
+-- migration: supabase/migrations/20261122100400_pr3_review_r1.sql
+-- migration: supabase/migrations/20261122100500_cancelled_lock.sql
+-- migration: supabase/migrations/20261122100600_blank_schedule_null.sql
+-- migration: supabase/migrations/20261122100700_pr3_review_r2.sql
+-- migration: supabase/migrations/20261122100800_pr3_r2_override_binding.sql
+psql:supabase/migrations/20261122100800_pr3_r2_override_binding.sql:88: NOTICE:  constraint "git_overrides_granted_value_check" of relation "git_overrides" does not exist, skipping
+-- migration: supabase/migrations/20261122100900_pr3_r2_override_named_grant.sql
+-- migration: supabase/migrations/20261122101000_pr3_review_r3.sql
+-- migration: supabase/migrations/20261122101100_pr3_review_r4.sql
+
+-- running test files
+
+-- test file: tests/01_roles.sql (plan 15)
+ok - finance can read customers
+ok - finance can read transporters
+ok - finance can read transporter_vehicles
+ok - administration can read customers
+ok - administration can read loads
+ok - operations can read loads
+ok - operations can read legs
+ok - management can read loads
+ok - hermes can read loads
+ok - administration cannot insert loads
+ok - operations cannot insert customers
+ok - a user cannot change their own role in app_users
+ok - a non-management user cannot change app_users
+ok - management can change the role of another user in app_users
+ok - a user can read their own app_users row
+--   ok=15 notok=0 missing=0
+
+-- test file: tests/02_default_deny.sql (plan 12)
+ok - every table in schema public has RLS enabled
+ok - no policy uses "true" or only checks that auth.uid() is not null
+ok - anon has no table privileges in schema public
+ok - the no-row user sees zero rows in every public table and view
+ok - the no-row user cannot insert into loads
+ok - the no-row user cannot insert into customers
+ok - a no-row user whose jwt claims claim management still sees zero rows
+ok - the customer user sees zero rows in every public table and view
+ok - the transporter user sees zero rows in every public table and view
+ok - the customer user cannot insert into loads
+ok - the transporter user cannot insert into customers
+ok - no DELETE grant exists on the business tables
+--   ok=12 notok=0 missing=0
+
+-- test file: tests/03_money.sql (plan 44)
+ok - finance reads all leg_financials rows
+ok - finance sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins
+ok - management reads all leg_financials rows
+ok - management sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins
+ok - operations reads only the leg_financials rows it entered
+ok - operations gets zero rows from the leg_margins view
+ok - administration sees zero rows in leg_financials
+ok - administration gets zero rows from the leg_margins view
+ok - hermes sees zero rows in leg_financials
+ok - hermes gets zero rows from the leg_margins view
+ok - hermes cannot insert into leg_financials
+ok - operations cannot update a leg_financials row it did not enter
+ok - operations can update a leg_financials row it entered before the row is locked
+ok - operations cannot set locked_at on a leg_financials row
+ok - finance can lock a leg_financials row (locked_at and locked_by are set)
+ok - finance can update the locked leg_financials row
+ok - operations cannot update a leg_financials row after it is locked
+ok - the finance update after the lock is written to audit_log
+ok - a customer_currency of BWP is refused
+ok - a cost_currency of BWP is refused
+ok - a USD amount without usd_zar_rate and rate_date is refused
+ok - loads and legs have no rate/cost/margin/price/amount column
+ok - no column of the money tables is a float/real/double precision
+ok - no column of the public tables and views is a float/real/double precision
+ok - the leg_financials money columns are of the numeric type
+ok - setup (R1): created the load, the legs and the two money rows of the review tests
+ok - R1-3: operations cannot unlock a finance-locked money row and change it
+ok - R1-3: operations cannot insert a money row that is already locked
+ok - R1-3: entered_by of a money row is forced to the user that enters it
+ok - setup (R2): created the load, the legs, the money rows and the free vehicle of the review tests
+ok - R2-2: loads.load_value_zar refuses NaN, Infinity and -Infinity
+ok - R2-2: transporter_vehicles.git_cover_limit_zar refuses NaN, Infinity and -Infinity
+ok - R2-2: leg_financials.customer_rate_share refuses NaN, Infinity and -Infinity
+ok - R2-2: leg_financials.transporter_cost refuses NaN, Infinity and -Infinity
+ok - R2-2: leg_financials.usd_zar_rate refuses NaN, Infinity and -Infinity
+ok - H-1: loads.load_value_zar refuses a negative amount and still accepts zero
+ok - H-1: transporter_vehicles.git_cover_limit_zar refuses a negative amount and still accepts zero
+ok - H-1: leg_financials.customer_rate_share refuses a negative amount and still accepts zero
+ok - H-1: leg_financials.transporter_cost refuses a negative amount and still accepts zero
+ok - H-1: leg_financials.usd_zar_rate refuses a negative rate and a rate of zero
+ok - R2-S: locked_by is forced to the user that locks a money row (finance)
+ok - R2-S: locked_by is forced to the user that locks a money row (management)
+ok - setup (R3): created the leg and the money row of the locked_by test
+ok - R3-S: locked_by is NULL while locked_at is NULL
+--   ok=44 notok=0 missing=0
+
+-- test file: tests/04_audit.sql (plan 10)
+ok - setup: operations inserted a load (the audited insert)
+ok - setup: operations changed the rate on its own leg_financials row (the audited update)
+ok - operations cannot read audit_log
+ok - a direct insert into audit_log by the authenticated role is refused
+ok - the insert wrote an audit_log row with the right actor and actor_role
+ok - the update wrote an audit_log row with the right actor and actor_role
+ok - the update audit_log row records the new rate in new_data
+ok - audit_log rows cannot be updated (refused even as postgres)
+ok - audit_log rows cannot be deleted (refused even as postgres)
+ok - management can read audit_log
+--   ok=10 notok=0 missing=0
+
+-- test file: tests/05_approvals_hermes.sql (plan 44)
+ok - setup: created the app_users, transporter, load, leg and money row this file works with
+ok - setup: management user 1 raised the five approval requests
+ok - the requester cannot approve their own approval request
+ok - hermes cannot decide an approval request
+ok - administration cannot approve a transporter_approval request
+ok - management (a different management user) can approve a transporter_approval request
+ok - management can set the transporter to approved once its request is approved
+ok - a transporter cannot become approved without an approved transporter_approval request
+ok - hermes cannot set the transporter status to approved
+ok - hermes cannot decide a payment_schedule_confirmation request
+ok - operations cannot decide a payment_schedule_confirmation request
+ok - finance can decide a payment_schedule_confirmation request
+ok - finance cannot confirm the payment schedule without an approved payment_schedule_confirmation request
+ok - finance can confirm the payment schedule when an approved payment_schedule_confirmation request exists
+ok - hermes cannot confirm the payment schedule
+ok - hermes can create an approval request and requested_by is forced to auth.uid()
+ok - hermes cannot update loads
+ok - hermes cannot update legs (assignments)
+ok - hermes cannot set the loadcon
+ok - hermes cannot read leg_financials
+ok - hermes cannot read the leg_margins view
+ok - setup (R1): created the transporters and the approval requests of the review tests
+ok - R1-1: management user 1 cannot approve its own request by moving requested_by to another management user
+ok - R1-1: the target of an approved request may not be changed
+ok - R1-1: the operation of an approved request may not be changed
+ok - R1-1: decided_by and decided_at belong to the decision branch and may not be written by the client
+ok - R1-2: a transporter may not be inserted as approved without an approval request
+ok - R1-2: the approval fields of a transporter may not be forged on the insert
+ok - R1-2: payment_schedule_confirmed_by is forced to the user that confirms the payment schedule
+ok - R1-2: a changed payment schedule clears the confirmation of the payment schedule
+ok - R1-2: approved_by may not be set by the client outside the approval branch
+ok - setup (R2): created the transporters and the approval requests of the review tests
+ok - R2-3: the requester of a transporter_approval request may not set the transporter to approved
+ok - R2-3: the requester of a payment_schedule_confirmation request may not confirm the payment schedule
+ok - R2-3: the decider of the request may do the final step and approved_by is the decider
+ok - R2-S: finance may not change transporters.payment_schedule
+ok - R2-S: finance may not change transporters.id
+ok - setup (R3): created the transporters of the review tests
+ok - setup (R3): created the approval requests of the review tests
+ok - R3-7: an approved payment_schedule_confirmation request is single use
+ok - R3-8: an approved transporter_approval request is single use
+ok - R3-9: a new payment_schedule_confirmation request that is decided by a non-requester carries the confirmation
+ok - R3-10: a new transporter_approval request that is decided by a non-requester carries the approval
+ok - R3-S: finance as the requester of a payment_schedule_confirmation request may not confirm the payment schedule
+--   ok=44 notok=0 missing=0
+
+-- test file: tests/06_loadcon.sql (plan 12)
+ok - setup: created the customer and the load this file works with
+ok - a generated loadcon matches the format LC-YYMM-NNNN
+ok - a generated loadcon matches the format ML-YYMM-NNNN
+ok - LC and ML share one running number per month
+ok - a loadcon supplied by the user on insert is refused
+ok - the loadcon can never be updated
+ok - the load kind can never be updated
+ok - deleting a load is refused
+ok - a cancelled load keeps its number and the next load gets a higher number
+ok - private.loadcon_yymm uses Africa/Johannesburg time (2026-11-30 22:30+00 is 2612)
+ok - setup: the loadcon counter of the current month is set to 9999
+ok - an insert fails when the monthly loadcon counter is at 9999
+--   ok=12 notok=0 missing=0
+
+-- test file: tests/07_legs_activation.sql (plan 19)
+ok - setup: created the eleven loads and the legs this file works with
+ok - setup: activated the LC the second leg test works on
+ok - an LC with 0 legs cannot be activated
+ok - an LC with 2 legs cannot be activated
+ok - an ML with 1 leg cannot be activated
+ok - an ML with 2 legs can be activated
+ok - the ML with 2 legs is active after the activation
+ok - an LC with 1 leg can be activated
+ok - the LC with 1 leg is active after the activation
+ok - a draft ML may save its first leg
+ok - inserting a 2nd leg on an ACTIVE LC is refused
+ok - a duplicate (load_id, seq) is refused
+ok - a vehicle of another transporter is refused on a leg
+ok - related_load_id can link a load to another load
+ok - setup (R1): created the loads and the legs of the review tests
+ok - R1-4: a leg may not be moved to another load - the GIT check may not be skipped
+ok - R1-4: a leg may not be moved into an active LC - an activated LC keeps one leg
+ok - R1-7: a load that is inserted as active is stored as a draft
+ok - R1-7: an ML that is inserted as active is stored as a draft
+--   ok=19 notok=0 missing=0
+
+-- test file: tests/08_git.sql (plan 61)
+ok - setup: created the four dedicated GIT test vehicles
+ok - setup: created the loads and the legs of the edit tests and of the override tests
+ok - an expired GIT policy blocks the assignment
+ok - a GIT expiry before the leg delivery date blocks it
+ok - a load value above the cover limit blocks it
+ok - a missing load value blocks it
+ok - a vehicle without a GIT policy number blocks the assignment
+ok - a vehicle without a GIT expiry date blocks the assignment
+ok - a vehicle without a GIT cover limit blocks the assignment
+ok - a valid assignment passes
+ok - raising loads.load_value_zar above the GIT cover is blocked
+ok - moving legs.delivery_date past the GIT expiry is blocked
+ok - lowering transporter_vehicles.git_cover_limit_zar below the load value is blocked
+ok - moving transporter_vehicles.git_expiry earlier is blocked
+ok - the assignment is blocked while the load value is above the cover
+ok - a non-management user cannot insert a git_override
+ok - a git_override with a blank reason is refused
+ok - a git_override with a too short reason is refused
+ok - management can insert a git_override with a proper reason
+ok - an override of a leg without a truck does not carry the assignment of a truck
+ok - the leg still has no truck after the refused assignment
+ok - the value of the load may be lowered while the leg has no truck
+ok - the truck goes onto the leg (the normal rule allows it)
+ok - management may name the granted value of an override
+ok - the fresh override carries the raise of the cargo value to 600 000
+ok - management may name the truck of an override
+ok - the override records the truck that it names, the value of the load and the day of the leg
+ok - a management override that names the truck lets the blocked assignment through
+ok - the grant of one truck does not carry another truck
+ok - the leg still stands on the truck of the grant
+ok - the management override appears in audit_log
+ok - setup (R1): created the two vehicles with a blank GIT policy number
+ok - R1-5: a vehicle that is on a leg may not be moved to another transporter
+ok - R1-6: a vehicle with an empty GIT policy number is refused by the GIT block
+ok - R1-6: a vehicle with a blank (spaces only) GIT policy number is refused by the GIT block
+ok - setup (R2): created the seven whitespace policy vehicles and the NaN cover vehicle
+ok - setup (R2): created the load of the whitespace policy tests and the 99 999 999 ZAR load
+ok - R2-1: a GIT policy number that is only a tab is refused by the GIT block
+ok - R2-1: a GIT policy number that is only a newline is refused by the GIT block
+ok - R2-1: a GIT policy number that is only a CRLF is refused by the GIT block
+ok - R2-1: a GIT policy number that is only a no-break space (U+00A0) is refused by the GIT block
+ok - R2-1: a GIT policy number that is only an em space (U+2003) is refused by the GIT block
+ok - R2-1: a GIT policy number that is only an ideographic space (U+3000) is refused by the GIT block
+ok - R2-1: a GIT policy number that is only a zero width no-break space (U+FEFF) is refused by the GIT block
+ok - R2-2: a vehicle with a NaN cover limit may not take a 99 999 999 ZAR load
+ok - R2-S: a GIT override reason that is only whitespace is refused
+ok - setup (R3): created the vehicles, the loads and the legs of the review tests
+ok - R3-1: a GIT policy number without a letter and without a digit is refused on the leg insert (U+0085, U+200B, U+FEFF, U+2060, U+180E, U+200C, U+200D, U+00AD, ---, .)
+ok - R3-2: a GIT policy number without a letter and without a digit is refused on the vehicle edit of a vehicle on an active leg (U+0085, U+200B, U+FEFF, U+2060, U+180E, U+200C, U+200D, U+00AD, ---, .)
+ok - R3-3: a GIT policy number with a letter or with a digit is accepted on the leg insert (GIT-001, ПОЛИС-7, 12345)
+ok - R3-4: a GIT policy number with a letter or with a digit is accepted on the vehicle edit (GIT-001, ПОЛИС-7, 12345)
+ok - R3-5: a GIT override reason without a letter and without a digit is refused (10 x U+0085, 10 x U+200B, 10 dashes)
+ok - R3-6: a GIT override reason with a letter or with a digit is accepted
+ok - R4-B1: a GIT override reason of 10 x U+0085 (NEXT LINE) plus one letter is refused - only one character of it is a reason
+ok - R4-B2: a GIT override reason of 10 x U+0085 (NEXT LINE) alone is refused - it holds no letter and no digit, so the alnum rule of round 3 refuses it already
+ok - P2-01a: a GIT override reason of 10 x U+00AD (SOFT HYPHEN) plus one letter is refused
+ok - P2-01b: a GIT override reason of 10 x U+180E (MONGOLIAN VOWEL SEPARATOR) plus one letter is refused
+ok - P2-01c: a GIT override reason of 10 x U+200C (ZERO WIDTH NON-JOINER) plus one letter is refused
+ok - P2-01d: a GIT override reason of 10 x U+200D (ZERO WIDTH JOINER) plus one letter is refused
+ok - P2-01e: a GIT override reason of 10 x U+2060 (WORD JOINER) plus one letter is refused
+ok - P2-01f: a GIT override reason of ten real characters is accepted (positive control)
+--   ok=61 notok=0 missing=0
+
+-- test file: tests/09_grants_anon.sql (plan 14)
+ok - private.loadcon_counters exists
+ok - anon has no SELECT privilege on any table or view of schema public
+ok - anon has no INSERT privilege on any table or view of schema public
+ok - anon has no privilege at all on any table or view of schema public
+ok - anon has no privilege on any sequence of schema public
+ok - anon really cannot SELECT from any table or view of schema public
+ok - anon really cannot INSERT into any table or view of schema public
+ok - anon has no EXECUTE privilege on any function of schema public
+ok - anon has no EXECUTE privilege on any function of schema private
+ok - no function of schema public or schema private is executable by PUBLIC
+ok - anon has no USAGE privilege on schema private
+ok - authenticated has no privilege on private.loadcon_counters
+ok - authenticated really cannot read private.loadcon_counters
+ok - P2-12: authenticated is not a member of the role anon
+--   ok=14 notok=0 missing=0
+
+-- test file: tests/10_single_use_guard.sql (plan 14)
+ok - setup (R4): management user 1 raised the two approval requests
+ok - setup (R4): management user 2 approved the two approval requests
+ok - setup (R4): the two approval requests are approved and not consumed
+ok - R4-A1: no role may insert an approval request with consumed_at / consumed_by set
+ok - R4-A2: no role may write consumed_at / consumed_by on an approved approval request
+ok - R4-A3: no role may execute private.consume_approval_request()
+ok - R4-A4a: no role may SELECT on private.approval_consumption_writes
+ok - R4-A4b: no role may INSERT on private.approval_consumption_writes
+ok - R4-A4c: no role may DELETE on private.approval_consumption_writes
+ok - setup (P2-02): management user 1 raised the transporter and the approval request
+ok - setup (P2-02): management user 2 approved the approval request
+ok - setup (P2-02): management user 2 approved the transporter
+ok - P2-02a: the final step consumes the approval request
+ok - P2-02b: the consumption of an approval request may not be cleared
+--   ok=14 notok=0 missing=0
+
+-- test file: tests/11_pr2_should_fixes.sql (plan 37)
+ok - setup (P2-03): created the delivered and the cancelled load with their vehicles
+ok - P2-03a: the value of a delivered load is not raised by operations (the delivered lock refuses it)
+ok - P2-03a2: the value of a delivered load is not raised by management either (the GIT check refuses the raise above the cover)
+ok - P2-03b: the cover of the vehicle of a delivered load is not re-checked (the new cover is stored)
+ok - P2-03c: the value of a cancelled load is not raised by operations (the cancelled lock refuses it)
+ok - P2-03c2: the value of a cancelled load is not raised by management either (the GIT check of the delivery date refuses it)
+ok - P2-03d: the cover of the vehicle of a cancelled load is not re-checked (the new cover is stored)
+ok - setup (P2-04): management user 1 raised the approval request
+ok - setup (P2-04): management user 2 approved the approval request
+ok - P2-04: a reset of an approved request clears decided_by and decided_at
+ok - setup (P2-05): created the two loads without a leg and the load with one leg
+ok - P2-05a: an LC without a leg may not be delivered
+ok - P2-05b: an ML without a leg may not be delivered
+ok - P2-05c: an LC with a leg may be delivered (positive control)
+ok - setup (P2-06): finance locked the row that operations entered
+ok - P2-06: the unlock of a finance-locked row by operations raises
+ok - P2-07: the GIT expiry is compared with the date of Johannesburg
+ok - P2-08a: a table that is created later in schema public has no privilege for PUBLIC, anon or authenticated
+ok - P2-08b: a function that is created later in schema public is not executable by PUBLIC, anon or authenticated
+ok - P2-08c: a table that is created later in schema private has no privilege for PUBLIC, anon or authenticated
+ok - P2-08d: a function that is created later in schema private is not executable by PUBLIC, anon or authenticated
+ok - P2-09a: the creator and the creation time of a load are stamped by the server
+ok - P2-09b: the creator and the creation time of a GIT override are stamped by the server
+ok - P2-10: the audit trail may not be truncated
+ok - setup (P2-11): created the load and the leg of the status tests
+ok - P2-11a: a leg may not be inserted with a status that is not approved
+ok - P2-11b: a leg may not be changed to a status that is not approved
+ok - P2-11c: the two OPEN leg statuses are accepted and a leg may not be BORN closed (N1)
+ok - P2-13: the margin view public.leg_margins is a security invoker view
+ok - P2-14: private.audit_log_append_only() has its search path pinned to the empty one
+ok - P2-15a: the row level security of private.loadcon_counters is enabled
+ok - P2-15b: the row level security of private.approval_consumption_writes is enabled
+ok - P2-15c: private.loadcon_counters has no policy (only the owner reaches it)
+ok - P2-15d: private.approval_consumption_writes has no policy (only the owner reaches it)
+ok - P2-15e: the loadcon is still issued and the counter of the month is still updated
+ok - setup (P2-15): management user 1 raised the transporter and the approval request
+ok - P2-15f: the consumption of an approval request still works and its marker is cleaned up
+--   ok=37 notok=0 missing=0
+
+-- test file: tests/12_review_r1.sql (plan 15)
+ok - R1-M1a: the renewal of the policy of a vehicle with a delivered and a cancelled load is stored
+ok - R1-M1b: the value of a delivered load is not corrected by operations (the delivered lock refuses it)
+ok - R1-M1b2: the correction of the value of a delivered load by management with a reason is stored after the policy has expired
+ok - R1-M1c: a delivered load is not made active again - the reopen is refused and the status and the value stay
+ok - R1-M1d: the raise of the value of an ACTIVE load above the cover is still refused
+ok - R1-S1a: operations may not change the creator of a load after the insert
+ok - R1-S1b: management may not change the creation time of a load after the insert
+ok - R1-S1c: finance, administration and hermes may not change the creator or the creation time of a load
+ok - R1-S2a: a consumed approval request may not be set to rejected
+ok - R1-S2b: a consumed approval request may not be set back to pending
+ok - R1-S5a: private.consume_approval_request() raises on a request that is not approved
+ok - R1-S5b: private.consume_approval_request() raises on a request that is consumed already
+ok - R1-S3a: the payment schedule and its confirmation may not change in one statement (nothing changes, the request is not consumed)
+ok - R1-S3b: a change of the payment schedule alone still behaves as before (stored, not confirmed, the request is not consumed)
+ok - R1-S3c: the confirmation of the payment schedule alone still behaves as before (stored, the request is consumed)
+--   ok=15 notok=0 missing=0
+
+-- test file: tests/13_pr3_schema.sql (plan 59)
+ok - P3-01: the table public.customer_contacts exists
+ok - P3-01: the table public.pod_checklist_items exists
+ok - P3-01: the table public.transporter_drivers exists
+ok - P3-01: the table public.compliance_documents exists
+ok - P3-01: row level security is enabled on public.customer_contacts
+ok - P3-01: row level security is enabled on public.pod_checklist_items
+ok - P3-01: row level security is enabled on public.transporter_drivers
+ok - P3-01: row level security is enabled on public.compliance_documents
+ok - P3-01: public.customer_contacts has the expected columns
+ok - P3-01: public.customer_contacts has the expected NOT NULL and DEFAULT rules
+ok - P3-01: public.pod_checklist_items has the expected columns
+ok - P3-01: public.pod_checklist_items has the expected NOT NULL and DEFAULT rules
+ok - P3-01: public.transporter_drivers has the expected columns
+ok - P3-01: public.transporter_drivers has the expected NOT NULL and DEFAULT rules
+ok - P3-01: public.compliance_documents has the expected columns
+ok - P3-01: public.compliance_documents has the expected NOT NULL and DEFAULT rules
+ok - P3-01: public.customers has the new PR3 columns
+ok - P3-01: public.transporters has the new PR3 columns
+ok - P3-01: public.transporter_vehicles has the new PR3 columns
+ok - P3-01: public.loads carries no new column but the edit_reason of D7 (decision D2)
+ok - P3-01: there is no untrusted column anywhere in the schema public (decision D3)
+ok - P3-01: customer_contacts.customer_id references customers(id)
+ok - P3-01: pod_checklist_items.customer_id references customers(id)
+ok - P3-01: transporter_drivers.transporter_id references transporters(id)
+ok - P3-01: compliance_documents.transporter_id references transporters(id)
+ok - P3-01: compliance_documents.vehicle_id references transporter_vehicles(id)
+ok - P3-01: compliance_documents.driver_id references transporter_drivers(id)
+ok - P3-01: pod_checklist_items is unique on (customer_id, document_type)
+ok - P3-01: pod_checklist_items is unique on (customer_id, display_order)
+ok - P3-01: transporter_drivers is unique on (transporter_id, licence_number) where the licence is not null
+ok - P3-01: compliance_documents.object_name is unique
+ok - P3-01: transporter_vehicles is unique on (transporter_id, registration)
+ok - P3-01: pod_checklist_items.display_order may not be negative
+ok - P3-01: no role may delete a row of the new tables
+ok - P3-01: the new tables carry no money and no float column
+ok - P3-01: the only whole number column of the new tables is pod_checklist_items.display_order
+ok - P3-01: a valid customer contact is stored
+ok - P3-01: the stored customer contact has is_primary = false (the default)
+ok - P3-01: a valid checklist item of Test Customer A is stored
+ok - P3-01: a valid driver of Test Transporter B is stored
+ok - P3-01: a valid compliance document with the storage path convention is stored
+ok - P3-01: the stored compliance document has bucket_id = onboarding-documents (the default)
+ok - P3-01: a compliance document without an expiry date (a document that does not expire) is stored
+ok - P3-01: a compliance document with an expiry date in the future is stored
+ok - P3-01: a client may not name the server stamp of a compliance document
+ok - P3-01: the server stamps of a compliance document are frozen on UPDATE
+ok - P3-01: a customer contact without a name is refused
+ok - P3-01: a customer contact with a blank name is refused
+ok - P3-01: a driver without a name is refused
+ok - P3-01: a second checklist item with the same document type is refused
+ok - P3-01: a second checklist item with the same order is refused
+ok - P3-01: a compliance document that names a vehicle AND a driver is refused
+ok - P3-01: a compliance document whose object name breaks the storage path convention is refused
+ok - P3-01: a compliance document that names a vehicle of ANOTHER transporter is refused
+ok - P3-01: the three seeded customers are still there
+ok - P3-01: the two seeded transporters are still there
+ok - P3-01: the eight seeded vehicles are still there
+ok - P3-01: the seeded ZAR amount of the load is still stored
+ok - P3-01: the seeded USD amount of the leg is still stored
+--   ok=59 notok=0 missing=0
+
+-- test file: tests/14_pr3_segregation.sql (plan 259)
+ok - P3-02: finance may read the customer contact
+ok - P3-02: administration may read the customer contact
+ok - P3-02: operations may read the customer contact
+ok - P3-02: management may read the customer contact
+ok - P3-02: hermes may not read the customer contact
+ok - P3-02: the customer of app_users may not read the customer contact
+ok - P3-02: the transporter of app_users may not read the customer contact
+ok - P3-02: a user without an app_users row may not read the customer contact
+ok - P3-02: the anon role may not read the customer contact
+ok - P3-02: finance may not insert a customer contact
+ok - P3-02: administration may insert a customer contact
+ok - P3-02: operations may not insert a customer contact
+ok - P3-02: management may insert a customer contact
+ok - P3-02: hermes may not insert a customer contact
+ok - P3-02: the customer of app_users may not insert a customer contact
+ok - P3-02: the transporter of app_users may not insert a customer contact
+ok - P3-02: a user without an app_users row may not insert a customer contact
+ok - P3-02: the anon role may not insert a customer contact
+ok - P3-02: finance may not update a customer contact
+ok - P3-02: administration may update a customer contact
+ok - P3-02: operations may not update a customer contact
+ok - P3-02: management may update a customer contact
+ok - P3-02: hermes may not update a customer contact
+ok - P3-02: the customer of app_users may not update a customer contact
+ok - P3-02: the transporter of app_users may not update a customer contact
+ok - P3-02: a user without an app_users row may not update a customer contact
+ok - P3-02: the anon role may not update a customer contact
+ok - P3-02: finance may not delete a customer contact
+ok - P3-02: administration may not delete a customer contact
+ok - P3-02: operations may not delete a customer contact
+ok - P3-02: management may not delete a customer contact
+ok - P3-02: hermes may not delete a customer contact
+ok - P3-02: the customer of app_users may not delete a customer contact
+ok - P3-02: the transporter of app_users may not delete a customer contact
+ok - P3-02: a user without an app_users row may not delete a customer contact
+ok - P3-02: the anon role may not delete a customer contact
+ok - P3-02: finance may read the checklist item
+ok - P3-02: administration may read the checklist item
+ok - P3-02: operations may read the checklist item
+ok - P3-02: management may read the checklist item
+ok - P3-02: hermes may not read the checklist item
+ok - P3-02: the customer of app_users may not read the checklist item
+ok - P3-02: the transporter of app_users may not read the checklist item
+ok - P3-02: a user without an app_users row may not read the checklist item
+ok - P3-02: the anon role may not read the checklist item
+ok - P3-02: finance may not insert a checklist item
+ok - P3-02: administration may insert a checklist item
+ok - P3-02: operations may not insert a checklist item
+ok - P3-02: management may insert a checklist item
+ok - P3-02: hermes may not insert a checklist item
+ok - P3-02: the customer of app_users may not insert a checklist item
+ok - P3-02: the transporter of app_users may not insert a checklist item
+ok - P3-02: a user without an app_users row may not insert a checklist item
+ok - P3-02: the anon role may not insert a checklist item
+ok - P3-02: finance may not update a checklist item
+ok - P3-02: administration may update a checklist item
+ok - P3-02: operations may not update a checklist item
+ok - P3-02: management may update a checklist item
+ok - P3-02: hermes may not update a checklist item
+ok - P3-02: the customer of app_users may not update a checklist item
+ok - P3-02: the transporter of app_users may not update a checklist item
+ok - P3-02: a user without an app_users row may not update a checklist item
+ok - P3-02: the anon role may not update a checklist item
+ok - P3-02: finance may not delete a checklist item
+ok - P3-02: administration may not delete a checklist item
+ok - P3-02: operations may not delete a checklist item
+ok - P3-02: management may not delete a checklist item
+ok - P3-02: hermes may not delete a checklist item
+ok - P3-02: the customer of app_users may not delete a checklist item
+ok - P3-02: the transporter of app_users may not delete a checklist item
+ok - P3-02: a user without an app_users row may not delete a checklist item
+ok - P3-02: the anon role may not delete a checklist item
+ok - P3-02: finance may read the driver
+ok - P3-02: administration may read the driver
+ok - P3-02: operations may read the driver
+ok - P3-02: management may read the driver
+ok - P3-02: hermes may not read the driver
+ok - P3-02: the customer of app_users may not read the driver
+ok - P3-02: the transporter of app_users may not read the driver
+ok - P3-02: a user without an app_users row may not read the driver
+ok - P3-02: the anon role may not read the driver
+ok - P3-02: finance may not insert a driver
+ok - P3-02: administration may insert a driver
+ok - P3-02: operations may not insert a driver
+ok - P3-02: management may insert a driver
+ok - P3-02: hermes may not insert a driver
+ok - P3-02: the customer of app_users may not insert a driver
+ok - P3-02: the transporter of app_users may not insert a driver
+ok - P3-02: a user without an app_users row may not insert a driver
+ok - P3-02: the anon role may not insert a driver
+ok - P3-02: finance may not update a driver
+ok - P3-02: administration may update a driver
+ok - P3-02: operations may not update a driver
+ok - P3-02: management may update a driver
+ok - P3-02: hermes may not update a driver
+ok - P3-02: the customer of app_users may not update a driver
+ok - P3-02: the transporter of app_users may not update a driver
+ok - P3-02: a user without an app_users row may not update a driver
+ok - P3-02: the anon role may not update a driver
+ok - P3-02: finance may not delete a driver
+ok - P3-02: administration may not delete a driver
+ok - P3-02: operations may not delete a driver
+ok - P3-02: management may not delete a driver
+ok - P3-02: hermes may not delete a driver
+ok - P3-02: the customer of app_users may not delete a driver
+ok - P3-02: the transporter of app_users may not delete a driver
+ok - P3-02: a user without an app_users row may not delete a driver
+ok - P3-02: the anon role may not delete a driver
+ok - P3-02: finance may read the compliance document
+ok - P3-02: administration may read the compliance document
+ok - P3-02: operations may read the compliance document
+ok - P3-02: management may read the compliance document
+ok - P3-02: hermes may not read the compliance document
+ok - P3-02: the customer of app_users may not read the compliance document
+ok - P3-02: the transporter of app_users may not read the compliance document
+ok - P3-02: a user without an app_users row may not read the compliance document
+ok - P3-02: the anon role may not read the compliance document
+ok - P3-02: finance may not insert a compliance document
+ok - P3-02: administration may insert a compliance document
+ok - P3-02: operations may not insert a compliance document
+ok - P3-02: management may insert a compliance document
+ok - P3-02: hermes may not insert a compliance document
+ok - P3-02: the customer of app_users may not insert a compliance document
+ok - P3-02: the transporter of app_users may not insert a compliance document
+ok - P3-02: a user without an app_users row may not insert a compliance document
+ok - P3-02: the anon role may not insert a compliance document
+ok - P3-02: finance may not update a compliance document
+ok - P3-02: administration may update a compliance document
+ok - P3-02: operations may not update a compliance document
+ok - P3-02: management may update a compliance document
+ok - P3-02: hermes may not update a compliance document
+ok - P3-02: the customer of app_users may not update a compliance document
+ok - P3-02: the transporter of app_users may not update a compliance document
+ok - P3-02: a user without an app_users row may not update a compliance document
+ok - P3-02: the anon role may not update a compliance document
+ok - P3-02: finance may not delete a compliance document
+ok - P3-02: administration may not delete a compliance document
+ok - P3-02: operations may not delete a compliance document
+ok - P3-02: management may not delete a compliance document
+ok - P3-02: hermes may not delete a compliance document
+ok - P3-02: the customer of app_users may not delete a compliance document
+ok - P3-02: the transporter of app_users may not delete a compliance document
+ok - P3-02: a user without an app_users row may not delete a compliance document
+ok - P3-02: the anon role may not delete a compliance document
+ok - P3-02: finance may read the customer
+ok - P3-02: administration may read the customer
+ok - P3-02: operations may read the customer
+ok - P3-02: management may read the customer
+ok - P3-02: hermes may read the customer
+ok - P3-02: the customer of app_users may not read the customer
+ok - P3-02: the transporter of app_users may not read the customer
+ok - P3-02: a user without an app_users row may not read the customer
+ok - P3-02: the anon role may not read the customer
+ok - P3-02: finance may not insert a customer
+ok - P3-02: administration may insert a customer
+ok - P3-02: operations may not insert a customer
+ok - P3-02: management may insert a customer
+ok - P3-02: hermes may not insert a customer
+ok - P3-02: the customer of app_users may not insert a customer
+ok - P3-02: the transporter of app_users may not insert a customer
+ok - P3-02: a user without an app_users row may not insert a customer
+ok - P3-02: the anon role may not insert a customer
+ok - P3-02: finance may not update a customer
+ok - P3-02: administration may update a customer
+ok - P3-02: operations may not update a customer
+ok - P3-02: management may update a customer
+ok - P3-02: hermes may not update a customer
+ok - P3-02: the customer of app_users may not update a customer
+ok - P3-02: the transporter of app_users may not update a customer
+ok - P3-02: a user without an app_users row may not update a customer
+ok - P3-02: the anon role may not update a customer
+ok - P3-02: finance may not delete a customer
+ok - P3-02: administration may not delete a customer
+ok - P3-02: operations may not delete a customer
+ok - P3-02: management may not delete a customer
+ok - P3-02: hermes may not delete a customer
+ok - P3-02: the customer of app_users may not delete a customer
+ok - P3-02: the transporter of app_users may not delete a customer
+ok - P3-02: a user without an app_users row may not delete a customer
+ok - P3-02: the anon role may not delete a customer
+ok - P3-02: finance may read the vehicle
+ok - P3-02: administration may read the vehicle
+ok - P3-02: operations may read the vehicle
+ok - P3-02: management may read the vehicle
+ok - P3-02: hermes may read the vehicle
+ok - P3-02: the customer of app_users may not read the vehicle
+ok - P3-02: the transporter of app_users may not read the vehicle
+ok - P3-02: a user without an app_users row may not read the vehicle
+ok - P3-02: the anon role may not read the vehicle
+ok - P3-02: finance may not insert a vehicle
+ok - P3-02: administration may insert a vehicle
+ok - P3-02: operations may not insert a vehicle
+ok - P3-02: management may insert a vehicle
+ok - P3-02: hermes may not insert a vehicle
+ok - P3-02: the customer of app_users may not insert a vehicle
+ok - P3-02: the transporter of app_users may not insert a vehicle
+ok - P3-02: a user without an app_users row may not insert a vehicle
+ok - P3-02: the anon role may not insert a vehicle
+ok - P3-02: finance may not update a vehicle
+ok - P3-02: administration may update a vehicle
+ok - P3-02: operations may not update a vehicle
+ok - P3-02: management may update a vehicle
+ok - P3-02: hermes may not update a vehicle
+ok - P3-02: the customer of app_users may not update a vehicle
+ok - P3-02: the transporter of app_users may not update a vehicle
+ok - P3-02: a user without an app_users row may not update a vehicle
+ok - P3-02: the anon role may not update a vehicle
+ok - P3-02: finance may not delete a vehicle
+ok - P3-02: administration may not delete a vehicle
+ok - P3-02: operations may not delete a vehicle
+ok - P3-02: management may not delete a vehicle
+ok - P3-02: hermes may not delete a vehicle
+ok - P3-02: the customer of app_users may not delete a vehicle
+ok - P3-02: the transporter of app_users may not delete a vehicle
+ok - P3-02: a user without an app_users row may not delete a vehicle
+ok - P3-02: the anon role may not delete a vehicle
+ok - P3-02: finance may read the transporter
+ok - P3-02: administration may read the transporter
+ok - P3-02: operations may read the transporter
+ok - P3-02: management may read the transporter
+ok - P3-02: hermes may read the transporter
+ok - P3-02: the customer of app_users may not read the transporter
+ok - P3-02: the transporter of app_users may not read the transporter
+ok - P3-02: a user without an app_users row may not read the transporter
+ok - P3-02: the anon role may not read the transporter
+ok - P3-02: finance may not insert a transporter
+ok - P3-02: administration may insert a transporter
+ok - P3-02: operations may not insert a transporter
+ok - P3-02: management may insert a transporter
+ok - P3-02: hermes may not insert a transporter
+ok - P3-02: the customer of app_users may not insert a transporter
+ok - P3-02: the transporter of app_users may not insert a transporter
+ok - P3-02: a user without an app_users row may not insert a transporter
+ok - P3-02: the anon role may not insert a transporter
+ok - P3-02: finance may not update a transporter
+ok - P3-02: administration may update a transporter
+ok - P3-02: operations may not update a transporter
+ok - P3-02: management may update a transporter
+ok - P3-02: hermes may not update a transporter
+ok - P3-02: the customer of app_users may not update a transporter
+ok - P3-02: the transporter of app_users may not update a transporter
+ok - P3-02: a user without an app_users row may not update a transporter
+ok - P3-02: the anon role may not update a transporter
+ok - P3-02: finance may not delete a transporter
+ok - P3-02: administration may not delete a transporter
+ok - P3-02: operations may not delete a transporter
+ok - P3-02: management may not delete a transporter
+ok - P3-02: hermes may not delete a transporter
+ok - P3-02: the customer of app_users may not delete a transporter
+ok - P3-02: the transporter of app_users may not delete a transporter
+ok - P3-02: a user without an app_users row may not delete a transporter
+ok - P3-02: the anon role may not delete a transporter
+ok - P3-02: hermes sees no row atall of the four new tables (decision D1)
+ok - P3-02: the customer of app_users sees no row at all of the four new tables
+ok - P3-02: the transporter of app_users sees no row at all of the four new tables
+ok - P3-02: a user without an app_users row sees no row at all of the four new tables
+ok - P3-02: the anon role reaches none of the four new tables
+ok - P3-02: finance may not change a transporter - it may only confirm the payment schedule
+ok - P3-02: finance may confirm the payment schedule of a transporter
+--   ok=259 notok=0 missing=0
+
+-- test file: tests/15_pr3_metadata_audit.sql (plan 31)
+ok - P3-03-01: the creator of a customer is the server, not the client
+ok - P3-03-02: the creation time of a customer is the server, not the client
+ok - P3-03-03: the creator of a customer that management creates is the management user
+ok - P3-03-04: the creation time of a customer that management creates is the time of the server
+ok - P3-03-05: an update may not change the creator of a customer
+ok - P3-03-06: an update may not change the creation time of a customer
+ok - P3-03-07: the creator of a customer contact is the server, not the client
+ok - P3-03-08: the creator of a pod checklist item is the server, not the client
+ok - P3-03-09: the creator of a transporter driver is the server, not the client
+ok - P3-03-10: the creator of a transporter is the server, not the client
+ok - P3-03-11: an update may not change the creator of a customer contact
+ok - P3-03-12: an update may not change the creator of a pod checklist item
+ok - P3-03-13: an update may not change the creator of a transporter driver
+ok - P3-03-14: an update may not change the creator of a transporter
+ok - P3-03-15: the uploader of a compliance document is the server, not the client
+ok - P3-03-16: the upload time of a compliance document is the server, not the client
+ok - P3-03-17: an update may not change the uploader of a compliance document
+ok - P3-03-18: an update may not change the upload time of a compliance document
+ok - P3-03-19: the insert of a customer contact writes an audit row
+ok - P3-03-20: the update of a customer contact writes an audit row
+ok - P3-03-21: the insert of a pod checklist item writes an audit row
+ok - P3-03-22: the update of a pod checklist item writes an audit row
+ok - P3-03-23: the insert of a transporter driver writes an audit row
+ok - P3-03-24: the update of a transporter driver writes an audit row
+ok - P3-03-25: the insert of a compliance document writes an audit row
+ok - P3-03-26: the update of a compliance document writes an audit row
+ok - P3-03-27: the object name of a compliance document may never be changed
+ok - P3-03-28: the transporter of a compliance document may never be changed
+ok - P3-03-29: the vehicle of a compliance document may never be changed
+ok - P3-03-30: the driver of a compliance document may never be changed
+ok - P3-03-31: the audit trigger of an existing table writes an audit row (the positive control)
+--   ok=31 notok=0 missing=0
+
+-- test file: tests/16_pr3_approvals.sql (plan 17)
+ok - P3-04a: the preparation of a transporter_approval request approves nothing (the transporter stays draft)
+ok - P3-04b: the preparation of a payment_schedule_confirmation request confirms nothing
+ok - P3-04c: hermes may prepare a transporter_approval request (the request is stored)
+ok - P3-04d: hermes may not decide an approval request (the request stays pending)
+ok - P3-04e: hermes may not perform the final step of an approval (the transporter stays draft)
+ok - P3-04f: the requester may not decide their own request (the request stays pending)
+ok - P3-04g: administration may not decide a transporter_approval request (the request stays pending)
+ok - P3-04h: the positive control - a different management user decides and approves (the transporter is approved and the request is consumed)
+ok - P3-04i: the final step belongs to the decider - the requester may not approve the transporter
+ok - P3-04j: a request is single use - a consumed request never carries a second approval
+ok - P3-04k: the positive control - a different finance user decides and confirms the payment schedule
+ok - P3-04l: the positive control - a different management user decides and confirms the payment schedule
+ok - P3-04m: hermes may not decide a payment_schedule_confirmation request
+ok - P3-04n: a blank payment schedule means a MISSING one (it is stored as NULL and it may be confirmed)
+ok - P3-04o: the upload of a compliance document does not approve a transporter (the document is stored and the transporter stays draft)
+ok - P3-04p: the upload of a compliance document does not confirm a payment schedule
+ok - P3-04q: an approval request of another transporter does not approve this one
+--   ok=17 notok=0 missing=0
+
+-- test file: tests/17_pr3_storage.sql (plan 49)
+ok - P3-05a: the setup fixtures are stored in the bucket
+ok - P3-05b: the bucket onboarding-documents exists
+ok - P3-05c: the bucket is named onboarding-documents
+ok - P3-05d: the bucket is private (public = false)
+ok - P3-05e: PUBLIC carries no privilege on the storage tables
+ok - P3-05f: anon carries no privilege on the storage tables
+ok - P3-05g: PUBLIC has no usage on the schema storage
+ok - P3-05h: anon has no usage on the schema storage
+ok - P3-05i: the row level security is enabled on storage.objects
+ok - P3-05j: the row level security is enabled on storage.buckets
+ok - P3-05k: the administration upload is stored in the bucket
+ok - P3-05l: the matching compliance_documents row is stored
+ok - P3-05m: finance may read the onboarding object
+ok - P3-05n: administration may read the onboarding object
+ok - P3-05o: operations may read the onboarding object
+ok - P3-05p: management may read the onboarding object
+ok - P3-05q: hermes reads nothing of the bucket
+ok - P3-05r: the upload of hermes stores nothing
+ok - P3-05s: management does not read an object without a compliance_documents row
+ok - P3-05t: finance does not read an object without a compliance_documents row
+ok - P3-05u: the upload of finance stores nothing
+ok - P3-05v: the upload of operations stores nothing
+ok - P3-05w: the upload of anon stores nothing
+ok - P3-05x: the upload of a user without an app_users row stores nothing
+ok - P3-05y: the upload in the folder of a transporter that does not exist stores nothing
+ok - P3-05z: the upload in the folder of another transporter stores nothing
+ok - P3-05aa: the upload in the folder documents stores nothing
+ok - P3-05ab: the upload without the folder transporters stores nothing
+ok - P3-05ac: the upload with an extra folder level stores nothing
+ok - P3-05ad: the upload with a file name that is not a uuid stores nothing
+ok - P3-05ae: the upload with a uuid file name with an extension stores nothing
+ok - P3-05af: the spoofed original_filename gives management no read
+ok - P3-05ag: the spoofed original_filename gives finance no read
+ok - P3-05ah: there is no UPDATE policy on storage.objects
+ok - P3-05ai: there is no DELETE policy on storage.objects
+ok - P3-05aj: no application role carries a write privilege on storage.objects
+ok - P3-05ak: the UPDATE of management leaves the stored object unchanged
+ok - P3-05al: the DELETE of management leaves the stored object unchanged
+ok - P3-05am: no role of the application may UPDATE an onboarding object (the stored object is unchanged)
+ok - P3-05an: no role of the application may DELETE an onboarding object (the stored object is unchanged)
+ok - P3-05ao: anon sees no bucket
+ok - P3-05ap: the customer sees no bucket
+ok - P3-05aq: the transporter sees no bucket
+ok - P3-05ar: the customer sees no object
+ok - P3-05as: the transporter sees no object
+ok - P3-05at: anon sees no object
+ok - P3-05au: the replacement object is stored next to the first one
+ok - P3-05av: the first object is untouched by the replacement
+ok - P3-05aw: the insert of the compliance_documents row wrote an audit_log row
+--   ok=49 notok=0 missing=0
+
+-- test file: tests/18_pr3_delivered_lock.sql (plan 26)
+ok - P3-06a: a delivered leg is not updated by finance, administration, operations or hermes
+ok - P3-06b: the status of a delivered leg may not be changed (the leg stays delivered)
+ok - P3-06c: a delivered leg is not deleted by any role (the leg is still there)
+ok - P3-06d: the lock of a delivered leg holds for the owner of the table as well
+ok - P3-06e: closing a load delivers all of its legs in the same statement
+ok - P3-06f: the leg of the closed load carries the snapshot of its vehicle (policy, cover, expiry)
+ok - P3-06g: the value of a delivered load is not changed by finance, administration or operations
+ok - P3-06h: a delivered load is not reopened by any role (the load stays delivered)
+ok - P3-06i: a delivered load is not deleted by any role (the load is still there)
+ok - P3-06j: no leg is added to a delivered load by any role (management included)
+ok - P3-06k: management may edit a delivered load with a reason (the edit is stored)
+ok - P3-06l: the reason of a management edit is stored NULL (every edit needs a fresh reason)
+ok - P3-06m: the audit row of a management edit carries the actor, the role, the old and the new value and the reason
+ok - P3-06n: an edit of management without a real reason is refused and the row stays as it was
+ok - P3-06o: a management edit above the cover of the delivery date is refused (no override)
+ok - P3-06p: the same edit with a git_overrides row for the leg succeeds and is logged
+ok - P3-06y: an override of a leg of another load of the same transporter does not let the edit through (the value is unchanged)
+ok - P3-06q: a downward correction after the policy expired succeeds for management with a reason
+ok - P3-06r: with the switch off management is refused and with the switch on again it may edit
+ok - P3-06s: hermes changes no row of a delivered load or of a delivered leg with the switch on and with the switch off
+ok - P3-06t: the renewal of the policy of a vehicle with closed legs succeeds (the closed legs are not re-checked)
+ok - P3-06u: the leg_financials of a delivered leg stay editable by finance, management and operations
+ok - P3-06v: private.locked_statuses() is {delivered,cancelled}
+ok - P3-06v2:  the row management_can_edit_delivered exists and is true by default
+ok - P3-06w: no app role can read or change private.app_settings
+ok - P3-06x: management may change the vehicle of a delivered leg only to a vehicle whose current policy is valid on the delivery date and whose cover is enough (the swap is stored and audited)
+--   ok=26 notok=0 missing=0
+
+-- test file: tests/19_pr3_carried_over.sql (plan 6)
+ok - P3-C01a: the corrected query of the README shows the global FUNCTION default privilege
+ok - P3-C01b: the corrected query of the README shows the global TABLE default privilege
+ok - P3-C01c: the old inner-join query of the README hides the global entries (the bug of S-a)
+ok - P3-C03a: the re-activation of a cancelled load whose value exceeds the cover is refused (the status and the value are preserved)
+ok - P3-C03b: the status-only re-activation of a cancelled load after the policy expired is refused (the status and the value are preserved)
+ok - P3-C03c: the re-activation of a cancelled load is refused by the lock (a cancelled load is never reopened)
+--   ok=6 notok=0 missing=0
+
+-- test file: tests/20_pr3_review_r1.sql (plan 91)
+ok - P3R1-1a: the flag tms.delivering is really set in the session of the edit
+ok - P3R1-1b: the operations leg edit with the flag set is refused
+ok - P3R1-1c: the management leg edit without a reason and with the flag set is refused
+t
+ok - P3R1-1d: the delivered leg of item 1 is unchanged (the flag changed nothing)
+ok - P3R1-1e: the edits of item 1 wrote no audit row
+ok - P3R1-2a: the reason of operations on the open leg is stored NULL
+ok - P3R1-2b: the reason of operations on the open load is stored NULL
+ok - P3R1-2c: the management edit without a reason is refused (the reason of operations does not count)
+ok - P3R1-2d: the load of item 2 is unchanged
+ok - P3R1-2e: no audit row carries the reason of operations
+ok - P3R1-3a: the close of a load with a leg without a truck is refused
+ok - P3R1-3a2: the legacy close of the load closes every open leg (the leg without a vehicle too)
+ok - P3R1-3b: the leg without a vehicle is locked for operations after the close
+ok - P3R1-3c: a management raise on a leg without a snapshot is refused (a NULL snapshot is no cover)
+ok - P3R1-3d: the value of the load of item 3 is unchanged
+ok - P3R1-3e: the same raise passes with the override of the leg
+ok - P3R1-4a: management may not write the snapshot of a delivered leg
+ok - P3R1-4b: the snapshot of the delivered leg is unchanged
+ok - P3R1-4c: the raise above the real cover is refused after the fake cover was refused
+ok - P3R1-4d: the value of the load of item 4 is unchanged
+ok - P3R1-4e: operations may not write the snapshot of an open leg
+ok - P3R1-4f: the snapshot of the open leg is still empty
+ok - P3R1-4g: management may swap the truck of a delivered leg (the policy of the new truck is valid)
+ok - P3R1-4h: the snapshot shows the policy and the cover of the NEW truck
+ok - P3R1-4i: a value of 900 000 passes after the swap onto the truck of 1 000 000
+ok - P3R1-5a: a delivery date beyond the expiry of the snapshot is refused
+ok - P3R1-5b: the delivery date of the leg of item 5 is unchanged
+ok - P3R1-6a: the swap onto a truck whose policy covered the delivery date is stored
+ok - P3R1-6b: the swap of item 6 is audited
+ok - P3R1-7a: finance may not change the VAT number of a transporter
+ok - P3R1-7b: finance may not change the address of a transporter
+ok - P3R1-7c: finance may not change the registration number of a transporter
+ok - P3R1-7d: the VAT number of the transporter of item 7 is unchanged
+ok - P3R1-7e: the address of the transporter of item 7 is unchanged
+ok - P3R1-7f: the registration number of the transporter of item 7 is unchanged
+ok - P3R1-7g: finance still confirms the payment schedule
+ok - P3R1-8a: a driver with a compliance document may not be moved to another transporter
+ok - P3R1-8b: the driver of item 8 is unchanged
+ok - P3R1-8c: a truck with a compliance document may not be moved to another transporter
+ok - P3R1-8d: the truck of item 8 is unchanged
+ok - P3R1-8e: a driver without a compliance document may still be moved
+ok - P3R1-8f: a truck without a compliance document may still be moved
+ok - P3R1-9 (three spaces): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (three spaces): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (three spaces): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (three spaces): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a tab): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a tab): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a tab): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a tab): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a newline): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a newline): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a newline): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a newline): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a carriage return and a newline): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a carriage return and a newline): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a carriage return and a newline): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a carriage return and a newline): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a no-break space): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a no-break space): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a no-break space): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a no-break space): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a zero width space): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a zero width space): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a zero width space): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a zero width space): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a byte order mark): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a byte order mark): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a byte order mark): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a byte order mark): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (an empty string): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (an empty string): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (an empty string): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (an empty string): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9: a real payment schedule is stored unchanged
+ok - P3R1-9: a real payment schedule is confirmed (the positive control)
+ok - P3R1-9: the change from a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9: the change from a real schedule to a blank schedule is a change of the schedule (the confirmation is cleared)
+ok - P3R1-S1a: the bucket of a compliance document may not be changed
+ok - P3R1-S1b: the bucket of the document is unchanged
+ok - P3R1-S2a: a one letter reason is refused
+ok - P3R1-S2b: a reason with ten visible characters and a letter is accepted
+ok - P3R1-S3a: management may not backdate the creation time of an app user
+ok - P3R1-S3b: the creation time of the app user is unchanged
+ok - P3R1-S3c: the creation time of a new app user is the time of the server
+ok - P3R1-S5a: a customer with a blank name is refused
+ok - P3R1-S5b: the blank customer was not stored
+--   ok=91 notok=0 missing=0
+
+-- test file: tests/21_pr3_cancelled_lock.sql (plan 22)
+ok - P3R1-X1: a cancelled load is not changed by finance, administration or operations
+ok - P3R1-X2: the legs of a cancelled load are not changed by finance, administration or operations
+ok - P3R1-X3: hermes reaches no cancelled load and no cancelled leg (the switch is on)
+ok - P3R1-X4: hermes reaches no cancelled load and no cancelled leg (the switch is off)
+ok - P3R1-X5a: management may edit a cancelled load with a reason (the edit is stored)
+ok - P3R1-X5b: the reason of a management edit of a cancelled load is stored NULL
+ok - P3R1-X5c: the audit row of a management edit of a cancelled load carries the actor, the role, the old and the new value and the reason
+ok - P3R1-X6: management may not edit a cancelled load without a reason (the row stays as it was)
+ok - P3R1-X7: a cancelled load is not reopened by any role (it stays cancelled)
+ok - P3R1-X8: a cancelled load is not moved to draft or to delivered by any role
+ok - P3R1-X9: a delivered load is not moved to cancelled by any role
+ok - P3R1-X10: no leg is added to a cancelled load (by anybody)
+ok - P3R1-X11: the cancel of a load closes its open legs and leaves the delivered leg alone
+ok - P3R1-X12a: the leg that the cancel closed carries the snapshot of its vehicle
+ok - P3R1-X12b: the leg without a vehicle is closed by the cancel and keeps an EMPTY snapshot
+ok - P3R1-X13: private.locked_statuses() is {delivered,cancelled}
+ok - P3R1-X14: management may not raise the value of a cancelled load above the cover of the delivery date
+ok - P3R1-X15a: the check of the value of a cancelled load fails closed when a leg has no snapshot
+ok - P3R1-X15b: the override of that leg lets the raise of a cancelled load through
+ok - P3R1-X16: a cancelled leg is not deleted by anybody (the owner of the table included)
+ok - P3R1-Y1a: a transporter whose payment schedule is MISSING may be confirmed (the confirmation is stored)
+ok - P3R1-Y1b: the confirmation of the missing schedule consumed the request
+--   ok=22 notok=0 missing=0
+
+-- test file: tests/22_pr3_review_r2.sql (plan 71)
+ok - P3R2-1a: a leg may not be born delivered (operations)
+ok - P3R2-1b: the leg that was born delivered was not stored
+ok - P3R2-1c: a leg may not be born cancelled (management)
+ok - P3R2-1d: the leg that was born cancelled was not stored
+ok - P3R2-1e: the insert of a leg with a forged snapshot is refused
+ok - P3R2-1f: the leg with the forged snapshot carries NO snapshot (the server owns the three columns)
+ok - P3R2-1g: no leg was born delivered with a forged snapshot of 99 999 999
+ok - P3R2-1h: the value of the load of the chain is unchanged (the forged snapshot did not raise the cover)
+ok - P3R2-1i: management may not add a leg to a delivered load
+ok - P3R2-1j: management may not add a leg to a cancelled load
+ok - P3R2-1k: no leg was added to the delivered load and none to the cancelled load
+ok - P3R2-2a: the override records the vehicle of the leg at the moment of the grant
+ok - P3R2-2b: the override records the value of the load at the moment of the grant
+ok - P3R2-2c: the override records the delivery date of the leg at the moment of the grant
+ok - P3R2-2d: the client may name the truck, the value and the day of an override (all three are stored as named)
+ok - P3R2-2e: the granted values of an override may not be changed
+ok - P3R2-2f: the swap of the leg onto a truck without a policy is refused (the override is bound to its truck)
+ok - P3R2-2g: the leg still stands on its truck
+ok - P3R2-2h: the raise of the value to 50 000 000 is refused (the override is bound to its value)
+ok - P3R2-2i: the value of the load is unchanged
+ok - P3R2-2j: the move of the delivery date by 400 days is refused (the override is bound to its date)
+ok - P3R2-2k: the delivery date of the leg is unchanged
+ok - P3R2-2l: the raise of the value to 600 001 is refused (the value is over the granted value)
+ok - P3R2-2m: the value of the load is unchanged
+ok - P3R2-2n: the lowering of the value to 550 000 is allowed (the override still counts)
+ok - P3R2-2o: after a fresh override the edit of the value is allowed
+ok - P3R2-2p: the swap of the truck of an open leg is refused (the override is bound to its truck)
+ok - P3R2-2q: the leg of the open load still stands on its truck
+ok - P3R2-3a: the fixture of item 3 stands (the expiry of the snapshot is before the delivery date)
+ok - P3R2-3b: the management raise of a load whose snapshot expires before the delivery is refused
+ok - P3R2-3c: the value of the load of item 3 is unchanged
+ok - P3R2-3d: the positive control of item 3 is allowed (the expiry is after the delivery date)
+ok - P3R2-3e: the raise of a load with a leg without a snapshot is refused (a NULL snapshot is no cover)
+ok - P3R2-3f: the value of the load with the leg without a snapshot is unchanged
+ok - P3R2-2r: the client may name the granted value of an override (600 000 is stored)
+ok - P3R2-2s: the raise of the open load to the granted value of 600 000 is allowed
+ok - P3R2-2t: the raise of the open load to 600 001 is refused (the value is over the granted value)
+ok - P3R2-2u: the value of the open load is unchanged (600 000)
+ok - P3R2-2v: the override of the open load stores the value of the load (400 000) when the client names none
+ok - P3R2-2w: the raise of the open load to 400 001 is refused (the value is over the granted value)
+ok - P3R2-2x: the value of the open load is unchanged (400 000)
+ok - P3R2-2y: the override of a leg without a truck records no truck
+ok - P3R2-2z: the assignment of a truck to a leg with a grant of a leg without a truck is refused
+ok - P3R2-2aa: the leg still has no truck
+ok - P3R2-2ab: the value of the load is lowered to 40 000 (the normal rule allows it)
+ok - P3R2-2ac: the truck is assigned (the normal rule allows it now)
+ok - P3R2-2ad: the fresh override records the truck of the leg, the named value and the day of the leg
+ok - P3R2-2ae: the raise to 60 000 is allowed (the fresh override covers the truck, the value and the day)
+ok - P3R2-2af: the override of the closed load stores the value of the load (400 000)
+ok - P3R2-2ag: the raise above the granted value and above the cover is refused
+ok - P3R2-2ah: the value of the closed load is unchanged (400 000)
+ok - P3R2-2ai: after a fresh override that names 600 000 the raise of the closed load is allowed
+ok - P3R2-2aj: the granted truck of an override may not be changed
+ok - P3R2-2ak: the granted truck of the override is unchanged
+ok - P3R2-2al: the granted day of an override may not be changed
+ok - P3R2-2am: the granted day of the override is unchanged
+ok - P3R2-2an: a negative granted value is refused
+ok - P3R2-2ao: no override with a negative or missing granted value is stored
+ok - P3R2-2ap: the grant that NAMES a truck is stored with that truck
+ok - P3R2-2aq: the swap of the closed leg onto the NAMED truck is allowed
+ok - P3R2-2ar: the swap of the closed leg onto ANOTHER truck is refused
+ok - P3R2-2as: the closed leg still stands on the truck of the grant
+ok - P3R2-2at: the granted truck of an override may not be changed
+ok - P3R2-2au: the granted truck of the override is unchanged
+ok - P3R2-2av: the grant that names nothing is filled by the server (the truck of the leg, the value of the load, the day of the leg)
+ok - P3R2-2aw: the grant that NAMES a day is stored with that day
+ok - P3R2-2ax: the move of the delivery date to the NAMED day is allowed
+ok - P3R2-2ay: the move of the delivery date to the day after the named day is refused
+ok - P3R2-2az: the delivery date of the leg is unchanged
+ok - P3R2-2ba: the grant that names a truck that does not exist is refused
+ok - P3R2-2bb: only the one proper grant of the leg is stored
+--   ok=71 notok=0 missing=0
+
+-- test file: tests/23_pr3_review_r3.sql (plan 53)
+ok - P3R3-1a: operations may not close L1 and raise the value above the cover in one statement
+ok - P3R3-1b: L1 is still active with its old value
+ok - P3R3-1c: the leg of L1 carries NO snapshot (the close was refused)
+ok - P3R3-1d: management may not close L1 and raise the value above the cover in one statement
+ok - P3R3-1e: L1 is unchanged after the management statement
+ok - P3R3-1f: operations may not cancel L2 and raise the value above the cover in one statement
+ok - P3R3-1g: L2 is still active with its old value
+ok - P3R3-1h: management may not cancel L2 and raise the value above the cover in one statement
+ok - P3R3-1i: L2 is unchanged after the management statement
+ok - P3R3-1j: a raise of the value alone is still refused
+ok - P3R3-1k: the value of L2 is unchanged after the raise
+ok - P3R3-1l: the close of L4 with 600 000 passes with the matching override
+ok - P3R3-1m: L4 is delivered with the value of the override
+ok - P3R3-1n: the snapshot of the leg of L4 is the cover of its truck
+ok - P3R3-1o: the close of L3 with 450 000 passes
+ok - P3R3-1p: L3 is delivered with 450 000
+ok - P3R3-2a: the grant carries the policy of the truck it was granted against
+ok - P3R3-2b: the removal of the policy of the granted truck is refused
+ok - P3R3-2c: the policy of V2 is unchanged after the refused removal
+ok - P3R3-2d: the cut of the cover of the granted truck is refused
+ok - P3R3-2e: the cover of V2 is unchanged after the refused cut
+ok - P3R3-2f: the move of the expiry of the granted truck is refused
+ok - P3R3-2g: the expiry of V2 is unchanged after the refused move
+ok - P3R3-2h: the change of the policy number of the granted truck is refused
+ok - P3R3-2i: the policy number of V2 is unchanged after the refused change
+ok - P3R3-2j: the close of L5 with 600 000 passes while the policy is unchanged
+ok - P3R3-2k: L5 is delivered with 600 000
+ok - P3R3-2l: the management edit of the closed L5 passes while the policy is unchanged
+ok - P3R3-2m: the value of L5 is 595 000 after the management edit
+ok - P3R3-2n: the close of L7 passes
+ok - P3R3-2o: the RAISE of the cover of V3 is stored (its leg is closed)
+ok - P3R3-2p: the cover of V3 is 700 000
+ok - P3R3-2q: the voided override does not carry the management edit of the closed load
+ok - P3R3-2r: the value of L7 is unchanged after the refused management edit
+ok - P3R3-2s: a fresh grant after the policy change is stored
+ok - P3R3-2t: the fresh grant carries the NEW policy of the truck
+ok - P3R3-2u: the fresh grant carries the management edit of the closed load
+ok - P3R3-3a: a 2-leg LC may not be delivered from draft
+ok - P3R3-3b: the 2-leg LC is still a draft
+ok - P3R3-3c: a load with no leg may not be delivered from draft
+ok - P3R3-3d: the load with no leg is still a draft
+ok - P3R3-3e: an LC with exactly 1 leg is delivered from draft
+ok - P3R3-3f: the LC with 1 leg is delivered
+ok - P3R3-3g: an ML with 1 leg may not be delivered from draft
+ok - P3R3-3h: the ML with 1 leg is still a draft
+ok - P3R3-3i: a draft with no leg at all may be cancelled
+ok - P3R3-3j: the draft with no leg is cancelled
+ok - P3R3-3k: a draft with too few legs may be cancelled
+ok - P3R3-3l: the draft with too few legs is cancelled
+ok - P3R3-4a: a grant that names a truck of another transporter is refused
+ok - P3R3-4b: no grant was stored for the leg of L6
+ok - P3R3-4c: a grant that names a truck of the same transporter is stored
+ok - P3R3-4d: the grant of the same transporter is stored
+--   ok=53 notok=0 missing=0
+
+-- test file: tests/24_pr3_review_r4.sql (plan 43)
+ok - P3R4-1a: operations may not clear the truck of the leg of an active load
+ok - P3R4-1b: the leg of L1 still has its truck
+ok - P3R4-1c: management may not clear the truck of the leg of an active load
+ok - P3R4-1d: the leg of L1 still has its truck after the management statement
+ok - P3R4-2a: operations may not clear the truck of the leg of L2
+ok - P3R4-2b: the delivery of L2 with the value of 9 000 000 is refused
+ok - P3R4-2c: L2 is still active with its old value
+ok - P3R4-2d: the leg of L2 still has its truck
+ok - P3R4-2e: the plain raise of the value of L2 to 9 000 000 is refused (the control)
+ok - P3R4-2f: the value of L2 is unchanged after the refused raise
+ok - P3R4-3a: the delivery of L3 at 9 000 000 is refused (the leg of L3 has no truck)
+ok - P3R4-3b: L3 is still a draft with its old value
+ok - P3R4-3c: the delivery of L3 at a low value is refused as well (the leg of L3 has no truck)
+ok - P3R4-3d: L3 is still a draft
+ok - P3R4-4a: the activation of L4 is refused (the leg of L4 has no truck)
+ok - P3R4-4b: L4 is still a draft
+ok - P3R4-5a: operations may not add a leg without a truck to the active load L5
+ok - P3R4-5b: management may not add a leg without a truck to the active load L5
+ok - P3R4-5c: L5 still has its two legs
+ok - P3R4-6a: the leg of L6 has NO truck (the state that was forced in)
+ok - P3R4-6b: operations may not raise the value of an active load with a truckless leg
+ok - P3R4-6c: management may not raise the value of an active load with a truckless leg
+ok - P3R4-6d: the value of L6 is unchanged
+ok - P3R4-6e: the cancel of L6 WITH a raise of the value is refused (a leg of L6 has no truck)
+ok - P3R4-6f: the value of L6 is unchanged after the refused cancel
+ok - P3R4-6g: L6 is still active with its old value
+ok - P3R4-6h: the plain cancel of L6 (without a change of the value) works
+ok - P3R4-7a: the cancel of an untouched draft works
+ok - P3R4-7b: the cancel of a draft with truckless legs works
+ok - P3R4-7c: L8 is cancelled
+ok - P3R4-7d: the cancel of an active load without a change of the value works
+ok - P3R4-7e: L9 is cancelled
+ok - P3R4-8a: the delivery of LA (within the cover) passes
+ok - P3R4-8b: LA is delivered
+ok - P3R4-8c: the snapshot of the leg of LA is the cover of its truck
+ok - P3R4-9a: a client may not set voided_at
+ok - P3R4-9b: a client may not clear voided_at
+ok - P3R4-9c: the guard of the grant refuses the voiding even on the path of the server
+ok - P3R4-9d: the grant is not voided
+ok - P3R4-10a: the grant of a leg without a transporter that names a truck of another transporter is refused
+ok - P3R4-10b: the grant of the first leg of LS was not stored
+ok - P3R4-10c: the grant of the second leg of LS (the truck of its own transporter) is stored
+ok - P3R4-10d: the grant of the second leg of LS names the truck of its transporter
+--   ok=43 notok=0 missing=0
+
+-- running tests/concurrency.sh (planned 10)
+ok - concurrent creation issues 100 unique loadcons
+ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
+ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds
+ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)
+ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed
+ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)
+ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
+ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)
+ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state
+ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state
+
+-- running tests/upgrade.sh (planned 24)
+ok - the PR3 migrations apply to the upgraded database
+ok - the backfill delivers the legs of the load that was delivered before PR3
+ok - the backfill takes the snapshot of the vehicle of the leg
+ok - the leg without a vehicle keeps an empty snapshot
+ok - the backfilled leg is locked for operations
+ok - the load that was delivered before PR3 is still delivered
+ok - a pre-existing public bucket is private after the migration
+ok - the upgrade leaves the delivered load and its legs consistent
+ok - the backfill closes the open legs of the load that was cancelled before PR3
+ok - the leg without a vehicle of the cancelled load keeps an empty snapshot
+ok - the backfilled leg of the cancelled load is locked for operations
+ok - the legacy blank payment schedules are stored as missing after the upgrade
+ok - no legacy row keeps a blank payment schedule after the upgrade
+ok - the real payment schedule of the legacy rows is unchanged
+ok - finance confirms the payment schedule of a legacy blank row
+ok - management confirms the payment schedule of a legacy blank row
+ok - the value edit of a delivered load with an expired policy is refused
+ok - the confirmation of the legacy blank row that was already confirmed is cleared
+ok - the legacy blank row that was already confirmed is confirmable again
+ok - the raise of a legacy ACTIVE load with a leg without a truck is refused
+ok - the PR1-era override is voided and the row is still there
+ok - the raise that the PR1-era override used to allow is refused
+ok - a fresh grant after the upgrade is stored
+ok - the raise of the load of the PR1-era override passes with the fresh grant
+
+SUMMARY: planned=1058 passed=1058 failed=0
+RESULT: PASS

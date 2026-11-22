@@ -1071,7 +1071,7 @@ migration - `supabase/migrations/20261122101000_pr3_review_r3.sql` - and the tes
 
 | Fix | Root cause | The fix | The tests | Before -> after | The commits |
 |---|---|---|---|---|---|
-| **M1** - closing or cancelling a load AND changing its value in ONE UPDATE skipped every GIT check | The GIT re-check of the value is SPLIT across two triggers with complementary early exits: `private.loads_guard()` skips it when the NEW status is closed (the loop filters `new.status not in ('cancelled','delivered')`, `20261122090300_review_r1.sql:136-146`) and `private.loads_delivered_lock()` returns early when the OLD status is open (`20261122100700:385-388`). ONE statement that closed (or cancelled) a load and changed its value was checked by NEITHER: the load was delivered with a value that no policy covered and the snapshot of its leg was the cover of the truck (Dennis, p3r2d K1/K1c: 600 000 on a 500 000 cover, 9 000 000 on a cancel) | The re-check runs whenever the OLD status is OPEN (not in `private.locked_statuses()`), whatever the NEW status is, leg by leg and through the shared check `private.git_check_leg()` - so an override that covers the leg still lets the close through and the snapshot that is taken at the close is the snapshot of a value that passed | `P3R3-1a` .. `P3R3-1p` (the refused close and the refused cancel as operations and as management with the switch on and a reason, the stored state, the snapshot, the close WITH a matching override, the passing control and the value-only raise that stays refused) | `P3R3-1a` .. `P3R3-1k` RED (the loophole is open on `3a3736b`) -> GREEN | `247a719` (tests) and `3b66916` (the fix) |
+| **M1** - closing or cancelling a load AND changing its value in ONE UPDATE skipped every GIT check | The GIT re-check of the value is SPLIT across two triggers with complementary early exits: `private.loads_guard()` skips it when the NEW status is closed (the loop filters `new.status not in ('cancelled','delivered')`, `20261122090300_review_r1.sql:136-146`) and `private.loads_delivered_lock()` returns early when the OLD status is open (`20261122100700:385-388`). ONE statement that closed (or cancelled) a load and changed its value was checked by NEITHER: the load was delivered with a value that no policy covered and the snapshot of its leg was the cover of the truck (Dennis, p3r2d K1/K1c: 600 000 on a 500 000 cover, 9 000 000 on a cancel) | The re-check runs whenever the OLD status is OPEN (not in `private.locked_statuses()`), whatever the NEW status is, leg by leg and through the shared check `private.git_check_leg()` - so an override that covers the leg still lets the close through and the snapshot that is taken at the close is the snapshot of a value that passed | `P3R3-1a` .. `P3R3-1p` (the refused close and the refused cancel as operations and as management with the switch on and a reason, the stored state, the snapshot, the close WITH a matching override, the passing control and the value-only raise that stays refused) | `P3R3-1a` .. `P3R3-1i` and `P3R3-1k` RED (the loophole is open on `3a3736b`) -> GREEN. **CORRECTED in the round 4: `P3R3-1j` was NOT red** - it was GREEN before the fix (it is the control of `1f`/`1g`: a raise of the value ALONE is refused by the ordinary cover rule, with or without the fix) | `247a719` (tests) and `3b66916` (the fix) |
 | **M2** - an override survived a later POLICY change of the granted truck | An override binds the truck, the value and the day, but NOT the policy it was granted against, and on the policy-change path `private.vehicles_guard()` -> `private.git_check_leg()` returns as soon as `private.git_override_covers()` matches, BEFORE the new policy is read (`20261122100700:477-480`). A grant of 600k on a 500k truck survived the removal of the policy, the cut of the cover and the move of the expiry (Dennis, p3r2c/p3r2a N2pc): the load was delivered with NO insurance at all | The choice of the owner (KISS): the SERVER stores the policy of the granted truck on the grant - `granted_policy_number`, `granted_cover_limit_zar`, `granted_policy_expiry` - at the moment of the grant (the values of the client are overwritten, the three are frozen afterwards and the rows that are already there are backfilled from the current policy of their truck). `private.git_override_covers()` honours an override ONLY while the CURRENT policy of that truck is `IS NOT DISTINCT FROM` the stored one (the number, the cover AND the expiry). Any policy change voids the override and a fresh grant is needed | `P3R3-2a` .. `P3R3-2u` (the stored policy of the grant, the four refused policy changes - the removal, the cut of the cover, the move of the expiry and the change of the number only - the state after each refusal, the positive control of the close and of the management edit, the voided override that does NOT carry a later management edit of the closed load and the fresh grant after the policy change) | `P3R3-2a` .. `P3R3-2i`, `2q`, `2r`, `2t` RED (the grant survives every policy change on `3a3736b`) -> GREEN | `247a719` (tests) and `3b66916` (the fix) |
 | **the leg-count rule (outside PR3)** - a 2-leg LC could go draft -> delivered | The rule that an LC needs exactly one leg and that an ML needs at least two runs ONLY on the way to `active` (`20261122090300_review_r1.sql:95-104`), so a load that left `draft` by another route skipped it | The SAME rule runs on every move out of `draft` into `active` or `delivered` - and NOT on `cancelled` (a cancellation is always possible) | `P3R3-3a` .. `P3R3-3l` (the refused 2-leg LC, the refused load with no leg, the LC with exactly one leg that is delivered, the refused ML with one leg and the two cancellations that stay possible) | `P3R3-3a`, `3b`, `3g`, `3h`, `3k`, `3l` RED (the rule is skipped on `3a3736b`) -> GREEN | `247a719` (tests) and `3b66916` (the fix) |
 
@@ -1083,14 +1083,15 @@ migration - `supabase/migrations/20261122101000_pr3_review_r3.sql` - and the tes
 | **S2** - a grant may name a truck of another transporter | DONE - the grant is refused AT THE GRANT TIME by the guard of the grant: the truck that the grant names has to belong to the transporter of the leg (or to the transporter of the load, when the leg itself has none) | The grant is stored and the later assignment is refused by the transporter rule - the refusal belongs at the grant |
 | **S3** - a value DECREASE is refused on a closed leg whose snapshot expires before the delivery | SKIPPED (as Tommy listed it) - the rule fails closed, no change | A note only |
 | **S4** - the process: the tests of the round 2 changed inside the fix commit | DONE (as Tommy listed it) - the tests of the round 3 are in their own commit (`247a719`, the tests) and the fix commit carries NO test change. The fixture of the should-fix S1 is a second tests-only commit, still BEFORE the fix commit | The rule of the house: the tests come first |
-| **S5** - `docs/test-run-pr3-r2-named-before.txt` reports `planned=953` while the committed tests plan 954 | EXPLAINED, the old proof is NOT edited | The file is the proof of the tests-first commit `c82063c` of the round 2. The plan of `tests/08_git.sql` was corrected from 60 to 61 with the FIX commit of the round 2 (`c9c3cc5`), so the plan of the before run reads 953 while it produced 954 result lines (941 passed and 13 failed). The proof is a historical record of that commit and it is left exactly as it was; the plan of `tests/08_git.sql` is corrected in the fix commit of the round 2 and the count of the round 2 is 954/954 |
+| **S5** - `docs/test-run-pr3-r2-named-before.txt` reports `planned=953` while the committed tests plan 954 | EXPLAINED - **the old explanation of the round 3 was WRONG** (Dennis is right), the old proof is NOT edited | **The real reason:** the run was captured from a WORKING TREE whose `tests/08_git.sql` still carried the STALE plan line `-- plan: 60` while the file already held its 61 assertions - the run printed **61 result lines** for that file (941 passed + 13 failed = 954 result lines, one MORE than the planned 953). The runner takes the plan from the FIRST line of the file, so the total was under-counted by exactly one. The plan line was corrected to 61 BEFORE the tests-first commit `c82063c` (that commit changed the plan of `tests/08_git.sql` from 56 to 61), so the committed blob `bd3ab63` is consistent (61 planned = 61 produced) in `c82063c`, in `c9c3cc5` and at the head. The proof file is a historical record and it is left exactly as it was; the count of the round 2 is 954/954 |
 | **S6 (carried)** - Hermes reads the new customer VAT and address columns, the policy history, the real Storage | SKIPPED (as Tommy listed it): Hermes and the VAT/address columns are Herman's, the policy history comes with a later PR and the real Storage is checked after the merge | Out of PR3 |
 
 ### The migrations and the counts
 
 - The migrations of PR3 are now **11**: `100000`, `100100`, `100200`, `100300`, `100400`, `100500`, `100600`, `100700`,
-  `100800`, `100900` and the new `101000` (`20261122101000_pr3_review_r3.sql`). The seven migrations of PR1 and PR2
-  (`090000` .. `090600`) are untouched, and NO committed migration file was edited.
+  `100800`, `100900` and the new `101000` (`20261122101000_pr3_review_r3.sql`). The nine migrations of PR1 and PR2
+  (`20261121090000` .. `20261121090400` and `20261122090000` .. `20261122090300`) are untouched, and NO committed
+  migration file was edited.
 - The new migration adds three columns to `public.git_overrides` (`granted_policy_number`, `granted_cover_limit_zar`,
   `granted_policy_expiry`), backfills them from the current policy of the truck of every grant that is already there
   and replaces three functions: `private.loads_guard()` (M1 and the leg-count rule), `private.git_overrides_
@@ -1140,5 +1141,150 @@ RESULT: PASS
 
 PGTZ=UTC bash scripts/test.sh:
 SUMMARY: planned=1009 passed=1009 failed=0
+RESULT: PASS
+```
+
+## Review round 4 (Dennis, head 4cab289)
+
+**Verdict of Dennis: FAIL on ONE must-fix (T - the truckless-leg GIT gap, the repros p3r3b and p3r3d); the pre-existing overrides went to Max (the "upgrade backfill" question of the should-fix S1).**
+The must-fix T and Max's decision are fixed here, together with the should-fix S2. The fix lives in ONE new migration -
+`supabase/migrations/20261122101100_pr3_review_r4.sql` - and the tests live in ONE new file -
+`tests/24_pr3_review_r4.sql` (plus the upgrade path in `tests/upgrade.sh`).
+
+### The must-fix T - a leg needs a truck once its load is active
+
+**The root cause:** `private.git_check_leg()` returns **EARLY** when the leg has no truck (`20261122100700:472-475`:
+"no vehicle assigned: nothing to check") and **no rule stopped a leg from losing its truck**. The state "an active load
+with a leg without a truck" was therefore reachable, and every check that reads the legs of a load (the GIT re-check of
+the value, the close of the load) **SKIPPED** that leg: a load was raised to R9M and delivered or cancelled with no truck
+and an EMPTY insurance snapshot (Dennis, p3r3b and p3r3d).
+
+| Rule (the design of the owner: Herman/Dennis/Max via Tommy) | The fix | The tests | Before -> after |
+|---|---|---|---|
+| **(a)** the truck of a leg may not be **cleared** once its load is active or closed - a **swap** to another truck stays allowed and is checked as before | `private.legs_guard()` refuses the clearing for EVERY role (management with the switch included); the load is read and the rule fires before the GIT check | `P3R4-1a` .. `P3R4-1d` (as operations and as management, the leg is unchanged) | RED on `4cab289` -> GREEN |
+| **(b)** no move to **delivered** (from `draft` or from `active`) while any leg of the load has no truck | `private.loads_guard()` refuses the move to `delivered` while a leg of the load has no truck | `P3R4-3a` .. `P3R4-3d` (p3r3d: the draft with a truckless leg, at 9 000 000 and at a low value) | RED on `4cab289` -> GREEN |
+| **(c)** `draft` -> `active` needs a truck on every leg | the rule of the activation of `101000` is KEPT (the activation refuses a leg without a vehicle) | `P3R4-4a`, `P3R4-4b` | **GREEN on `4cab289` already** - see the finding below |
+| **(d)** a leg without a truck may not be **inserted** onto an active load | `private.legs_guard()` refuses the insert of a leg without a truck onto an active load | `P3R4-5a` .. `P3R4-5c` (as operations and as management) | RED on `4cab289` -> GREEN |
+| **(e)** the GIT check **fails closed** on a truckless leg of an active load (the early return is gone) - a raise of the value of such a load is refused even when the truckless leg was forced in | `private.git_check_leg()` raises `GIT: the leg has no truck` when the leg has no truck and the load is not a draft | `P3R4-6a` .. `P3R4-6g` (the leg is forced onto the active load as postgres - the triggers are switched off for that one statement, the way a legacy row is written - and the raise is refused as operations and as management, the cancel with a raise is refused) | RED on `4cab289` -> GREEN |
+| **(f)** a **cancel** that changes the value of the load is refused while any leg of it has no truck | `private.loads_guard()` refuses that cancel | `P3R4-6e` .. `P3R4-6g` | RED on `4cab289` -> GREEN |
+| **a cancel is NEVER blocked** (the rule of the owner) | no rule of the migration touches a cancel without a change of the value | `P3R4-6h`, `P3R4-7a` .. `P3R4-7e` (an untouched draft, a draft with truckless legs, an active load without a change of the value) and the positive control `P3R4-8a` .. `P3R4-8c` (a normal delivery within the cover and its snapshot) | GREEN on `4cab289` -> GREEN (the controls) |
+
+**The finding of this round:** the rule **(c)** was **already enforced** by the migration `101000` (the activation
+refuses a leg without a vehicle), so `P3R4-4a` is **GREEN before the fix**. The assertion is kept - it is the rule of
+the owner - and it is **not** counted as red. No test was weakened to make a count fit.
+
+### Max's decision - every override that exists at the upgrade is VOIDED
+
+**The root cause (Dennis, upgrade-backfill-m2):** the migration `101000` backfilled `granted_policy_*` from the
+**CURRENT** policy of the truck of every grant that was already there and **not** from the policy at the **GRANT**
+time, so a legacy blanket grant could carry a cover that was cut after the grant.
+
+**The decision of the owner (Max):** every override that **EXISTS** when `101100` runs is **VOIDED** - it is not
+deleted, it is marked:
+
+- the two new columns `voided_at` and `voided_reason` are the **server's** (the migration writes them once; the
+  guard of the grant refuses a client that sets or clears them - and a grant is never born voided);
+- `private.git_override_covers()` **ignores the voided rows** - a voided override counts for nothing;
+- the management grants a **new** override when one is still needed;
+- on a **fresh install** the update of the migration touches **0 rows**.
+
+**The choice of the migration (Tommy):** this is a **NEW** migration and the committed file `101000` is **NOT**
+edited - the file that was reviewed stays exactly as it was reviewed and the upgrade path stays **LINEAR**: `101000`
+backfills the granted policy of every override that is already there and `101100` voids those overrides. The
+correction of the comment of `101000` (its lines 228-230 say that a grant of a leg **WITHOUT** a truck covers a truck
+that is assigned later - the code does **NOT** do that since `100900`) is made in the header of `101100` and here.
+
+**The tests:** `P3R4-U1` .. `P3R4-U5` in `tests/upgrade.sh` (the plan of the upgrade test is 24): the raise of a
+legacy ACTIVE load with a truckless leg is refused, the PR1-era override is voided and **the row is still there**, the
+raise that the PR1-era override used to allow is refused, a **fresh** grant after the upgrade is stored and the raise
+passes with it. `P3R4-9a` .. `P3R4-9d` in `tests/24_pr3_review_r4.sql`: a client may neither set nor clear
+`voided_at` and the guard refuses it as well.
+
+### The should-fixes of the round 4
+
+| Should-fix | What was done | Why |
+|---|---|---|
+| **S1** - the upgrade backfill of the granted policy (the owner decision of Max) | DONE - every override that exists at the upgrade is voided (the section above) | The decision of Max, the way the owner wanted it |
+| **S2** - the grant-time transporter fallback is order-dependent (the first leg by seq, even with a NULL transporter) | DONE - the fallback takes the **first sibling leg with a NON-NULL transporter** (the first one by seq); a grant of a leg without a transporter may not name a truck of another transporter | The old fallback found nothing and the check of the transporter of the truck was skipped altogether |
+| **S3** - a routine renewal of the truck voids a closed-leg grant | DOCUMENTED (as in the round 3) - it fails closed: the management grants again before a covered historical edit | A note only |
+| **S4** - the comments and the documents | DONE - the four corrections are in the section below | The findings of Dennis |
+| **S5/S6 (carried)** - Hermes reads the new customer VAT and address columns, the policy history, the real Storage | SKIPPED (as Tommy listed it): Hermes and the VAT/address columns are Herman's, the policy history comes with a later PR and the real Storage is checked after the merge | Out of PR3 |
+
+### The corrections of the round 3 (the should-fix S4)
+
+1. **`101000:228-230`** says that a grant of a leg **WITHOUT** a truck covers a truck that is assigned later - the
+   code does **NOT** do that since `100900` (the grant of a truckless leg covers no truck at all). The committed file
+   is **NOT** edited: the correction is in the **header of `101100`** and in this description.
+2. **`tests/23_pr3_review_r3.sql:418`** called a **raise** a "cut" - the comment of `P3R3-2o` now says "the RAISE of
+   the cover of V3 is stored".
+3. **The S5 explanation of the round 3 was WRONG** (Dennis is right). The real reason of `planned=953` in
+   `docs/test-run-pr3-r2-named-before.txt`: the run was captured from a **working tree** whose `tests/08_git.sql` still
+   carried the **stale plan line** `-- plan: 60` while the file already held its **61 assertions** - the run printed
+   **61 result lines** for that file (941 passed + 13 failed = 954 result lines, one MORE than the planned 953). The
+   runner takes the plan from the **first line** of the file, so the total was under-counted by exactly one. The plan
+   line was corrected to 61 **before** the tests-first commit `c82063c` (that commit changed the plan of
+   `tests/08_git.sql` from 56 to 61), so the committed blob `bd3ab63` is consistent (61 planned = 61 produced) in
+   `c82063c`, in `c9c3cc5` and at the head. The proof file is a historical record and it is left exactly as it was.
+4. "Seven migrations of PR1 and PR2" -> **nine** (`20261121090000` .. `20261121090400` and `20261122090000` ..
+   `20261122090300`).
+5. **`P3R3-1j` was NOT red** before the round-3 fix - it was green (it is the control of `1f`/`1g`: a raise of the
+   value alone is refused by the ordinary cover rule, with or without the fix). The round-3 table above is corrected.
+
+### The migrations and the counts
+
+- The migrations of PR3 are now **12**: `100000`, `100100`, `100200`, `100300`, `100400`, `100500`, `100600`, `100700`,
+  `100800`, `100900`, `101000` and the new `101100` (`20261122101100_pr3_review_r4.sql`). The nine migrations of PR1
+  and PR2 are untouched and **NO committed migration file was edited**.
+- The new migration adds two columns to `public.git_overrides` (`voided_at`, `voided_reason`), voids every override
+  that exists at the upgrade and replaces three functions: `private.legs_guard()` (the rules (a) and (d)),
+  `private.loads_guard()` (the rules (b) and (f), the activation of (c)) and `private.git_check_leg()` (the fail-closed
+  rule (e)); it replaces `private.git_overrides_granted_guard()` (the voiding is the server's and the fallback of S2)
+  and `private.git_override_covers()` (the voided rows are ignored). Every function is SECURITY DEFINER with
+  `set search_path = ''`, every relation is named with its schema and the privileges are stated explicitly - no
+  application role (anon included) may execute a function of the private schema.
+- The counts of the round 4: the tests-first commit `0945a3b` plans **1058** assertions (the suite of `4cab289` plans
+  1009 and the round 4 adds 43 in `tests/24_pr3_review_r4.sql`, 5 in `tests/upgrade.sh` and 1 in
+  `tests/20_pr3_review_r1.sql`).
+
+### The proof (15r) of the round 4
+
+**The proof (15r) of the round 4**, after the last code commit (`1557acc` - the description is a document, the code is
+that commit):
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+1557acc42a6a0f406baaa0a7005c6a4b60406ea8
+
+SUMMARY: planned=1058 passed=1058 failed=0
+RESULT: PASS
+```
+
+**Before the fix** (the tests of `0945a3b` on the code of `4cab289` - `docs/test-run-pr3-r4-before.txt`):
+
+```
+SUMMARY: planned=1058 passed=1026 failed=32
+RESULT: FAIL
+```
+
+**After the fix** (the same tests on the code of the fix commit - `docs/test-run-pr3-r4-after.txt`):
+
+```
+SUMMARY: planned=1058 passed=1058 failed=0
+RESULT: PASS
+```
+
+**The extra runs of the round 4** (two more full runs and one with the timezone of the runner forced to UTC - the dates
+of the GIT rules are the dates of Johannesburg, so a run in UTC has to be green as well - the files are
+`docs/test-run-pr3-r4-run2.txt`, `docs/test-run-pr3-r4-run3.txt` and `docs/test-run-pr3-r4-utc.txt`):
+
+```
+SUMMARY: planned=1058 passed=1058 failed=0
+RESULT: PASS
+
+SUMMARY: planned=1058 passed=1058 failed=0
+RESULT: PASS
+
+PGTZ=UTC bash scripts/test.sh:
+SUMMARY: planned=1058 passed=1058 failed=0
 RESULT: PASS
 ```

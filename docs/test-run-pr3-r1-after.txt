@@ -27,6 +27,7 @@ psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  t
 -- migration: supabase/migrations/20261122100300_delivered_lock.sql
 -- migration: supabase/migrations/20261122100400_pr3_review_r1.sql
 -- migration: supabase/migrations/20261122100500_cancelled_lock.sql
+-- migration: supabase/migrations/20261122100600_blank_schedule_null.sql
 
 -- running test files
 
@@ -725,7 +726,7 @@ ok - P3-04j: a request is single use - a consumed request never carries a second
 ok - P3-04k: the positive control - a different finance user decides and confirms the payment schedule
 ok - P3-04l: the positive control - a different management user decides and confirms the payment schedule
 ok - P3-04m: hermes may not decide a payment_schedule_confirmation request
-ok - P3-04n: a blank payment schedule can not be confirmed (the confirmation is refused and nothing is stored)
+ok - P3-04n: a blank payment schedule means a MISSING one (it is stored as NULL and it may be confirmed)
 ok - P3-04o: the upload of a compliance document does not approve a transporter (the document is stored and the transporter stays draft)
 ok - P3-04p: the upload of a compliance document does not confirm a payment schedule
 ok - P3-04q: an approval request of another transporter does not approve this one
@@ -821,7 +822,7 @@ ok - P3-C03b: the status-only re-activation of a cancelled load after the policy
 ok - P3-C03c: the re-activation of a cancelled load is refused by the lock (a cancelled load is never reopened)
 --   ok=6 notok=0 missing=0
 
--- test file: tests/20_pr3_review_r1.sql (plan 51)
+-- test file: tests/20_pr3_review_r1.sql (plan 87)
 ok - P3R1-1a: the operations leg edit with the flag set is refused
 ok - P3R1-1b: the management leg edit without a reason and with the flag set is refused
 ok - P3R1-1c: the delivered leg of item 1 is unchanged (the flag changed nothing)
@@ -860,10 +861,46 @@ ok - P3R1-8c: a truck with a compliance document may not be moved to another tra
 ok - P3R1-8d: the truck of item 8 is unchanged
 ok - P3R1-8e: a driver without a compliance document may still be moved
 ok - P3R1-8f: a truck without a compliance document may still be moved
-ok - P3R1-9a: a schedule of a tab and a newline may not be confirmed
-ok - P3R1-9b: a schedule of a no-break space and a zero width space may not be confirmed
-ok - P3R1-9c: a schedule of a byte order mark may not be confirmed
-ok - P3R1-9d: a real payment schedule is still confirmed
+ok - P3R1-9 (three spaces): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (three spaces): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (three spaces): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (three spaces): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a tab): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a tab): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a tab): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a tab): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a newline): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a newline): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a newline): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a newline): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a carriage return and a newline): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a carriage return and a newline): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a carriage return and a newline): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a carriage return and a newline): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a no-break space): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a no-break space): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a no-break space): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a no-break space): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a zero width space): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a zero width space): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a zero width space): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a zero width space): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a byte order mark): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a byte order mark): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a byte order mark): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a byte order mark): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (a mix of a space, a tab, a no-break space and a zero width space): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9 (an empty string): the INSERT of a blank payment schedule stores MISSING (NULL)
+ok - P3R1-9 (an empty string): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9 (an empty string): the MISSING payment schedule is confirmed by another user (the confirmation is stored)
+ok - P3R1-9 (an empty string): the confirmation of the MISSING schedule consumed the request
+ok - P3R1-9: a real payment schedule is stored unchanged
+ok - P3R1-9: a real payment schedule is confirmed (the positive control)
+ok - P3R1-9: the change from a real schedule to a blank schedule stores MISSING (NULL)
+ok - P3R1-9: the change from a real schedule to a blank schedule is a change of the schedule (the confirmation is cleared)
 ok - P3R1-S1a: the bucket of a compliance document may not be changed
 ok - P3R1-S1b: the bucket of the document is unchanged
 ok - P3R1-S2a: a one letter reason is refused
@@ -873,7 +910,7 @@ ok - P3R1-S3b: the creation time of the app user is unchanged
 ok - P3R1-S3c: the creation time of a new app user is the time of the server
 ok - P3R1-S5a: a customer with a blank name is refused
 ok - P3R1-S5b: the blank customer was not stored
---   ok=51 notok=0 missing=0
+--   ok=87 notok=0 missing=0
 
 -- test file: tests/21_pr3_cancelled_lock.sql (plan 22)
 ok - P3R1-X1: a cancelled load is not changed by finance, administration or operations
@@ -906,7 +943,7 @@ ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
 ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds
 ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)
 ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed
-ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)
+ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)
 ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
 ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state
 
@@ -923,5 +960,5 @@ ok - the backfill closes the open legs of the load that was cancelled before PR3
 ok - the leg without a vehicle of the cancelled load keeps an empty snapshot
 ok - the backfilled leg of the cancelled load is locked for operations
 
-SUMMARY: planned=826 passed=826 failed=0
+SUMMARY: planned=862 passed=862 failed=0
 RESULT: PASS

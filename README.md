@@ -10,14 +10,15 @@ records, the Storage objects, the delivered lock, the carried-over fixes and
 the review round 1 of Dennis - the nine must-fixes, the small should-fixes,
 the three closure races and the decisions of Herman), the 8 tests of the
 concurrency test and the 11 tests of the upgrade test.  The migrations of
-PR3 are the six new files of `supabase/migrations/` (the records, the rules,
-the Storage objects, the delivered lock, the review round 1 and the cancelled
-lock).
+PR3 are the seven new files of `supabase/migrations/` (the records, the rules,
+the Storage objects, the delivered lock, the review round 1, the cancelled
+lock and the blank payment schedule).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.
 The migrations of PR3 apply in filename order and the suite is green after
-the migration of the cancelled lock (`docs/test-run-pr3-r1-after.txt`).
+the migration of the blank payment schedule (`docs/test-run-pr3-r1-after.txt`:
+`SUMMARY: planned=862 passed=862 failed=0`).
 The `P3R1-C1` closure race (the close of a load against an operations edit of its
 leg) finds a DEADLOCK - the lock order is inverted (the close takes the load
 and then the leg, the edit takes the leg and then the load) - but the
@@ -50,9 +51,11 @@ the review round 1 section of `PR3_DESCRIPTION.md`.
   INSERT and on the UPDATE, for every role.  A missing schedule confirms
   exactly like it did before and the change of a real schedule to a blank one
   IS a change of the schedule (the confirmation that belonged to the old
-  schedule is cleared).  The 36 assertions of `P3R1-9` are RED until the
-  migration of the fix is applied: `SUMMARY: planned=862 passed=825 failed=37`
-  (see `docs/test-run-pr3-r1-blank-before.txt`).
+  schedule is cleared).  The 36 assertions of `P3R1-9` were RED until the
+  migration `20261122100600_blank_schedule_null.sql` was applied
+  (`docs/test-run-pr3-r1-blank-before.txt`: `SUMMARY: planned=862 passed=825
+  failed=37`) - the suite is GREEN with it (`docs/test-run-pr3-r1-after.txt`:
+  `SUMMARY: planned=862 passed=862 failed=0`).
 
 **The owner review of Tommy (rule 15s, 22 Nov 2026) has been applied** - the
 four red assertions of the first run were three FIXTURES and one WRONG

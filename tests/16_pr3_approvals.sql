@@ -587,15 +587,36 @@ select tap.is_true($sql$
   'P3-04m: hermes may not decide a payment_schedule_confirmation request');
 
 -- ===========================================================================
--- P3-04n: a BLANK payment schedule can not be confirmed (a NEW rule of PR3)
+-- P3-04n: a BLANK payment schedule MEANS a MISSING one
+--
+-- The rule of PR3 (a blank schedule can not be confirmed) is REVERSED by the
+-- decision of Dennis and Herman of 22 Nov 13:03 SAST: a schedule is an
+-- ESTIMATE and it may change, so a missing schedule is allowed - and a blank
+-- schedule means a missing one.  The server stores the blank schedule as
+-- NULL and the confirmation of it succeeds.
+--
+-- The assertion is STRONGER than the old one: it proves that the schedule
+-- that is stored is MISSING, that the confirmation is stored and that the
+-- request is consumed.
 -- ===========================================================================
 select tap.is_true($sql$
   do $$
   declare
-    v_err  text;
-    v_cby  uuid;
-    v_cat  timestamptz;
+    v_err   text;
+    v_sched text;
+    v_cby   uuid;
+    v_cat   timestamptz;
+    v_cons  timestamptz;
   begin
+    -- the schedule that is stored is MISSING (the blank was normalised)
+    select payment_schedule into v_sched
+      from public.transporters
+     where id = 'e1000000-0000-4000-8000-000000000003';
+
+    if v_sched is not null then
+      raise exception 'the BLANK payment schedule was stored as % (it has to be MISSING)', v_sched;
+    end if;
+
     -- management user 1 raises the request, management user 2 decides it
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
       'insert into public.approval_requests (id, operation, target_id)
@@ -610,28 +631,34 @@ select tap.is_true($sql$
       'update public.approval_requests set status = ''approved''
         where id = ''e1000000-0000-4000-8000-000000000109''');
 
-    -- the confirmation of the BLANK schedule
+    -- the confirmation of the MISSING schedule
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000005',
       'update public.transporters set payment_schedule_confirmed_by = auth.uid()
         where id = ''e1000000-0000-4000-8000-000000000003''');
+
+    if v_err is not null then
+      raise exception 'the confirmation of the MISSING schedule was refused: %', v_err;
+    end if;
 
     select payment_schedule_confirmed_by, payment_schedule_confirmed_at into v_cby, v_cat
       from public.transporters
      where id = 'e1000000-0000-4000-8000-000000000003';
 
-    if v_cby is not null or v_cat is not null then
-      raise exception 'the BLANK payment schedule was confirmed (confirmer %)', v_cby;
+    if v_cby is null or v_cat is null then
+      raise exception 'the confirmation of the MISSING schedule was not stored';
     end if;
-    if v_err is null then
-      raise exception 'the confirmation of the blank schedule was accepted';
-    end if;
-    if not tap.p3_refused(v_err) then
-      raise exception 'the confirmation of the blank schedule was refused by another rule than the rule of PR3: %', v_err;
+
+    select consumed_at into v_cons
+      from public.approval_requests
+     where id = 'e1000000-0000-4000-8000-000000000109';
+
+    if v_cons is null then
+      raise exception 'the confirmation of the MISSING schedule did not consume the request';
     end if;
   end $$;
 
   select true;$sql$,
-  'P3-04n: a blank payment schedule can not be confirmed (the confirmation is refused and nothing is stored)');
+  'P3-04n: a blank payment schedule means a MISSING one (it is stored as NULL and it may be confirmed)');
 
 -- ===========================================================================
 -- P3-04o: a DOCUMENT UPLOAD approves nothing - the onboarding documents are

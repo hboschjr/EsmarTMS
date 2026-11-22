@@ -127,6 +127,31 @@ total_planned=$((total_planned + cplan))
 total_ok=$((total_ok + cok))
 total_failed=$((total_failed + cnok + cmissing))
 
+# --- 6 - the UPGRADE test ----------------------------------------------------
+#
+# The upgrade test builds its OWN scratch database (tms_upgrade_r1), applies
+# the nine PR1/PR2 migrations, the seed and a load that was delivered before
+# PR3, and only then the migrations of PR3.  It drops its own database at the
+# end and never touches the database of the runner.
+echo
+# the number of expected result lines is declared in tests/upgrade.sh
+uplan="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$REPO_ROOT/tests/upgrade.sh" \
+         | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\).*/\1/p')"
+[ -n "$uplan" ] || uplan=1
+echo "-- running tests/upgrade.sh (planned $uplan)"
+uout="$(bash tests/upgrade.sh 2>&1)"
+printf '%s\n' "$uout"
+uok="$(printf '%s\n' "$uout" | grep -c '^ok ' || true)"
+unok="$(printf '%s\n' "$uout" | grep -c '^not ok ' || true)"
+ugot=$((uok + unok))
+umissing=0
+if [ "$ugot" -lt "$uplan" ]; then
+  umissing=$((uplan - ugot))
+fi
+total_planned=$((total_planned + uplan))
+total_ok=$((total_ok + uok))
+total_failed=$((total_failed + unok + umissing))
+
 # --- summary ----------------------------------------------------------------
 echo
 echo "SUMMARY: planned=$total_planned passed=$total_ok failed=$total_failed"

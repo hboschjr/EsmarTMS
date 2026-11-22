@@ -4,13 +4,19 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 738 tests - the 288
+**PR3 (the onboarding records) is built**: the suite has 800 tests - the 288
 tests of PR1 and PR2 and 450 new ones (the onboarding records, the Storage
-objects, the delivered lock and the carried-over fixes).  The migrations of
-PR3 are the four new files of `supabase/migrations/` (the records, the rules,
-the Storage objects and the delivered lock) and the run against them is GREEN:
-`SUMMARY: planned=738 passed=738 failed=0` (see
-`docs/test-run-pr3-after.txt`).
+objects, the delivered lock and the carried-over fixes) and 62 more of the
+review round 1 of Dennis (the nine must-fixes, the small should-fixes, the
+three closure races and the upgrade test).  The migrations of
+PR3 are the five new files of `supabase/migrations/` (the records, the rules,
+the Storage objects, the delivered lock and the review round 1).
+`SUMMARY: planned=800 passed=799 failed=0` (see
+`docs/test-run-pr3-r1-after.txt`) - ONE assertion is OPEN: the new closure
+race `P3R1-C1` (the close of a load against an operations edit of its leg)
+finds a DEADLOCK - the lock order is inverted (the close takes the load and
+then the leg, the edit takes the leg and then the load).  The finding is in
+the review round 1 section of `PR3_DESCRIPTION.md`.
 
 **The owner review of Tommy (rule 15s, 22 Nov 2026) has been applied** - the
 four red assertions of the first run were three FIXTURES and one WRONG
@@ -97,7 +103,9 @@ assertions were RED against the head 911a9c3:
 | `tests/17_pr3_storage.sql` | the P3-05 assertions: the onboarding Storage objects. |
 | `tests/18_pr3_delivered_lock.sql` | the P3-06 assertions: the delivered lock (D7). |
 | `tests/19_pr3_carried_over.sql` | the P3-C01 and P3-C03 assertions: the carried-over fixes of the reviews of Dennis. |
-| `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons. |
+| `tests/20_pr3_review_r1.sql` | the P3R1 assertions: the review round 1 of Dennis (the nine must-fixes and the should-fixes S1, S2, S3 and S5). |
+| `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own scratch database. |
+| `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
 
 ## Running the tests

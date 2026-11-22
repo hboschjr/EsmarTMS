@@ -3,7 +3,7 @@
 **Status:** plan only; no application code until Herman approves. Synthetic build data only.  
 **Basis:** UI decisions, plan v3, PR3 decisions and all 26 migrations at main `7751bc7`.
 
-> Planned by Kimi CLI (K3.1 Pro, thinking high) from a code-only kit of main `7751bc7` plus decision notes; reviewed and lightly edited by Tommy (cancel-in-UI-1 wording, no-UI roles, Hermes note). **No application code in this PR.**
+> Planned by Kimi CLI (K3.1 Pro, thinking high) from a code-only kit of main `7751bc7` plus decision notes; reviewed and lightly edited by Tommy (cancel-in-UI-1 wording, no-UI roles, Hermes note). Updated 22 Nov with Herman's answers (23:52 SAST), the TMS group's decision on Q4 (Max), Dennis's three rules and a go-live checklist. **No application code in this PR.**
 
 ## 0. Fixed decisions (Herman 22 Nov 21:47 SAST, Max)
 
@@ -12,6 +12,20 @@
 - Roles: Finance, Administration, Operations, Management. Hermes is an admin-only automation account with no money and no UI.
 - The first screen PR includes the closure pop-up with Herman's exact wording: “Are you sure you would like to mark this as delivered? As this cannot be edited.”
 - KISS, Cloudflare free tier, R0.
+
+### Herman's answers (22 Nov 23:52 SAST) and the group's decision
+
+1. Cancel wording approved: “Are you sure you would like to mark this as cancelled? As this cannot be edited.”
+2. Idle logout after **30 minutes** without activity.
+3. **Tommy deploys** Cloudflare Pages (free `*.pages.dev` address only).
+4. Herman passed this to the TMS group; **the group (Max) said yes**: a small, separate back-end PR adds the missing load, address and milestone fields before UI-2 (see section 5).
+5. “No not yet”: Hermes's read access to `load_value_zar` stays **unchanged for now**. Dennis lists it as a **must-fix before UI go-live** (rule 3 below, go-live checklist).
+
+### Dennis's rules for every UI PR
+
+1. **Roles choose screens, RLS guards data.** The role read from `app_users` decides only which screens and buttons show. RLS, grants and triggers in Supabase remain the real guard; no UI PR relies on hidden controls for security.
+2. **Only the public URL and anon key in `web/`.** The only Supabase values in `web/` are `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (public by design). No service-role key under any `VITE_` name, in Cloudflare Pages variables, or anywhere in the repo. Dennis greps the built bundle on every UI PR.
+3. **Hermes `load_value_zar` fix is a must-fix before go-live.** It goes back to Herman before launch (go-live checklist).
 
 ## 1. Stack and repository layout
 
@@ -25,8 +39,8 @@
 
 - Put the application in `web/`; Pages publishes **`web/dist` only**, never the repository root.
 - Keep routes, Supabase access, reusable DOM components and styles in small separate modules; bundle all runtime dependencies locally.
-- Build-time public config: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SITE_URL`. The anon/publishable key is public by design; none is a secret.
-- Configure production and preview values separately in Pages. Do not hard-code project URLs or site URLs in application modules.
+- Build-time public config: only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (Dennis's rule 2). The anon/publishable key is public by design. Redirect URLs for password reset use the page's own origin (`window.location.origin`), so no site-URL variable is needed.
+- Configure production and preview values separately in Pages. Do not hard-code project URLs in application modules.
 - Put Pages `_headers` in `web/public/_headers`, so the build copies it into `dist`.
 
 ## 2. Authentication and role routing
@@ -39,7 +53,7 @@
 - Missing, inactive or unauthorised `app_users` row: show no navigation or business data—only “No access; contact Management” and Logout. The same applies to the `hermes`, `customer` and `transporter` roles (they exist in `app_role` but get no UI in phase 1).
 - Reset password with `resetPasswordForEmail`, redirecting to the configured `/reset-password`; establish the recovery session and call `updateUser` for the new password.
 - Configure Supabase Site URL and exact redirect URLs for the production `pages.dev` address and the stable test branch preview. Do not allow arbitrary preview redirects.
-- No custom idle timeout initially; use Supabase session expiry and logout unless Herman requires one.
+- **Idle logout after 30 minutes** (Herman, Q2): any mouse, key or touch activity resets the timer, shared across tabs; at 30 minutes the app calls `signOut` and returns to the login page. Supabase session expiry still applies on top.
 
 ## 3. Screens and current-schema fit
 
@@ -56,7 +70,7 @@ Roles below are Finance/Administration/Operations/Management (**F/A/O/M**). UI r
 | GIT overrides | **NOW — UI-3** | Office roles read; M inserts only. Form accepts `leg_id, reason` and optional `granted_vehicle_id, granted_value_zar, granted_delivery_date`; policy snapshots, creator and voiding fields are server-owned/read-only. |
 | User administration | **NOW — UI-8** | M manages other users’ `app_users` rows; nobody edits their own role/active/association. Auth-account creation remains Herman’s out-of-band task. |
 | Audit viewer | **NOW — UI-8** | M read-only access to `audit_log` timestamp, actor/role, table, record, action and old/new JSON. No editing interface. |
-| Full operational load fields and milestones | **LATER — needs back-end PR** | Missing: customer reference/request/commercial requirements, depot/controller/loadcon-sent fields, leg loading/offloading addresses, `legs.driver_id`, and `leg_milestones`. Do not present disabled fake fields. |
+| Full operational load fields and milestones | **LATER — back-end PR BE-1 (group-approved), before UI-2** | Missing: customer reference/request/commercial requirements, depot/controller/loadcon-sent fields, leg loading/offloading addresses, `legs.driver_id`, and `leg_milestones`. Do not present disabled fake fields. |
 | POD completion, office POD upload and margin screens | **LATER — plan PR4** | No leg POD snapshots or POD document tables exist. `leg_margins` exists, but margin UI remains deferred with PR4; finance-run functionality also needs later back-end work. |
 | GIT 30-day expiry list | **LATER** | Fields exist, but plan v3 explicitly defers this list; other compliance alerts/blocking remain phase 2. |
 | CSV/Excel export, Hermes, Winfreight copy | **LATER** | Wait for plan PR5/PR6/PR7 respectively. Hermes never receives a UI login or screen. |
@@ -68,7 +82,9 @@ Roles below are Finance/Administration/Operations/Management (**F/A/O/M**). UI r
 - Before **every leg or load delivery**, show Herman’s exact text, without substitution:  
   **“Are you sure you would like to mark this as delivered? As this cannot be edited.”**
 - The dialog requires an explicit confirmation, defaults focus to cancellation, disables duplicate submission, and leaves the record open if the server refuses.
-- Cancellation also permanently locks. Use a separate proposed wording—**“Are you sure you would like to mark this as cancelled? As this cannot be edited.”**—only after Herman confirms it. Load cancellation closes open legs; already delivered legs remain delivered.
+- Before **every leg or load cancellation** (cancellation also permanently locks), show Herman's approved exact text:  
+  **“Are you sure you would like to mark this as cancelled? As this cannot be edited.”**  
+  Load cancellation closes open legs; already delivered legs remain delivered.
 - Delivered/cancelled rows cannot reopen, be deleted or accept new legs. Non-Management users receive read-only views.
 - Management locked-row edit: one form containing the changed fields and a fresh written reason, sent as `edit_reason` in the same update. Require at least ten visible characters including a letter/digit; the server remains authoritative.
 - The Management switch is server-only and has no UI toggle. Show the server’s switch-off refusal. GIT-affecting edits are rechecked against delivery-date snapshots and bound overrides; every successful edit is audited as `delivered_edit`.
@@ -78,8 +94,9 @@ Roles below are Finance/Administration/Operations/Management (**F/A/O/M**). UI r
 
 | PR | Content | Tests and Dennis’s checks |
 |---|---|---|
-| **UI-1** | Static shell, auth/reset/logout, role routing, minimal load/leg read view, delivered closure of a leg and of a load for O/M behind the exact pop-up, server errors, headers. The pop-up is one shared confirm step used by **every** closing action; leg/load cancel joins UI-1 behind the same confirm step once Herman confirms the cancel wording (question 1), otherwise it lands in UI-2. | Failing tests first; all-role routing, no-row/no-metadata access, exact dialog text, close/reload proof, refusal/zero-row handling, build scan, noindex, a11y/responsive. Dennis inspects `dist`, public config and preview; no service key or DB change. |
-| **UI-2** | Load/leg create/edit, financial entry, activation and cancellation. | Role writes, LC/ML counts, decimal-string handling, USD rate rules, GIT-on-edit, cancellation locks and confirmed cancel wording. Dennis checks no client rule bypass or margin. |
+| **UI-1** | Static shell, auth/reset/logout, role routing, minimal load/leg read view, delivered closure of a leg and of a load for O/M behind the exact pop-up, server errors, headers. The pop-up is one shared confirm step used by **every** closing action; leg/load cancel is in UI-1 behind the same confirm step with Herman's approved cancel wording. 30-minute idle logout. | Failing tests first; all-role routing, no-row/no-metadata access, exact dialog text, close/reload proof, refusal/zero-row handling, build scan, noindex, a11y/responsive. Dennis inspects `dist`, public config and preview; no service key or DB change. |
+| **BE-1** (back-end, before UI-2) | Small, separate back-end PR adding only the load, address and milestone fields UI-2 needs, with their row rules (RLS/grants/triggers). No money logic, no POD logic. Its description lists every field added. | Failing tests first (rule 15); Dennis's review and pre-merge check; merges before UI-2 starts. |
+| **UI-2** | Load/leg create/edit (using BE-1's fields), financial entry, activation. | Role writes, LC/ML counts, decimal-string handling, USD rate rules, GIT-on-edit. Dennis checks no client rule bypass or margin. |
 | **UI-3** | Management GIT override and locked-row edit-with-reason flows. | Override binding/voiding, fresh reason, switch-off/refusal text, no reopen/delete/new leg, audit evidence. Dennis exercises Management and non-Management paths. |
 | **UI-4** | Customers, contacts and POD checklist templates. | CRUD role matrix, required fields, template uniqueness/order, XSS payload rendering. Dennis confirms templates are not represented as leg POD snapshots. |
 | **UI-5** | Transporters, trucks and drivers. | Role matrix, ownership constraints, GIT fields, server-stamped metadata. Dennis checks no approval occurs merely through editing/upload preparation. |
@@ -112,20 +129,27 @@ Roles below are Finance/Administration/Operations/Management (**F/A/O/M**). UI r
 
 - Use **git-connected Cloudflare Pages** for the simplest automatic branch previews; Wrangler from CI is a fallback, not an additional runtime service.
 - Pages project root `web`, build `npm ci && npm run build`, output `dist`; publish no other directory.
-- Tommy prepares the configuration; deployment ownership is **per Herman/Max** and flagged below. Dennis links the build site at UI-1.
+- **Tommy deploys** Cloudflare Pages (Herman, Q3), to the free `*.pages.dev` address only. Dennis links the build site at UI-1.
 - No Cloudflare Access and no DNS change. A later Esmar-domain move requires Herman’s OK, new public site config and updated Supabase Auth URLs.
 
 ## 9. Cost
 
 Target **R0 for build/test**. Confirm current provider limits at setup: Pages free includes 500 builds/month/account, one concurrent build, 20,000 files/site, 25 MiB/file and unmetered static requests/bandwidth. Supabase free provides approximately 500 MB database, 1 GB Storage and 5 GB egress, but can pause when idle and has no backups. It remains synthetic-only; live business data and any Supabase Pro spend require separate approval.
 
-## 10. Questions for Herman
+## 10. Questions for Herman — answered
 
-1. Confirm the proposed cancellation wording above, separately for leg and load if needed.
-2. Is Supabase’s normal session expiry sufficient, or is an inactivity timeout required?
-3. Confirm git-connected Pages deployment by Tommy, with Dennis publishing the preview link, or name another owner.
-4. Should the missing load/address/milestone fields receive a small back-end PR before UI-2, or remain later?
-5. Back-end note, not UI: the PR1 `loads_select` policy still lets the `hermes` role read loads (including `load_value_zar`). Plan v3 says Hermes has no money access, so this should be tightened in the next back-end PR (PR6 defines Hermes' real access). Agree?
+1. Cancel wording: approved as written in section 4.
+2. Idle timeout: 30 minutes (section 2).
+3. Deploys: Tommy deploys Cloudflare Pages (section 8).
+4. Missing load/address/milestone fields: the TMS group (Max) decided yes — back-end PR BE-1 before UI-2 (section 5).
+5. Hermes `load_value_zar` read (PR1 `loads_select` still lets `hermes` read loads): “No not yet” — unchanged for now; must-fix before go-live (Dennis), on the go-live checklist.
+
+## 10a. Go-live checklist (before any real use)
+
+- [ ] Hermes's read access to `load_value_zar` taken back to Herman and fixed before launch (Dennis's must-fix).
+- [ ] Pages deploys go only to Cloudflare's free `*.pages.dev` address; moving to an Esmar domain needs Herman's OK (plus updated Supabase Auth Site URL and redirect URLs).
+- [ ] Dennis's bundle grep passes: only `VITE_SUPABASE_URL` and the anon key, no service-role key in `web/`, Pages variables or the repo.
+- [ ] Real business data only on a new production Supabase project, with Herman's approval of any spend.
 
 ## 11. UI-1 step list
 
@@ -133,7 +157,7 @@ Target **R0 for build/test**. Confirm current provider limits at setup: Pages fr
 2. Create the Vite/TypeScript static shell and public environment validation.
 3. Add login, recovery, logout, session handling and no-access behaviour.
 4. Add the minimal role-aware load/leg list and detail view.
-5. Add leg/load delivery actions with Herman’s exact dialog and server-result handling.
+5. Add leg/load delivery and cancel actions with Herman’s exact dialogs, server-result handling and the 30-minute idle logout.
 6. Add `_headers`, noindex, responsive styling and accessibility fixes.
 7. Build, scan `dist`, run unit/SQL tests, then run Playwright on the preview.
 8. Give Dennis the preview, test evidence and rollback notes; make no DB or DNS change.
@@ -143,28 +167,30 @@ Target **R0 for build/test**. Confirm current provider limits at setup: Pages fr
 ## Appendix: proposed description for the later UI-1 PR (not this PR)
 
 **Branch:** `tommy/tms-ui-1-load-closure`  
-**Title:** UI-1: staff login and minimal load/leg delivery screen
+**Title:** UI-1: staff login and minimal load/leg close screen
 
 ### Summary
 
-Add the first static TMS interface under `web/`: Supabase email/password login and reset, session/logout handling, role lookup exclusively from `app_users`, role-aware routing, and a minimal load/leg screen. Operations and Management can mark a leg or load delivered only after the exact required confirmation; Finance and Administration receive read-only views.
+Add the first static TMS interface under `web/`: Supabase email/password login and reset, session/logout handling, role lookup exclusively from `app_users`, role-aware routing, and a minimal load/leg screen. Operations and Management can mark a leg or load delivered or cancelled only after the exact required confirmation; Finance and Administration receive read-only views.
 
 ### Scope
 
 - Vite + vanilla TypeScript; browser-bundled `supabase-js`; Pages output restricted to `web/dist`.
-- Public Supabase URL/anon key and site URL supplied through build config.
+- Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` supplied through build config.
 - Exact delivery wording: **“Are you sure you would like to mark this as delivered? As this cannot be edited.”**
+- Exact cancel wording: **“Are you sure you would like to mark this as cancelled? As this cannot be edited.”**
+- 30-minute idle logout.
 - Server GIT/lock refusal text shown unchanged; zero-row writes are not treated as success.
 - No-access page for missing/inactive roles; no Auth-metadata authorisation.
 - CSP/security/noindex headers and responsive, keyboard-accessible layout.
 
 ### Explicitly excluded
 
-Load editing, cancellation, onboarding, uploads, approvals, POD completion, margin, exports, Hermes, Winfreight, schema changes, DNS changes and production data.
+Load editing, onboarding, uploads, approvals, POD completion, margin, exports, Hermes, Winfreight, schema changes, DNS changes and production data.
 
 ### Tests to add and run
 
-Test-first unit/component coverage plus Playwright against the Cloudflare preview and synthetic build project: all four roles, no-`app_users` user, login/logout/reset, exact dialog on both closure routes, successful persistence after reload, server refusals and zero-row handling. Run the existing SQL suite, production build, quiet secret scan, noindex/header checks, accessibility checks and phone/tablet/desktop checks.
+Test-first unit/component coverage plus Playwright against the Cloudflare preview and synthetic build project: all four roles, no-`app_users` user, login/logout/reset, exact dialogs on every deliver and cancel route, idle logout at 30 minutes, successful persistence after reload, server refusals and zero-row handling. Run the existing SQL suite, production build, quiet secret scan, noindex/header checks, accessibility checks and phone/tablet/desktop checks.
 
 ### Dennis’s review checklist
 
@@ -172,4 +198,4 @@ Confirm only `dist` is publishable, no service-role credential or test password 
 
 ### Deployment and rollback
 
-No database migration and no DNS change. Deployment ownership is per Herman/Max; Dennis links the preview after checks. Roll back by reverting the static UI PR; existing data and database rules remain untouched.
+No database migration and no DNS change. Tommy deploys to the free `*.pages.dev` address; Dennis links the preview after checks. Roll back by reverting the static UI PR; existing data and database rules remain untouched.

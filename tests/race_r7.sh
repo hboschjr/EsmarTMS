@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # plan: 27
 # ---------------------------------------------------------------------------
-# tests/race_r7.sh - the races of the review round 7 (Dennis, the should-fix
-# S4 of the round: the race script has to test WHAT IT CLAIMS).
+# tests/race_r7.sh - the races of the review round 7 (Dennis, the should-fix S4
+# of the round: the race script has to test WHAT IT CLAIMS).
 #
 # THE RACES (two psql sessions with a FORCED interleaving, every race in BOTH
 # orders - the first session first and the second session first):
-#
 #   1. the RAISE of the value of a load vs the DELIVERY of its leg;
 #   2. the RAISE of the value of a load vs the SWAP of the truck of a CLOSED
 #      (delivered) leg.
@@ -81,6 +80,15 @@ result_not_ok() {
   echo "not ok - $1 ($2)"
 }
 
+# check <yes|no> <name> <the reason of a failure>
+check() {
+  if [ "$1" = "yes" ]; then
+    result_ok "$2"
+  else
+    result_not_ok "$2" "$3"
+  fi
+}
+
 # a single value of the script itself - it runs as postgres, so it sees every
 # row of the database (the RLS of the caller may never hide a row)
 query() {
@@ -109,9 +117,8 @@ read -r LEG_1A LEG_1B LEG_2A LEG_2B <<<"$(new_ids '3b000000-0000-4000-8000-' 4)"
 read -r VEH_A VEH_B <<<"$(new_ids 'f9000000-0000-4000-8000-' 2)"
 read -r TRANSPORTER <<<"$(new_ids 'b9000000-0000-4000-8000-' 1)"
 
-for id in "$LOAD_1A" "$LOAD_1B" "$LOAD_2A" "$LOAD_2B" \
-          "$LEG_1A" "$LEG_1B" "$LEG_2A" "$LEG_2B" \
-          "$VEH_A" "$VEH_B" "$TRANSPORTER"; do
+for id in "$LOAD_1A" "$LOAD_1B" "$LOAD_2A" "$LOAD_2B" "$LEG_1A" "$LEG_1B" \
+          "$LEG_2A" "$LEG_2B" "$VEH_A" "$VEH_B" "$TRANSPORTER"; do
   if [ -z "$id" ]; then
     echo "not ok - the ids of the fixtures are fresh (the database did not answer)"
     echo "SUMMARY: planned=$plan_count passed=0 failed=$plan_count"
@@ -121,14 +128,11 @@ done
 
 # ---------------------------------------------------------------------------
 # THE FIXTURE (as postgres - the only other thing that runs as postgres is
-# the cleanup at the end)
-#
-# A transporter, TWO trucks with a real GIT policy and a cover of 500 000
-# (GIT-RACE-1 and GIT-RACE-2 - the policy number holds letters and digits, so
-# it stays a policy number) and FOUR loads of 400 000 with one leg each.
-#
-# The legs of the SECOND race are CLOSED (delivered) before the race: the
-# swap of a closed leg is a write of the management.
+# the cleanup at the end): a transporter, TWO trucks with a real GIT policy and
+# a cover of 500 000 (GIT-RACE-1 and GIT-RACE-2 - the policy number holds
+# letters and digits, so it stays a policy number) and FOUR loads of 400 000
+# with one leg each.  The legs of the SECOND race are CLOSED (delivered)
+# before the race: the swap of a closed leg is a write of the management.
 # ---------------------------------------------------------------------------
 "${PSQL[@]}" -c "
   insert into public.customers (id, name, sage_code, sage_name)
@@ -147,18 +151,18 @@ done
          ('${VEH_B}', '${TRANSPORTER}', 'RACE-R7-B', 'GIT-RACE-2', 'Test Insurer',
           500000.00, current_date + 3650, current_date + 900);
 
-  insert into public.loads (id, kind, customer_id, load_value_zar, notes)
-  values ('${LOAD_1A}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 1 - the raise first'),
-         ('${LOAD_1B}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 1 - the delivery first'),
-         ('${LOAD_2A}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 2 - the raise first'),
-         ('${LOAD_2B}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 2 - the swap first');
+  insert into public.loads (id, kind, customer_id, load_value_zar, notes) values
+    ('${LOAD_1A}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 1 - the raise first'),
+    ('${LOAD_1B}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 1 - the delivery first'),
+    ('${LOAD_2A}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 2 - the raise first'),
+    ('${LOAD_2B}', 'LC', '${CUSTOMER_ID}', 400000.00, 'race 2 - the swap first');
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
-                           delivery_date, status)
-  values ('${LEG_1A}', '${LOAD_1A}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned'),
-         ('${LEG_1B}', '${LOAD_1B}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned'),
-         ('${LEG_2A}', '${LOAD_2A}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned'),
-         ('${LEG_2B}', '${LOAD_2B}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned');
+                           delivery_date, status) values
+    ('${LEG_1A}', '${LOAD_1A}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned'),
+    ('${LEG_1B}', '${LOAD_1B}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned'),
+    ('${LEG_2A}', '${LOAD_2A}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned'),
+    ('${LEG_2B}', '${LOAD_2B}', 1, '${TRANSPORTER}', '${VEH_A}', current_date + 10, 'planned');
 
   update public.legs set status = 'delivered' where id in ('${LEG_2A}', '${LEG_2B}');" \
   >"$work/fixture.out" 2>&1
@@ -196,7 +200,7 @@ app_session() {
 begin;
 select set_config('request.jwt.claims', '{"sub":"${uid}","role":"authenticated"}', true);
 set local role authenticated;
-select current_user;
+select 'role=' || current_user;
 ${body}
 commit;
 SQL
@@ -205,44 +209,23 @@ SQL
 
 # ---------------------------------------------------------------------------
 # THE COVER OF A DELIVERED LEG: the snapshot of the leg has to carry the value
-# of its load - unless a MATCHING grant covers it (the same matcher as
-# private.git_override_covers)
+# of its load - unless a MATCHING grant covers it.  The matcher is the server's
+# own one (private.git_override_covers), so the script asks the same question as
+# the database: the script itself runs as postgres and may call it.
 # ---------------------------------------------------------------------------
 uncovered_legs() {
   "${PSQL[@]}" -c "
-    select count(*)
-      from public.legs l
-      join public.loads lo on lo.id = l.load_id
-     where l.id = '$1'
-       and l.status = 'delivered'
+    select count(*) from public.legs l join public.loads lo on lo.id = l.load_id
+     where l.id = '$1' and l.status = 'delivered'
        and (l.git_snapshot_policy_number is null
             or l.git_snapshot_policy_number !~ '[[:alnum:]]'
             or l.git_snapshot_cover_limit_zar is null
             or l.git_snapshot_expiry is null
             or lo.load_value_zar is null
             or (lo.load_value_zar > l.git_snapshot_cover_limit_zar
-                and not exists (
-                      select 1
-                        from public.git_overrides o
-                        join public.transporter_vehicles v
-                          on v.id = o.granted_vehicle_id
-                       where o.leg_id = l.id
-                         and o.voided_at is null
-                         and o.granted_vehicle_id = l.vehicle_id
-                         and o.granted_delivery_date = l.delivery_date
-                         and o.granted_value_zar is not null
-                         and lo.load_value_zar <= o.granted_value_zar
-                         and o.granted_policy_number is not null
-                         and o.granted_policy_number ~ '[[:alnum:]]'
-                         and o.granted_cover_limit_zar is not null
-                         and o.granted_policy_expiry is not null
-                         and v.git_policy_number is not null
-                         and v.git_policy_number ~ '[[:alnum:]]'
-                         and v.git_cover_limit_zar is not null
-                         and v.git_expiry is not null
-                         and v.git_policy_number = o.granted_policy_number
-                         and v.git_cover_limit_zar = o.granted_cover_limit_zar
-                         and v.git_expiry = o.granted_policy_expiry)));" 2>/dev/null \
+                and not private.git_override_covers(l.id, l.vehicle_id,
+                                                   lo.load_value_zar,
+                                                   l.delivery_date)));" 2>/dev/null \
     | head -n 1 | tr -d '[:space:]'
 }
 
@@ -259,8 +242,9 @@ uncovered_legs() {
 # ---------------------------------------------------------------------------
 race_round() {
   local label="$1" loser="$2" kind="$3" load="$4" leg="$5"
-  local raise_body raise_holder other_body other_holder h_body w_body h_uid w_uid
-  local h_pid w_pid h_status w_status
+  local raise_body raise_holder other_body other_holder other_uid h_body w_body h_uid w_uid
+  local h_pid w_pid h_status w_status loser_name loser_status winner_name winner_status
+  local h_role w_role value uncovered r
 
   raise_body="update public.loads
                 set load_value_zar = 600000.00,
@@ -278,7 +262,7 @@ race_round() {
                   where id = '${leg}';"
       other_uid="$MGMT_UID" ;;
     *)
-      echo "not ok - $label: the kind of the race is known (${kind})"
+      result_not_ok "$label: the kind of the race is known" "the kind is '${kind}'"
       return ;;
   esac
 
@@ -291,11 +275,9 @@ ${raise_body}"
 select pg_sleep(2);"
 
   if [ "$loser" = "holder" ]; then
-    h_body="$raise_holder"; h_uid="$MGMT_UID"
-    w_body="$other_body";    w_uid="$other_uid"
+    h_body="$raise_holder"; h_uid="$MGMT_UID"; w_body="$other_body"; w_uid="$other_uid"
   else
-    h_body="$other_holder";  h_uid="$other_uid"
-    w_body="$raise_body";    w_uid="$MGMT_UID"
+    h_body="$other_holder"; h_uid="$other_uid"; w_body="$raise_body"; w_uid="$MGMT_UID"
   fi
 
   app_session "${label}-holder" "$h_uid" "$h_body" &
@@ -310,7 +292,6 @@ select pg_sleep(2);"
   print_session "${label}-holder" "$h_status"
   print_session "${label}-waiter" "$w_status"
 
-  local loser_name loser_status winner_name winner_status
   if [ "$loser" = "holder" ]; then
     loser_name="${label}-holder"; loser_status="$h_status"
     winner_name="${label}-waiter"; winner_status="$w_status"
@@ -320,59 +301,37 @@ select pg_sleep(2);"
   fi
 
   # (1) both sessions ran as an APPLICATION role
-  local h_role w_role
-  h_role="$(head -n 1 "$work/${label}-holder.out" 2>/dev/null)"
-  w_role="$(head -n 1 "$work/${label}-waiter.out" 2>/dev/null)"
-  if [ "$h_role" = "authenticated" ] && [ "$w_role" = "authenticated" ]; then
-    result_ok "$label: both sessions ran as the application role"
-  else
-    result_not_ok "$label: both sessions ran as the application role" \
-      "the holder was '${h_role:-none}' and the waiter was '${w_role:-none}'"
-  fi
+  h_role="$(grep -m1 '^role=' "$work/${label}-holder.out" 2>/dev/null | sed 's/^role=//')"
+  w_role="$(grep -m1 '^role=' "$work/${label}-waiter.out" 2>/dev/null | sed 's/^role=//')"
+  if [ "$h_role" = "authenticated" ] && [ "$w_role" = "authenticated" ]; then r=yes; else r=no; fi
+  check "$r" "$label: both sessions ran as the application role" \
+    "the holder was '${h_role:-none}' and the waiter was '${w_role:-none}'"
 
   # (2) the loser was REFUSED
-  if [ "$loser_status" -ne 0 ]; then
-    result_ok "$label: the raise of the value was refused"
-  else
-    result_not_ok "$label: the raise of the value was refused" \
-      "the session exited with 0 - the value was raised"
-  fi
+  if [ "$loser_status" -ne 0 ]; then r=yes; else r=no; fi
+  check "$r" "$label: the raise of the value was refused" \
+    "the session exited with 0 - the value was raised"
 
   # (3) the refusal carries the message of the GIT check
-  if grep -q 'GIT:' "$work/$loser_name.err" 2>/dev/null; then
-    result_ok "$label: the refusal of the raise is a GIT refusal"
-  else
-    result_not_ok "$label: the refusal of the raise is a GIT refusal" \
-      "the message was: $(tr '\n' ' ' <"$work/$loser_name.err" 2>/dev/null | cut -c1-160)"
-  fi
+  if grep -q 'GIT:' "$work/$loser_name.err" 2>/dev/null; then r=yes; else r=no; fi
+  check "$r" "$label: the refusal of the raise is a GIT refusal" \
+    "the message was: $(tr '\n' ' ' <"$work/$loser_name.err" 2>/dev/null | cut -c1-160)"
 
   # (4) the winner of the race SUCCEEDED - no error at all
-  if [ "$winner_status" -eq 0 ] && [ ! -s "$work/$winner_name.err" ]; then
-    result_ok "$label: the other session of the race succeeded"
-  else
-    result_not_ok "$label: the other session of the race succeeded" \
-      "the exit status was $winner_status and the message was: $(tr '\n' ' ' <"$work/$winner_name.err" 2>/dev/null | cut -c1-160)"
-  fi
+  if [ "$winner_status" -eq 0 ] && [ ! -s "$work/$winner_name.err" ]; then r=yes; else r=no; fi
+  check "$r" "$label: the other session of the race succeeded" \
+    "the exit status was $winner_status and the message was: $(tr '\n' ' ' <"$work/$winner_name.err" 2>/dev/null | cut -c1-160)"
 
   # (5) the value of the load never stood above the cover
-  local value
   value="$(query "select load_value_zar from public.loads where id = '${load}';")"
-  if [ "$value" = "400000.00" ]; then
-    result_ok "$label: the value of the load is still 400000.00"
-  else
-    result_not_ok "$label: the value of the load is still 400000.00" \
-      "the value is ${value:-none}"
-  fi
+  if [ "$value" = "400000.00" ]; then r=yes; else r=no; fi
+  check "$r" "$label: the value of the load is still 400000.00" "the value is ${value:-none}"
 
   # (6) no delivered leg of the race is left uncovered
-  local uncovered
   uncovered="$(uncovered_legs "$leg")"
-  if [ "$uncovered" = "0" ]; then
-    result_ok "$label: no delivered leg of the race is left uncovered"
-  else
-    result_not_ok "$label: no delivered leg of the race is left uncovered" \
-      "${uncovered:-?} delivered leg(s) carry no cover"
-  fi
+  if [ "$uncovered" = "0" ]; then r=yes; else r=no; fi
+  check "$r" "$label: no delivered leg of the race is left uncovered" \
+    "the count of the uncovered delivered legs is ${uncovered:-none}"
 }
 
 # ---------------------------------------------------------------------------
@@ -380,23 +339,21 @@ select pg_sleep(2);"
 # ---------------------------------------------------------------------------
 
 # RACE 1 - the raise of the value vs the DELIVERY of the leg
-race_round "race 1 - the raise first"  holder delivery "$LOAD_1A" "$LEG_1A"
+race_round "race 1 - the raise first"   holder delivery "$LOAD_1A" "$LEG_1A"
 race_round "race 1 - the delivery first" waiter delivery "$LOAD_1B" "$LEG_1B"
 
 # RACE 2 - the raise of the value vs the SWAP of the truck of a CLOSED leg
-race_round "race 2 - the raise first"  holder swap "$LOAD_2A" "$LEG_2A"
-race_round "race 2 - the swap first"   waiter swap "$LOAD_2B" "$LEG_2B"
+race_round "race 2 - the raise first"   holder swap "$LOAD_2A" "$LEG_2A"
+race_round "race 2 - the swap first"    waiter swap "$LOAD_2B" "$LEG_2B"
 
 # ---------------------------------------------------------------------------
 # THE CLEANUP (as postgres, in ONE transaction): the rows of the run are
 # removed - only the triggers that BLOCK the delete are switched off, and
-# they are switched on again in the same transaction
-#
+# they are switched on again in the same transaction:
 #   * the legs: the lock of a closed leg refuses the delete of a delivered leg;
 #   * the loads: a load is cancelled, never deleted.
-#
-# The customer of the seed is NOT removed: it is the row of the seed and not
-# a row of this run.
+# The customer of the seed is NOT removed: it is the row of the seed and not a
+# row of this run.
 # ---------------------------------------------------------------------------
 "${PSQL[@]}" -c "
   begin;
@@ -405,45 +362,46 @@ race_round "race 2 - the swap first"   waiter swap "$LOAD_2B" "$LEG_2B"
   delete from public.legs
    where id in ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}');
   alter table public.legs enable trigger user;
-  alter table public.loads enable trigger loads_trg_no_delete;
   delete from public.loads
    where id in ('${LOAD_1A}', '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}');
-  delete from public.transporter_vehicles
-   where id in ('${VEH_A}', '${VEH_B}');
+  alter table public.loads enable trigger loads_trg_no_delete;
+  delete from public.transporter_vehicles where id in ('${VEH_A}', '${VEH_B}');
   delete from public.transporters where id = '${TRANSPORTER}';
-  delete from public.audit_log
-   where record_id in ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}',
-                       '${LOAD_1A}', '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}',
-                       '${VEH_A}', '${VEH_B}', '${TRANSPORTER}');
+  alter table public.audit_log disable trigger audit_log_trg_append_only;
+  delete from public.audit_log where record_id in
+    ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}', '${LOAD_1A}',
+     '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}', '${VEH_A}', '${VEH_B}',
+     '${TRANSPORTER}');
+  alter table public.audit_log enable trigger audit_log_trg_append_only;
   commit;" >"$work/cleanup.out" 2>&1
 cleanup_status=$?
 
 leftovers="$("${PSQL[@]}" -c "
   select coalesce(string_agg(t, ', '), '') from (
-      select 'leg ' || id::text as t from public.legs
-       where id in ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}')
+      select 'leg ' || id::text as t from public.legs where id in
+        ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}')
       union all
-      select 'load ' || id::text from public.loads
-       where id in ('${LOAD_1A}', '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}')
+      select 'load ' || id::text from public.loads where id in
+        ('${LOAD_1A}', '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}')
       union all
-      select 'truck ' || id::text from public.transporter_vehicles
-       where id in ('${VEH_A}', '${VEH_B}')
+      select 'truck ' || id::text from public.transporter_vehicles where id in
+        ('${VEH_A}', '${VEH_B}')
       union all
-      select 'transporter ' || id::text from public.transporters
-       where id = '${TRANSPORTER}') s;" 2>/dev/null | head -n 1)"
+      select 'transporter ' || id::text from public.transporters where id = '${TRANSPORTER}'
+  ) s;" 2>/dev/null | head -n 1)"
 
 if [ "$cleanup_status" -eq 0 ] && [ -z "$leftovers" ]; then
   result_ok "the cleanup removed every row of the run"
 else
   result_not_ok "the cleanup removed every row of the run" \
-    "the cleanup exited with $cleanup_status and these rows are left: ${leftovers:-none}"
+    "the cleanup exited with $cleanup_status and these rows are left: ${leftovers:-none}; the server said: $(tr '\n' ' ' <"$work/cleanup.out" 2>/dev/null | cut -c1-300)"
 fi
 
 audit_rows="$(query "
-  select count(*) from public.audit_log
-   where record_id in ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}',
-                       '${LOAD_1A}', '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}',
-                       '${VEH_A}', '${VEH_B}', '${TRANSPORTER}');")"
+  select count(*) from public.audit_log where record_id in
+    ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}', '${LOAD_1A}',
+     '${LOAD_1B}', '${LOAD_2A}', '${LOAD_2B}', '${VEH_A}', '${VEH_B}',
+     '${TRANSPORTER}');")"
 if [ "$audit_rows" = "0" ]; then
   result_ok "the cleanup removed the audit rows of the run"
 else

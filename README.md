@@ -149,7 +149,7 @@ assertions were RED against the head 911a9c3:
 | `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own scratch database. |
 | `tests/26_pr3_review_r6.sql` | the P3R6 assertions: the review round 6 of Dennis (the one final GIT invariant of the delivered legs). |
 | `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
-| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the delivery of the leg and vs the swap of a closed leg) with a forced interleaving of two psql sessions.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
+| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the delivery of the leg and vs the swap of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Rewritten in the round 8 (the should-fix S4).  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
 
@@ -180,7 +180,7 @@ There is no Docker and no Supabase CLI in this environment, so `supabase/local`
 imitates the part of Supabase that the rules depend on. The migrations must stay
 valid on a real Supabase project.
 
-### The race script of the review round 7
+### The race script of the review round 7 (rewritten in the round 8)
 
 `tests/race_r7.sh` is NOT part of the fixed plan harness - `scripts/test.sh` does
 not run it.  It runs the two races of the round 7 with a FORCED interleaving of
@@ -197,6 +197,25 @@ bash tests/race_r7.sh    # the races
 
 It prints the same `ok - ` / `not ok - ` lines and exits non-zero unless every
 assertion passed.
+
+**The rewrite of the round 8 (Dennis, the should-fix S4)** - the script now
+tests WHAT IT CLAIMS:
+
+* the "raise" sessions really RAISE `load_value_zar` above the cover of the
+  truck of the leg (they are not notes-only updates any more);
+* EVERY session runs as an APPLICATION role (`set local role authenticated`
+  with the claims of the seeded operations/management users, the pattern of
+  `tap.login`) - only the fixture and the cleanup run as `postgres`;
+* the fixtures are FRESH on every run (new uuids, with a prefix of the script
+  alone: `3a000000` / `3b000000` / `f9000000` / `b9000000`);
+* the outcome of EVERY session is captured (the exit status AND the server
+  error text) and checked against the expected result - the loser is refused
+  with the expected `GIT: ...` text and the winner is OK - together with the
+  final state (no delivered leg left uncovered, no value above the cover
+  without a matching grant).  No error is hidden;
+* the cleanup is LOUD: it removes the rows of the run as `postgres` inside one
+  transaction (only the triggers that block it are switched off) and it prints
+  the leftover ids when it cannot.
 
 ## The CHECK constraints of a new migration
 

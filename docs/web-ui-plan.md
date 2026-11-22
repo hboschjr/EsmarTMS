@@ -24,7 +24,7 @@
 ### Dennis's rules for every UI PR
 
 1. **Roles choose screens, RLS guards data.** The role read from `app_users` decides only which screens and buttons show. RLS, grants and triggers in Supabase remain the real guard; no UI PR relies on hidden controls for security.
-2. **Only the public URL and anon key in `web/`.** The only Supabase values in `web/` are `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (public by design). No service-role key under any `VITE_` name, in Cloudflare Pages variables, or anywhere in the repo. Dennis greps the built bundle on every UI PR.
+2. **No secrets in `web/`.** `web/` uses only public values: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (public by design) and `VITE_SITE_URL` (public). No service-role key or other secret under any `VITE_` name, in Cloudflare Pages variables, or anywhere in the repo. Dennis greps the built bundle on every UI PR.
 3. **Hermes `load_value_zar` fix is a must-fix before go-live.** It goes back to Herman before launch (go-live checklist).
 
 ## 1. Stack and repository layout
@@ -39,7 +39,7 @@
 
 - Put the application in `web/`; Pages publishes **`web/dist` only**, never the repository root.
 - Keep routes, Supabase access, reusable DOM components and styles in small separate modules; bundle all runtime dependencies locally.
-- Build-time public config: only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (Dennis's rule 2). The anon/publishable key is public by design. Redirect URLs for password reset use the page's own origin (`window.location.origin`), so no site-URL variable is needed.
+- Build-time public config: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and `VITE_SITE_URL` (all public; Dennis's rule 2 bans secrets, not these). `VITE_SITE_URL` is the exact production `<project>.pages.dev` address and is the only base used for password-reset redirects.
 - Configure production and preview values separately in Pages. Do not hard-code project URLs in application modules.
 - Put Pages `_headers` in `web/public/_headers`, so the build copies it into `dist`.
 
@@ -51,8 +51,8 @@
 - After login, select only `role, active` from the caller’s own `app_users` row. Never read Auth metadata or JWT role claims.
 - Default routes: Operations → loads; Administration → customers; Finance → loads/financials; Management → loads. All routes still check the fetched role.
 - Missing, inactive or unauthorised `app_users` row: show no navigation or business data—only “No access; contact Management” and Logout. The same applies to the `hermes`, `customer` and `transporter` roles (they exist in `app_role` but get no UI in phase 1).
-- Reset password with `resetPasswordForEmail`, redirecting to the configured `/reset-password`; establish the recovery session and call `updateUser` for the new password.
-- Configure Supabase Site URL and exact redirect URLs for the production `pages.dev` address and the stable test branch preview. Do not allow arbitrary preview redirects.
+- Reset password with `resetPasswordForEmail`, redirecting to `VITE_SITE_URL` + `/reset-password`; establish the recovery session and call `updateUser` for the new password.
+- **Redirect allow-list rule:** Supabase Auth's Site URL is the exact production `<project>.pages.dev` address, and the redirect allow-list lists only that exact address plus `localhost` for development. Never a wildcard such as `*.pages.dev`. Preview deploys get no reset links (a reset requested on a preview lands on production). Dennis checks the allow-list in the UI-1 review.
 - **Idle logout after 30 minutes** (Herman, Q2): any mouse, key or touch activity resets the timer, shared across tabs; at 30 minutes the app calls `signOut` and returns to the login page. Supabase session expiry still applies on top.
 
 ## 3. Screens and current-schema fit
@@ -94,7 +94,7 @@ Roles below are Finance/Administration/Operations/Management (**F/A/O/M**). UI r
 
 | PR | Content | Tests and Dennis’s checks |
 |---|---|---|
-| **UI-1** | Static shell, auth/reset/logout, role routing, minimal load/leg read view, delivered closure of a leg and of a load for O/M behind the exact pop-up, server errors, headers. The pop-up is one shared confirm step used by **every** closing action; leg/load cancel is in UI-1 behind the same confirm step with Herman's approved cancel wording. 30-minute idle logout. | Failing tests first; all-role routing, no-row/no-metadata access, exact dialog text, close/reload proof, refusal/zero-row handling, build scan, noindex, a11y/responsive. Dennis inspects `dist`, public config and preview; no service key or DB change. |
+| **UI-1** | Static shell, auth/reset/logout, role routing, minimal load/leg read view, delivered closure of a leg and of a load for O/M behind the exact pop-up, server errors, headers. The pop-up is one shared confirm step used by **every** closing action; leg/load cancel is in UI-1 behind the same confirm step with Herman's approved cancel wording. 30-minute idle logout. Password reset via `VITE_SITE_URL`; Supabase Auth redirect allow-list = exact production `<project>.pages.dev` address + `localhost` only, no wildcard, no reset links for previews. | Failing tests first; all-role routing, no-row/no-metadata access, exact dialog text, close/reload proof, refusal/zero-row handling, build scan, noindex, a11y/responsive. Dennis inspects `dist`, public config and preview, and checks the Supabase Auth redirect allow-list; no service key or DB change. |
 | **BE-1** (back-end, before UI-2) | Small, separate back-end PR adding only the load, address and milestone fields UI-2 needs, with their row rules (RLS/grants/triggers). No money logic, no POD logic. Its description lists every field added. | Failing tests first (rule 15); Dennis's review and pre-merge check; merges before UI-2 starts. |
 | **UI-2** | Load/leg create/edit (using BE-1's fields), financial entry, activation. | Role writes, LC/ML counts, decimal-string handling, USD rate rules, GIT-on-edit. Dennis checks no client rule bypass or margin. |
 | **UI-3** | Management GIT override and locked-row edit-with-reason flows. | Override binding/voiding, fresh reason, switch-off/refusal text, no reopen/delete/new leg, audit evidence. Dennis exercises Management and non-Management paths. |
@@ -148,7 +148,8 @@ Target **R0 for build/test**. Confirm current provider limits at setup: Pages fr
 
 - [ ] Hermes's read access to `load_value_zar` taken back to Herman and fixed before launch (Dennis's must-fix).
 - [ ] Pages deploys go only to Cloudflare's free `*.pages.dev` address; moving to an Esmar domain needs Herman's OK (plus updated Supabase Auth Site URL and redirect URLs).
-- [ ] Dennis's bundle grep passes: only `VITE_SUPABASE_URL` and the anon key, no service-role key in `web/`, Pages variables or the repo.
+- [ ] Dennis's bundle grep passes: only public values (`VITE_SUPABASE_URL`, the anon key, `VITE_SITE_URL`); no service-role key or other secret in `web/`, Pages variables or the repo.
+- [ ] Supabase Auth redirect allow-list lists only the exact production `<project>.pages.dev` address plus `localhost` for development; no wildcard such as `*.pages.dev`; preview deploys get no reset links.
 - [ ] Real business data only on a new production Supabase project, with Herman's approval of any spend.
 
 ## 11. UI-1 step list
@@ -176,7 +177,8 @@ Add the first static TMS interface under `web/`: Supabase email/password login a
 ### Scope
 
 - Vite + vanilla TypeScript; browser-bundled `supabase-js`; Pages output restricted to `web/dist`.
-- Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` supplied through build config.
+- Only public values supplied through build config: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SITE_URL` (used for password-reset redirects).
+- Supabase Auth redirect allow-list: exact production `<project>.pages.dev` address + `localhost` only; no wildcard; no reset links for previews.
 - Exact delivery wording: **“Are you sure you would like to mark this as delivered? As this cannot be edited.”**
 - Exact cancel wording: **“Are you sure you would like to mark this as cancelled? As this cannot be edited.”**
 - 30-minute idle logout.
@@ -194,7 +196,7 @@ Test-first unit/component coverage plus Playwright against the Cloudflare previe
 
 ### Dennis’s review checklist
 
-Confirm only `dist` is publishable, no service-role credential or test password exists in output/logs, roles never come from Auth metadata, hidden controls are not relied upon for security, both closure paths use the exact wording, and the preview performs real synthetic-data reads/writes under RLS.
+Confirm only `dist` is publishable, no service-role credential or test password exists in output/logs, roles never come from Auth metadata, hidden controls are not relied upon for security, both closure paths use the exact wording, the Supabase Auth redirect allow-list holds only the exact production `<project>.pages.dev` address plus `localhost` (no wildcard), and the preview performs real synthetic-data reads/writes under RLS.
 
 ### Deployment and rollback
 

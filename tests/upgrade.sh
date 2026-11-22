@@ -1,4 +1,4 @@
-# plan: 8
+# plan: 11
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -11,6 +11,9 @@
 #     and takes the snapshot of the vehicle of every backfilled leg;
 #   * a backfilled leg is locked for operations;
 #   * the load that was delivered before PR3 is still delivered;
+#   * the backfill of the cancelled lock closes the OPEN legs of a load that
+#     was CANCELLED before PR3 (they become `cancelled`, the leg without a
+#     vehicle keeps an empty snapshot) and those legs are locked as well;
 #   * a bucket that was public before the migration is private after it
 #     (the should-fix S4 of the review round 1).
 #
@@ -48,8 +51,18 @@ LEG_WITHOUT_VEHICLE='20000000-0000-4000-8000-0000000000e2'
 CUSTOMER_ID='c0000000-0000-4000-8000-000000000001'
 OPERATIONS_ID='a0000000-0000-4000-8000-000000000003'
 
-# the migration of the review round 1 - it does NOT exist yet
+# the fixture of the CANCELLED lock (Herman, 22 Nov 12:56 SAST): a load that
+# was cancelled BEFORE PR3 with an open leg that has no vehicle
+CANCELLED_VEHICLE_ID='f0000000-0000-4000-8000-0000000000e2'
+CANCELLED_LOAD_ID='10000000-0000-4000-8000-0000000000e3'
+CANCELLED_LEG_WITH_VEHICLE='20000000-0000-4000-8000-0000000000e3'
+CANCELLED_LEG_WITHOUT_VEHICLE='20000000-0000-4000-8000-0000000000e4'
+
+# the migration of the review round 1
 REVIEW_MIGRATION='20261122100400_pr3_review_r1.sql'
+
+# the migration of the cancelled lock (Herman, 22 Nov 12:56 SAST)
+CANCELLED_LOCK_MIGRATION='20261122100500_cancelled_lock.sql'
 
 # the nine migrations of PR1 and PR2, in filename order
 PR12_MIGRATIONS=(
@@ -82,6 +95,9 @@ NAMES=(
   'the load that was delivered before PR3 is still delivered'
   'a pre-existing public bucket is private after the migration'
   'the upgrade leaves the delivered load and its legs consistent'
+  'the backfill closes the open legs of the load that was cancelled before PR3'
+  'the leg without a vehicle of the cancelled load keeps an empty snapshot'
+  'the backfilled leg of the cancelled load is locked for operations'
 )
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -X -q -v ON_ERROR_STOP=1)
@@ -104,7 +120,7 @@ result_not_ok() {
 # every assertion is red: the upgrade could not be built at all
 fail_all() {
   local i
-  for i in 1 2 3 4 5 6 7 8; do
+  for i in 1 2 3 4 5 6 7 8 9 10 11; do
     result_not_ok "$i" "$1"
   done
   exit 1
@@ -229,6 +245,31 @@ on conflict (id) do nothing;
 -- the load is delivered BEFORE PR3 - the legs stay 'planned' (in PR1 and PR2
 -- the close of a load does not deliver its legs)
 update public.loads set status = 'delivered' where id = '${LOAD_ID}';
+
+-- the second vehicle of the fixture - the vehicle of the cancelled load
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${CANCELLED_VEHICLE_ID}', '${TRANSPORTER_ID}', 'TEST-UPG-02', 'GIT-UPG-002',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+-- the load that was CANCELLED before PR3 - its legs stay 'planned' (in PR1 and
+-- PR2 the cancel of a load does not close its legs)
+insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+values ('${CANCELLED_LOAD_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'upgrade path fixture cancelled')
+on conflict (id) do nothing;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                         delivery_date, status)
+values ('${CANCELLED_LEG_WITH_VEHICLE}',    '${CANCELLED_LOAD_ID}', 1, '${TRANSPORTER_ID}',
+        '${CANCELLED_VEHICLE_ID}', current_date + 40, 'planned'),
+       ('${CANCELLED_LEG_WITHOUT_VEHICLE}', '${CANCELLED_LOAD_ID}', 2, '${TRANSPORTER_ID}',
+        null, current_date + 41, 'planned')
+on conflict (id) do nothing;
+
+update public.loads set status = 'cancelled' where id = '${CANCELLED_LOAD_ID}';
 "
 
 if ! "${PSQL[@]}" -d "$SCRATCH_DB" -c "$fixture_sql" >/dev/null 2>&1; then
@@ -240,10 +281,15 @@ load_rows="$(query "select count(*) from public.loads where id = '${LOAD_ID}';")
 leg_rows="$(query "select count(*) from public.legs where load_id = '${LOAD_ID}';")"
 load_status="$(query "select status from public.loads where id = '${LOAD_ID}';")"
 bucket_public="$(query "select storage.buckets.public from storage.buckets where id = 'onboarding-documents';")"
+cancelled_rows="$(query "select count(*) from public.loads where id = '${CANCELLED_LOAD_ID}';")"
+cancelled_leg_rows="$(query "select count(*) from public.legs where load_id = '${CANCELLED_LOAD_ID}';")"
+cancelled_status="$(query "select status from public.loads where id = '${CANCELLED_LOAD_ID}';")"
 
 if [ "$load_rows" != "1" ] || [ "$leg_rows" != "2" ] || [ "$load_status" != "delivered" ] \
-   || [ "$bucket_public" != "t" ]; then
-  fail_all "the fixture of the upgrade path is not in place (load=${load_rows:-0} legs=${leg_rows:-0} status=${load_status:-none} bucket_public=${bucket_public:-none})"
+   || [ "$bucket_public" != "t" ] \
+   || [ "$cancelled_rows" != "1" ] || [ "$cancelled_leg_rows" != "2" ] \
+   || [ "$cancelled_status" != "cancelled" ]; then
+  fail_all "the fixture of the upgrade path is not in place (load=${load_rows:-0} legs=${leg_rows:-0} status=${load_status:-none} bucket_public=${bucket_public:-none} cancelled_load=${cancelled_rows:-0} cancelled_legs=${cancelled_leg_rows:-0} cancelled_status=${cancelled_status:-none})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -263,7 +309,7 @@ done
 if [ ! -f "$MIGRATIONS_DIR/$REVIEW_MIGRATION" ]; then
   result_not_ok 1 "the PR3 review round 1 migration $REVIEW_MIGRATION is missing"
   local_i=2
-  while [ "$local_i" -le 8 ]; do
+  while [ "$local_i" -le 11 ]; do
     result_not_ok "$local_i" "not evaluated: the PR3 review round 1 migration $REVIEW_MIGRATION is missing"
     local_i=$((local_i + 1))
   done
@@ -273,8 +319,32 @@ fi
 if ! apply_file "$MIGRATIONS_DIR/$REVIEW_MIGRATION"; then
   result_not_ok 1 "the PR3 review round 1 migration $REVIEW_MIGRATION failed: $LAST_ERROR"
   local_i=2
-  while [ "$local_i" -le 8 ]; do
+  while [ "$local_i" -le 11 ]; do
     result_not_ok "$local_i" "not evaluated: the PR3 review round 1 migration $REVIEW_MIGRATION failed to apply"
+    local_i=$((local_i + 1))
+  done
+  exit 1
+fi
+
+# the migration of the CANCELLED lock (Herman, 22 Nov 12:56 SAST) - while it is
+# missing the upgrade is INCOMPLETE, so every assertion of this file is red
+if [ ! -f "$MIGRATIONS_DIR/$CANCELLED_LOCK_MIGRATION" ]; then
+  result_not_ok 1 "the cancelled lock migration $CANCELLED_LOCK_MIGRATION is missing"
+  local_i=2
+  while [ "$local_i" -le 11 ]; do
+    result_not_ok "$local_i" "not evaluated: the cancelled lock migration $CANCELLED_LOCK_MIGRATION is missing"
+    local_i=$((local_i + 1))
+  done
+  exit 1
+fi
+
+# the migration of the CANCELLED lock comes AFTER the migration of the review
+# round 1 (that is the filename order: 20261122100400 before 20261122100500)
+if ! apply_file "$MIGRATIONS_DIR/$CANCELLED_LOCK_MIGRATION"; then
+  result_not_ok 1 "the cancelled lock migration $CANCELLED_LOCK_MIGRATION failed: $LAST_ERROR"
+  local_i=2
+  while [ "$local_i" -le 11 ]; do
+    result_not_ok "$local_i" "not evaluated: the cancelled lock migration $CANCELLED_LOCK_MIGRATION failed to apply"
     local_i=$((local_i + 1))
   done
   exit 1
@@ -391,9 +461,66 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# the exit status: 0 only when all the eight assertions are ok
+# 9 - 11 - the BACKFILL of the cancelled lock (Herman, 22 Nov 12:56 SAST)
+#
+# The legs of a load that was CANCELLED before PR3 were 'planned' - the
+# migration of the cancelled lock closes them: they become `cancelled` and
+# they carry the snapshot of their vehicle (an EMPTY snapshot when the leg has
+# no vehicle).  They are locked as well.
 # ---------------------------------------------------------------------------
-if [ "$ok_count" -eq 8 ]; then
+
+# assertion 9 - the backfill closes BOTH legs of the load that was cancelled
+# before PR3
+cancelled_legs="$(query "select count(*) from public.legs
+                            where load_id = '${CANCELLED_LOAD_ID}'
+                              and status = 'cancelled';")"
+if [ "$cancelled_legs" = "2" ]; then
+  result_ok 9
+else
+  result_not_ok 9 "expected 2 cancelled legs, got ${cancelled_legs:-0}"
+fi
+
+# assertion 10 - the leg WITHOUT a vehicle of the cancelled load keeps an empty
+# snapshot
+cancelled_empty_snapshot="$(query "select count(*) from public.legs
+                                    where id = '${CANCELLED_LEG_WITHOUT_VEHICLE}'
+                                      and status = 'cancelled'
+                                      and git_snapshot_policy_number is null
+                                      and git_snapshot_cover_limit_zar is null
+                                      and git_snapshot_expiry is null;")"
+if [ "$cancelled_empty_snapshot" = "1" ]; then
+  result_ok 10
+else
+  result_not_ok 10 "the leg without a vehicle of the cancelled load carries a snapshot or is not closed (${cancelled_empty_snapshot:-0} matching legs)"
+fi
+
+# assertion 11 - the backfilled leg of the cancelled load is LOCKED for
+# operations: an UPDATE of the delivery date as operations is REFUSED and the
+# stored date stays as it was
+cancelled_date_before="$(query "select delivery_date from public.legs where id = '${CANCELLED_LEG_WITH_VEHICLE}';")"
+update_as_operations "$CANCELLED_LEG_WITH_VEHICLE"
+cancelled_update_status=$?
+cancelled_date_after="$(query "select delivery_date from public.legs where id = '${CANCELLED_LEG_WITH_VEHICLE}';")"
+
+if [ "$cancelled_update_status" -ne 0 ] && [ -n "$cancelled_date_before" ] \
+   && [ "$cancelled_date_before" = "$cancelled_date_after" ]; then
+  result_ok 11
+else
+  if [ "$cancelled_update_status" -eq 0 ]; then
+    reason="the update of the leg of the cancelled load as operations was NOT refused"
+  else
+    reason="the update of the leg of the cancelled load as operations was refused"
+  fi
+  if [ "$cancelled_date_before" != "$cancelled_date_after" ]; then
+    reason="$reason and the delivery date changed (${cancelled_date_before:-none} -> ${cancelled_date_after:-none})"
+  fi
+  result_not_ok 11 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# the exit status: 0 only when all the eleven assertions are ok
+# ---------------------------------------------------------------------------
+if [ "$ok_count" -eq 11 ]; then
   exit 0
 fi
 exit 1

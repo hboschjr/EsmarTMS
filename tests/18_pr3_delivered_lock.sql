@@ -49,7 +49,9 @@
 --      a closed leg is not re-checked;
 --   l) the leg_financials of a delivered leg stay editable by the roles that
 --      may edit them today;
---   m) the CATALOG: private.locked_statuses() = '{delivered}', the switch row
+--   m) the CATALOG: private.locked_statuses() = '{delivered,cancelled}' (the
+--      cancelled status was added by Herman's cancelled-lock decision of
+--      22 Nov 12:56 SAST - see P3-06v), the switch row
 --      exists and is true by default, and the app roles can neither read nor
 --      change private.app_settings.
 --
@@ -60,7 +62,7 @@
 --   public.legs.git_snapshot_policy_number text       (the snapshot of the
 --   public.legs.git_snapshot_cover_limit_zar numeric    delivery date - frozen)
 --   public.legs.git_snapshot_expiry        date
---   private.locked_statuses()             returns text[] = '{delivered}'
+--   private.locked_statuses()             returns text[] = '{delivered,cancelled}'
 --   private.app_settings(key text PK, value boolean)  (RLS on, no policies,
 --                                                     no grants)
 --   private.management_can_edit_delivered() returns boolean (fails closed)
@@ -1163,12 +1165,19 @@ select tap.is_true($sql$
   'P3-06u: the leg_financials of a delivered leg stay editable by finance, management and operations');
 
 -- ===========================================================================
--- P3-06v: the CATALOG - private.locked_statuses() is '{delivered}' and the
---          switch row exists and is true by default
+-- P3-06v: the CATALOG - private.locked_statuses() is '{delivered,cancelled}'
+--          and the switch row exists and is true by default
+--
+--          changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+--
+--          The ONE list of the locked statuses carries the CANCELLED status as
+--          well: a cancelled load is finished history, exactly like a
+--          delivered one, so it is locked too.  The list is still ONE list and
+--          every lock, close and edit path reads it.
 -- ===========================================================================
 select tap.is_true($sql$
-  select private.locked_statuses() = '{delivered}'::text[];$sql$,
-  'P3-06v: private.locked_statuses() is {delivered}');
+  select private.locked_statuses() = '{delivered,cancelled}'::text[];$sql$,
+  'P3-06v: private.locked_statuses() is {delivered,cancelled}');
 
 select tap.is_true($sql$
   select (select count(*)

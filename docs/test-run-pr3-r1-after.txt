@@ -26,6 +26,7 @@ psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  t
 -- migration: supabase/migrations/20261122100200_onboarding_storage.sql
 -- migration: supabase/migrations/20261122100300_delivered_lock.sql
 -- migration: supabase/migrations/20261122100400_pr3_review_r1.sql
+-- migration: supabase/migrations/20261122100500_cancelled_lock.sql
 
 -- running test files
 
@@ -294,12 +295,13 @@ ok - P2-02a: the final step consumes the approval request
 ok - P2-02b: the consumption of an approval request may not be cleared
 --   ok=14 notok=0 missing=0
 
--- test file: tests/11_pr2_should_fixes.sql (plan 36)
+-- test file: tests/11_pr2_should_fixes.sql (plan 37)
 ok - setup (P2-03): created the delivered and the cancelled load with their vehicles
 ok - P2-03a: the value of a delivered load is not raised by operations (the delivered lock refuses it)
 ok - P2-03a2: the value of a delivered load is not raised by management either (the GIT check refuses the raise above the cover)
 ok - P2-03b: the cover of the vehicle of a delivered load is not re-checked (the new cover is stored)
-ok - P2-03c: the value of a cancelled load is not re-checked (the raise above the cover is stored)
+ok - P2-03c: the value of a cancelled load is not raised by operations (the cancelled lock refuses it)
+ok - P2-03c2: the value of a cancelled load is not raised by management either (the GIT check of the delivery date refuses it)
 ok - P2-03d: the cover of the vehicle of a cancelled load is not re-checked (the new cover is stored)
 ok - setup (P2-04): management user 1 raised the approval request
 ok - setup (P2-04): management user 2 approved the approval request
@@ -331,7 +333,7 @@ ok - P2-15d: private.approval_consumption_writes has no policy (only the owner r
 ok - P2-15e: the loadcon is still issued and the counter of the month is still updated
 ok - setup (P2-15): management user 1 raised the transporter and the approval request
 ok - P2-15f: the consumption of an approval request still works and its marker is cleaned up
---   ok=36 notok=0 missing=0
+--   ok=37 notok=0 missing=0
 
 -- test file: tests/12_review_r1.sql (plan 15)
 ok - R1-M1a: the renewal of the policy of a vehicle with a delivered and a cancelled load is stored
@@ -804,7 +806,7 @@ ok - P3-06r: with the switch off management is refused and with the switch on ag
 ok - P3-06s: hermes changes no row of a delivered load or of a delivered leg with the switch on and with the switch off
 ok - P3-06t: the renewal of the policy of a vehicle with closed legs succeeds (the closed legs are not re-checked)
 ok - P3-06u: the leg_financials of a delivered leg stay editable by finance, management and operations
-ok - P3-06v: private.locked_statuses() is {delivered}
+ok - P3-06v: private.locked_statuses() is {delivered,cancelled}
 ok - P3-06v2:  the row management_can_edit_delivered exists and is true by default
 ok - P3-06w: no app role can read or change private.app_settings
 ok - P3-06x: management may change the vehicle of a delivered leg only to a vehicle whose current policy is valid on the delivery date and whose cover is enough (the swap is stored and audited)
@@ -816,7 +818,7 @@ ok - P3-C01b: the corrected query of the README shows the global TABLE default p
 ok - P3-C01c: the old inner-join query of the README hides the global entries (the bug of S-a)
 ok - P3-C03a: the re-activation of a cancelled load whose value exceeds the cover is refused (the status and the value are preserved)
 ok - P3-C03b: the status-only re-activation of a cancelled load after the policy expired is refused (the status and the value are preserved)
-ok - P3-C03c: the positive control - a cancelled load whose vehicle is still covered may be made active again
+ok - P3-C03c: the re-activation of a cancelled load is refused by the lock (a cancelled load is never reopened)
 --   ok=6 notok=0 missing=0
 
 -- test file: tests/20_pr3_review_r1.sql (plan 51)
@@ -873,6 +875,31 @@ ok - P3R1-S5a: a customer with a blank name is refused
 ok - P3R1-S5b: the blank customer was not stored
 --   ok=51 notok=0 missing=0
 
+-- test file: tests/21_pr3_cancelled_lock.sql (plan 22)
+ok - P3R1-X1: a cancelled load is not changed by finance, administration or operations
+ok - P3R1-X2: the legs of a cancelled load are not changed by finance, administration or operations
+ok - P3R1-X3: hermes reaches no cancelled load and no cancelled leg (the switch is on)
+ok - P3R1-X4: hermes reaches no cancelled load and no cancelled leg (the switch is off)
+ok - P3R1-X5a: management may edit a cancelled load with a reason (the edit is stored)
+ok - P3R1-X5b: the reason of a management edit of a cancelled load is stored NULL
+ok - P3R1-X5c: the audit row of a management edit of a cancelled load carries the actor, the role, the old and the new value and the reason
+ok - P3R1-X6: management may not edit a cancelled load without a reason (the row stays as it was)
+ok - P3R1-X7: a cancelled load is not reopened by any role (it stays cancelled)
+ok - P3R1-X8: a cancelled load is not moved to draft or to delivered by any role
+ok - P3R1-X9: a delivered load is not moved to cancelled by any role
+ok - P3R1-X10: no leg is added to a cancelled load (by anybody)
+ok - P3R1-X11: the cancel of a load closes its open legs and leaves the delivered leg alone
+ok - P3R1-X12a: the leg that the cancel closed carries the snapshot of its vehicle
+ok - P3R1-X12b: the leg without a vehicle is closed by the cancel and keeps an EMPTY snapshot
+ok - P3R1-X13: private.locked_statuses() is {delivered,cancelled}
+ok - P3R1-X14: management may not raise the value of a cancelled load above the cover of the delivery date
+ok - P3R1-X15a: the check of the value of a cancelled load fails closed when a leg has no snapshot
+ok - P3R1-X15b: the override of that leg lets the raise of a cancelled load through
+ok - P3R1-X16: a cancelled leg is not deleted by anybody (the owner of the table included)
+ok - P3R1-Y1a: a transporter whose payment schedule is MISSING may be confirmed (the confirmation is stored)
+ok - P3R1-Y1b: the confirmation of the missing schedule consumed the request
+--   ok=22 notok=0 missing=0
+
 -- running tests/concurrency.sh (planned 8)
 ok - concurrent creation issues 100 unique loadcons
 ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
@@ -883,7 +910,7 @@ ok - P3R1-C1: the close of a load and an operations leg edit end in one consiste
 ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
 ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state
 
--- running tests/upgrade.sh (planned 8)
+-- running tests/upgrade.sh (planned 11)
 ok - the PR3 migrations apply to the upgraded database
 ok - the backfill delivers the legs of the load that was delivered before PR3
 ok - the backfill takes the snapshot of the vehicle of the leg
@@ -892,6 +919,9 @@ ok - the backfilled leg is locked for operations
 ok - the load that was delivered before PR3 is still delivered
 ok - a pre-existing public bucket is private after the migration
 ok - the upgrade leaves the delivered load and its legs consistent
+ok - the backfill closes the open legs of the load that was cancelled before PR3
+ok - the leg without a vehicle of the cancelled load keeps an empty snapshot
+ok - the backfilled leg of the cancelled load is locked for operations
 
-SUMMARY: planned=800 passed=800 failed=0
+SUMMARY: planned=826 passed=826 failed=0
 RESULT: PASS

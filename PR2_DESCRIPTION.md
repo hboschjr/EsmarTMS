@@ -260,8 +260,8 @@ SUMMARY: planned=273 passed=273 failed=0
 RESULT: PASS
 ```
 
-Stability: the suite was run three more times after the fixes (the output of the
-two extra runs was not saved).  Every run ended with
+Stability: the suite was run three times after the review point of item 8 was
+fixed (the output of the two extra runs was not saved).  Every run ended with
 `SUMMARY: planned=273 passed=273 failed=0` / `RESULT: PASS`.
 
 Time zone of the psql client: the suite was run with `PGTZ` unset, with
@@ -269,11 +269,11 @@ Time zone of the psql client: the suite was run with `PGTZ` unset, with
 `SUMMARY: planned=273 passed=273 failed=0` / `RESULT: PASS`.
 
 Proof of rule 15r, at the head of the last code commit
-(`ae93a2df2fd9295d1e75010b64457361b5a83934`) - the command and its real output:
+(`d1afae64c606d7b34e0541ddba55c34a3bf99a6c`) - the command and its real output:
 
 ```
 $ git rev-parse HEAD && bash scripts/test.sh | tail -3
-ae93a2df2fd9295d1e75010b64457361b5a83934
+d1afae64c606d7b34e0541ddba55c34a3bf99a6c
 psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
@@ -327,6 +327,12 @@ Two things to know before the migrations run on the build project:
 **The fixes are in and the suite is green**: `SUMMARY: planned=273 passed=273
 failed=0` (`docs/test-run-pr2-after.txt`).
 
+The review point of Tommy on item 8 (rule 15s) is fixed as well: the migration
+no longer creates the schema `tap` of the test toolkit and no longer grants
+anything in it - the GLOBAL default revoke of the item 8 migration stays exactly
+as it was - and the test toolkit grants its own EXECUTE in the LOCAL helpers.
+`rg -n "tap" supabase/migrations/` prints nothing.
+
 This PR carries the 47 new `P2-*` assertions of the tests commit **and** the
 fixes of the 15 items: three new migrations (the five applied migrations stay
 untouched) plus the one line of the local stub for item 12.  All 27 assertions
@@ -345,6 +351,21 @@ RESULT: FAIL
 After run (`docs/test-run-pr2-after.txt`):
 
 ```
+SUMMARY: planned=273 passed=273 failed=0
+RESULT: PASS
+```
+
+Proof of rule 15r at the head of the last code commit
+(`d1afae64c606d7b34e0541ddba55c34a3bf99a6c`) - the command and its real
+output:
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+d1afae64c606d7b34e0541ddba55c34a3bf99a6c
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+
 SUMMARY: planned=273 passed=273 failed=0
 RESULT: PASS
 ```

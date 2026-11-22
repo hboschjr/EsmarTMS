@@ -1,4 +1,4 @@
--- plan: 66
+-- plan: 90
 -- tests/26_pr3_review_r6.sql
 --
 -- PR3 - REVIEW ROUND 6 (Dennis, the review at head 9001b33): the must-fix T3
@@ -93,6 +93,27 @@
 --   26000000-...-00000000000d  the leg of L13 (on T2)
 --   26000000-...-00000000000e  the leg of L14 (on T1)
 --   26000000-...-00000000000f  the leg of L15 (on T7)
+--   f6000000-...-000000000008  T8 - cover 500 000, expiry +3650 (GIT-R6-H)
+--   16000000-...-000000000010  L16 - DRAFT ML (the cancelled load with a
+--                              DELIVERED leg - the gap of the round 6b)
+--   16000000-...-000000000011  L17 - DRAFT ML (the cancel and the raise in ONE
+--                              statement)
+--   16000000-...-000000000012  L18 - DRAFT ML (the control: the plain cancel
+--                              with a delivered leg)
+--   16000000-...-000000000013  L19 - DRAFT ML (the control: the plain cancel
+--                              of a draft with no delivered leg)
+--   16000000-...-000000000014  L20 - DRAFT ML (the control: the plain cancel
+--                              of an ACTIVE load with no delivered leg)
+--   26000000-...-000000000010  the leg 1 of L16 (on T1 - it is delivered)
+--   26000000-...-000000000011  the leg 2 of L16 (on T8 - it stays open)
+--   26000000-...-000000000012  the leg 1 of L17 (on T1 - it is delivered)
+--   26000000-...-000000000013  the leg 2 of L17 (on T8 - it stays open)
+--   26000000-...-000000000014  the leg 1 of L18 (on T1 - it is delivered)
+--   26000000-...-000000000015  the leg 2 of L18 (on T8 - it stays open)
+--   26000000-...-000000000016  the leg 1 of L19 (on T1)
+--   26000000-...-000000000017  the leg 2 of L19 (on T8)
+--   26000000-...-000000000018  the leg 1 of L20 (on T1)
+--   26000000-...-000000000019  the leg 2 of L20 (on T8)
 -- ---------------------------------------------------------------------------
 begin;
 \ir helpers.sql
@@ -230,6 +251,64 @@ begin
            git_expiry = null
      where id = 'f6000000-0000-4000-8000-000000000007';
     alter table public.transporter_vehicles enable trigger user;$s$);
+
+  -- the fixtures of the ROUND 6B (the cancelled load): T8 and the five loads
+  -- L16 - L20 with their two legs each
+  perform tap.p3_try($s$
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values ('f6000000-0000-4000-8000-000000000008', 'b6000000-0000-4000-8000-000000000001',
+            'TEST-R6-08', 'GIT-R6-H', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values ('16000000-0000-4000-8000-000000000010', 'ML', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't26 L16 - the cancelled load with a delivered leg'),
+           ('16000000-0000-4000-8000-000000000011', 'ML', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't26 L17 - the cancel and the raise in one statement'),
+           ('16000000-0000-4000-8000-000000000012', 'ML', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't26 L18 - the control: the plain cancel with a delivered leg'),
+           ('16000000-0000-4000-8000-000000000013', 'ML', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't26 L19 - the control: the plain cancel of a draft'),
+           ('16000000-0000-4000-8000-000000000014', 'ML', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't26 L20 - the control: the plain cancel of an active load')
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+    values ('26000000-0000-4000-8000-000000000010', '16000000-0000-4000-8000-000000000010', 1,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000001',
+            current_date + 10, 'planned'),
+           ('26000000-0000-4000-8000-000000000011', '16000000-0000-4000-8000-000000000010', 2,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000008',
+            current_date + 12, 'planned'),
+           ('26000000-0000-4000-8000-000000000012', '16000000-0000-4000-8000-000000000011', 1,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000001',
+            current_date + 10, 'planned'),
+           ('26000000-0000-4000-8000-000000000013', '16000000-0000-4000-8000-000000000011', 2,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000008',
+            current_date + 12, 'planned'),
+           ('26000000-0000-4000-8000-000000000014', '16000000-0000-4000-8000-000000000012', 1,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000001',
+            current_date + 10, 'planned'),
+           ('26000000-0000-4000-8000-000000000015', '16000000-0000-4000-8000-000000000012', 2,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000008',
+            current_date + 12, 'planned'),
+           ('26000000-0000-4000-8000-000000000016', '16000000-0000-4000-8000-000000000013', 1,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000001',
+            current_date + 10, 'planned'),
+           ('26000000-0000-4000-8000-000000000017', '16000000-0000-4000-8000-000000000013', 2,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000008',
+            current_date + 12, 'planned'),
+           ('26000000-0000-4000-8000-000000000018', '16000000-0000-4000-8000-000000000014', 1,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000001',
+            current_date + 10, 'planned'),
+           ('26000000-0000-4000-8000-000000000019', '16000000-0000-4000-8000-000000000014', 2,
+            'b6000000-0000-4000-8000-000000000001', 'f6000000-0000-4000-8000-000000000008',
+            current_date + 12, 'planned')
+    on conflict (id) do nothing;$s$);
 end
 $$;
 
@@ -693,5 +772,195 @@ select tap.is_true($sql$
                                'legs_git_invariant', 'loads_git_invariant')
              and a.grantee = 0) = 0;$sql$,
   'P3R6-7d: no function of the round 6 is executable by anon, by authenticated or by PUBLIC');
+
+-- ===========================================================================
+-- P3R6-8: the CANCELLED LOAD - the invariant judges its DELIVERED legs too
+--
+-- THE GAP (the owner check of Tommy of daab378):
+--
+--   private.loads_git_invariant() (101300:279-284) returned EARLY when
+--   new.status = 'cancelled' - a cancel is never blocked.  But a cancelled
+--   load may still hold a DELIVERED leg: the cancel only moves the OPEN legs
+--   to `cancelled` (100500:89-99), a leg that was delivered BEFORE the cancel
+--   stays delivered with its snapshot.  The invariant therefore never judged
+--   the delivered legs of a cancelled load, and a load UPDATE could put a
+--   delivered leg over its cover without a word:
+--
+--     * the Management edit of a cancelled load that raises its value, and
+--     * a cancel and a raise in ONE statement.
+--
+--   Max's rule exempts a CANCELLED LEG, not a cancelled LOAD: the invariant
+--   has to judge EVERY delivered leg of the load whatever the status of the
+--   load is.  A plain cancel still works (the value of the load is within the
+--   cover of the snapshot of the delivered leg).
+--
+-- The older BEFORE guards refuse those writes today (the lock of the closed
+-- load and the re-check of the guard of the load), but the invariant is
+-- meant to be the ONE final check whatever the route.  Where an older BEFORE
+-- trigger refuses first, ONLY that named trigger is switched off (as postgres,
+-- inside this transaction - the P3R6-5 pattern), never `disable trigger user`.
+-- ===========================================================================
+
+-- (a) L16 is a DRAFT ML with two legs: leg 1 is on the covered truck T1 (the
+--     cover is 500 000 and the value of the load is 100 000) and leg 2 is
+--     open.  Leg 1 is delivered and the load is then cancelled.
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.legs set status = 'delivered' where id = '26000000-0000-4000-8000-000000000010'$sql$) is null, 'P3R6-8a: the operations deliver the leg 1 of L16');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '26000000-0000-4000-8000-000000000010'
+     and status = 'delivered'
+     and vehicle_id = 'f6000000-0000-4000-8000-000000000001'
+     and git_snapshot_policy_number = 'GIT-R6-A'
+     and git_snapshot_cover_limit_zar = 500000.00
+     and git_snapshot_expiry = current_date + 3650;$sql$,
+  1,
+  'P3R6-8b: the snapshot of the delivered leg 1 of L16 is the cover of its truck');
+
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'cancelled' where id = '16000000-0000-4000-8000-000000000010'$sql$) is null, 'P3R6-8c: the plain cancel of L16 works');
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '16000000-0000-4000-8000-000000000010'
+     and status = 'cancelled';$sql$,
+  1,
+  'P3R6-8d: L16 is cancelled');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '26000000-0000-4000-8000-000000000010'
+     and status = 'delivered'
+     and git_snapshot_policy_number = 'GIT-R6-A'
+     and git_snapshot_cover_limit_zar = 500000.00;$sql$,
+  1,
+  'P3R6-8e: the DELIVERED leg 1 of the cancelled L16 is still delivered with its snapshot');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '26000000-0000-4000-8000-000000000011'
+     and status = 'cancelled';$sql$,
+  1,
+  'P3R6-8f: the OPEN leg 2 of the cancelled L16 is cancelled');
+
+-- (b) the RAISE of the value of the cancelled load: the older BEFORE guard
+--     that refuses first is the LOCK OF THE CLOSED LOAD
+--     (private.loads_delivered_lock(), the trigger loads_trg_delivered_lock):
+--     a cancelled load is locked (100500:67-72), so the edit belongs to
+--     management, with a reason, and the guard runs its own copy of the GIT
+--     check on every leg of the load.  ONLY that named trigger is switched
+--     off here, so that the AFTER CONSTRAINT trigger of the round 6 is the
+--     only thing that stands between the write and the bad row.
+do $$ begin perform tap.p3_try($sql$
+  alter table public.loads disable trigger loads_trg_delivered_lock;$sql$); end $$;
+
+with e as (
+  select tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$update public.loads set load_value_zar = 9000000.00, edit_reason = 'The value of the cargo of the cancelled load was corrected' where id = '16000000-0000-4000-8000-000000000010'$sql$) as msg
+)
+select tap.ok(tap.p3_refused(msg) and msg ilike '%GIT: load value exceeds cover%',
+              'P3R6-8g: the raise of the cancelled L16 over the cover of its delivered leg is refused by the invariant')
+  from e;
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '16000000-0000-4000-8000-000000000010'
+     and load_value_zar = 100000.00;$sql$,
+  1,
+  'P3R6-8h: the value of the cancelled L16 is unchanged');
+
+-- the CONTROL: the SAME raise with a MATCHING override (the leg, the NAMED
+-- covered truck, the value and the day) passes
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$insert into public.git_overrides (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date) values ('26000000-0000-4000-8000-000000000010', 'The cargo of the cancelled L16 is above the cover of the truck', 'f6000000-0000-4000-8000-000000000001', 9000000.00, current_date + 10)$sql$) is null, 'P3R6-8i: the management grants a matching override for the delivered leg of L16');
+
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$update public.loads set load_value_zar = 9000000.00, edit_reason = 'The value of the cargo of the cancelled load was corrected' where id = '16000000-0000-4000-8000-000000000010'$sql$) is null, 'P3R6-8j: the same raise of the cancelled L16 passes under the matching override');
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '16000000-0000-4000-8000-000000000010'
+     and load_value_zar = 9000000.00;$sql$,
+  1,
+  'P3R6-8k: the value of the cancelled L16 is 9 000 000 under the matching override');
+
+do $$ begin perform tap.p3_try($sql$
+  alter table public.loads enable trigger loads_trg_delivered_lock;$sql$); end $$;
+
+-- (c) the CANCEL AND THE RAISE IN ONE STATEMENT: the older BEFORE guard that
+--     refuses first here is the GUARD OF THE LOAD (private.loads_guard(), the
+--     trigger loads_trg_guard): its M1 re-check runs on EVERY change of the
+--     value of a load whose OLD status is open, so it refuses the raise of
+--     the cancel in the same statement.  ONLY that named trigger is switched
+--     off here.
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.legs set status = 'delivered' where id = '26000000-0000-4000-8000-000000000012'$sql$) is null, 'P3R6-8l: the operations deliver the leg 1 of L17');
+
+do $$ begin perform tap.p3_try($sql$
+  alter table public.loads disable trigger loads_trg_guard;$sql$); end $$;
+
+with e as (
+  select tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'cancelled', load_value_zar = 9000000.00 where id = '16000000-0000-4000-8000-000000000011'$sql$) as msg
+)
+select tap.ok(tap.p3_refused(msg) and msg ilike '%GIT: load value exceeds cover%',
+              'P3R6-8m: the cancel and the raise of L17 in ONE statement is refused by the invariant')
+  from e;
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '16000000-0000-4000-8000-000000000011'
+     and status = 'draft'
+     and load_value_zar = 100000.00;$sql$,
+  1,
+  'P3R6-8n: L17 is still a draft with its old value');
+
+do $$ begin perform tap.p3_try($sql$
+  alter table public.loads enable trigger loads_trg_guard;$sql$); end $$;
+
+-- (d) what STILL WORKS: the plain cancels
+--
+--     (i)   the plain cancel of an ML with a covered DELIVERED leg,
+--     (ii)  the plain cancel of a DRAFT ML with no delivered leg,
+--     (iii) the plain cancel of an ACTIVE ML with no delivered leg.
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.legs set status = 'delivered' where id = '26000000-0000-4000-8000-000000000014'$sql$) is null, 'P3R6-8o: the operations deliver the leg 1 of L18');
+
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'cancelled' where id = '16000000-0000-4000-8000-000000000012'$sql$) is null, 'P3R6-8p: the plain cancel of the ML L18 with a delivered leg works');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '26000000-0000-4000-8000-000000000014'
+     and status = 'delivered'
+     and git_snapshot_cover_limit_zar = 500000.00;$sql$,
+  1,
+  'P3R6-8q: the delivered leg of the cancelled L18 keeps its snapshot');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '26000000-0000-4000-8000-000000000015'
+     and status = 'cancelled';$sql$,
+  1,
+  'P3R6-8r: the open leg of the cancelled L18 is cancelled');
+
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'cancelled' where id = '16000000-0000-4000-8000-000000000013'$sql$) is null, 'P3R6-8s: the plain cancel of the draft ML L19 works');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where load_id = '16000000-0000-4000-8000-000000000013'
+     and status = 'cancelled';$sql$,
+  2,
+  'P3R6-8t: both legs of the cancelled draft L19 are cancelled');
+
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'active' where id = '16000000-0000-4000-8000-000000000014'$sql$) is null, 'P3R6-8u: the activation of the ML L20 works');
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '16000000-0000-4000-8000-000000000014'
+     and status = 'active';$sql$,
+  1,
+  'P3R6-8v: L20 is active');
+
+select tap.ok(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.loads set status = 'cancelled' where id = '16000000-0000-4000-8000-000000000014'$sql$) is null, 'P3R6-8w: the plain cancel of the active ML L20 works');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where load_id = '16000000-0000-4000-8000-000000000014'
+     and status = 'cancelled';$sql$,
+  2,
+  'P3R6-8x: both legs of the cancelled active L20 are cancelled');
 
 rollback;

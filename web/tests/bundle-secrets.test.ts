@@ -130,6 +130,34 @@ describe('the quiet scan - a bundle that holds a secret', () => {
   });
 });
 
+describe('the quiet scan - the prefix of the secret key', () => {
+  // The prefix on its own is NOT a key: the SDK of Supabase carries the bare
+  // literal "sb_secret_" in its own code - it is the check of the SDK for the
+  // new format of the API keys.  The scan must let that bare prefix pass.
+  it('passes a bundle that holds the bare prefix and no key body', () => {
+    const dir = fixture({ 'assets/app.js': 'const check = "sb_secret_";' });
+
+    const result = scan(dir);
+
+    expect(result.code).toBe(0);
+    expect(result.output).not.toContain('SECRET FOUND');
+  });
+
+  // A key is the prefix and a body: the scan must still catch it.
+  it('finds a secret key with a body of 32 characters', () => {
+    const body = 'Ab3_-'.repeat(6) + 'Ab';
+    expect(body).toHaveLength(32);
+
+    const dir = fixture({ 'assets/app.js': `const key = "sb_secret_${body}";` });
+
+    const result = scan(dir);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('app.js');
+    expect(result.output).toContain('secret-key-prefix');
+  });
+});
+
 describe('the quiet scan - the value of an environment variable', () => {
   const names = ['SUPABASE_SERVICE_ROLE_KEY', 'ESMAR_TMS_SUPABASE_SERVICE_ROLE_KEY', 'ESMAR_TMS_SUPABASE_DB_URL'];
 

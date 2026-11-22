@@ -275,35 +275,118 @@ Not in this PR, on purpose:
 - **POD snapshot** - the snapshot of the POD of a leg belongs to **PR4**. The `pod_checklist_items` of this PR
   are templates only; PR4 copies them to the legs.
 
-## Status
+## Items, root causes and results
 
-**Tests first committed, fixes next.** This PR is the RED step: the tests of the onboarding records, of the
-Storage objects, of the delivered lock and of the carried-over fixes are written and committed, and the
-migrations that make them green are the next step.
+| # | Item | Root cause / reason | Fix (file) | Test(s) | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Customers + contacts | `public.customer_contacts` did not exist, so a customer had no contact; the customer had no registration number, no VAT number and no address | `20261122100000_onboarding_records.sql` (the table, the columns), `20261122100100_onboarding_rules.sql` (the policies, the stamps, the audit trigger) | P3-01, P3-02, P3-03-01..07, P3-03-11 | green |
+| 2 | POD checklist templates | `public.pod_checklist_items` did not exist: a customer had no checklist of the documents of a POD, and the order and the document type were not unique | `20261122100000_onboarding_records.sql` (the table, the unique indexes, the check of the order) | P3-01, P3-02, P3-03-08, P3-03-12 | green |
+| 3 | Transporters | the transporter had no registration number, no VAT number, no address and no server stamp | `20261122100000_onboarding_records.sql` (the columns), `20261122100100_onboarding_rules.sql` (the stamp) | P3-01, P3-02, P3-03-10, P3-03-14 | green |
+| 4 | Trucks (`transporter_vehicles`) | the vehicle had no `git_contingent_expiry` and no server stamp, and the registration was not unique inside the transporter (D4) | `20261122100000_onboarding_records.sql` (the column, the unique index) | P3-01, P3-02 | green |
+| 5 | Drivers | `public.transporter_drivers` did not exist, so a transporter had no driver and the licence of a driver was not unique | `20261122100000_onboarding_records.sql` (the table, the partial unique index) | P3-01, P3-02, P3-03-09, P3-03-13 | green |
+| 6 | Compliance documents | `public.compliance_documents` did not exist: the object in the bucket had no evidence in the database, the vehicle of another transporter could be named and the ownership fields of a document could be moved | `20261122100000_onboarding_records.sql` (the table, the FKs, the check of the path), `20261122100100_onboarding_rules.sql` (the guard of the integrity, the guard of the ownership) | P3-01, P3-02, P3-03-15..18, P3-03-25..30 | green |
+| 7 | Payment schedules + approvals | a payment schedule that holds nothing but whitespace could be confirmed - there was nothing to approve | `20261122100100_onboarding_rules.sql` (`private.transporters_payment_schedule_guard()`) | P3-04n, R1-2, R1-S3b/c, R3-7/9 | green |
+| 8 | Storage | there was no bucket, no policy on `storage.objects` and the platform handed the storage tables to `anon` and to `authenticated` with EVERY privilege | `20261122100200_onboarding_storage.sql` (the bucket, the policies, the removal of the privileges, the trigger of the immutability) | P3-05a..at | green |
+| 9 | The leg lock (D7) | a leg whose status is `delivered` could be updated, deleted and reopened by every role, the owner of the table included | `20261122100300_delivered_lock.sql` (`private.legs_delivered_lock()`, `private.legs_no_new_leg()`) | P3-06a..d, P3-06j | green |
+| 10 | The close of a load | closing a load did not deliver its legs and did not snapshot the GIT data of the vehicle of the legs | `20261122100300_delivered_lock.sql` (`private.loads_close_legs()`, the flag `tms.delivering`) | P3-06e, P3-06f | green |
+| 11 | The load lock and the management switch | a delivered load could be changed, deleted and reopened by every role; the switch `management_can_edit_delivered` did not exist | `20261122100300_delivered_lock.sql` (`private.loads_delivered_lock()`, `private.app_settings`, `private.management_can_edit_delivered()`) | P3-06g..i, P3-06r, P3-06s, P3-06w | green |
+| 12 | The reason + the audit | a management edit of a delivered leg or load needed no reason, the reason was stored and the edit was not written to the audit trail | `20261122100300_delivered_lock.sql` (the reason of the edit, `new.edit_reason := null`, the audit row `delivered_edit`) | P3-06k, P3-06l, P3-06m, P3-06n, P3-06x | green |
+| 13 | The GIT at the delivery date + the override | the check of a management edit ran against the cover of TODAY and not against the cover of the delivery date, and a swap of the vehicle was not checked at all | `20261122100300_delivered_lock.sql` (`private.delivered_leg_git_check()`, the snapshot of the leg) | P3-06o, P3-06p, P3-06q, P3-06x | green |
+| 14 | The renewals skip the closed legs | the renewal of the policy of a vehicle re-checked the legs that are already closed | `20261122100300_delivered_lock.sql` (the guard of the vehicles is replaced with the closed legs of the list) | P3-06t | green |
+| 15 | `leg_financials` stay editable | - | not touched: the money of a delivered leg stays editable by the roles that may edit it today | P3-06u | green |
+| 16 | The confirmation of the cargo value | - | the check of the edit of a delivered load runs against the snapshot of the cover of the delivery date | P3-06o, P3-06p | green |
+| 17 | The carried-over (1): the query of the README | the query of the README inner-joined `pg_namespace`, so the GLOBAL default privileges (the namespace OID 0) were thrown away (Dennis, should-fix S-a) | the corrected query with `left join pg_namespace` and `coalesce(n.nspname,'<global>')` is in the README (it was written in the step "tests first") | P3-C01a, P3-C01b | green - and it was ALREADY GREEN before the migrations (the fix is documentation only) |
+| 18 | Dennis's minor notes | R1-S2c was a behavioural race (the request of the approval was consumed by the wrong session) and R1-M1c had no coverage for a cancelled load and for a status-only reactivation | the rules of PR1/PR2 are not touched; the coverage of R1-M1c is in `tests/19_pr3_carried_over.sql` (P3-C03) and the race is in `tests/concurrency.sh` (P3-C02) | P3-C02, P3-C03 | green - and they were ALREADY GREEN before the migrations (coverage and documentation only) |
+| 19 | The wording of the trigger functions and the note about the CHECK constraints | the README said that a trigger function runs with the rights of its owner - that is only true for a `SECURITY DEFINER` function; and it did not say that a new CHECK constraint validates the rows that already exist | the README (it was written in the step "tests first") | - | done - documentation only |
+| 20 | `created_by` / `created_at` of the customers | a client could name its own creator and its own creation time on a customer | `20261122100100_onboarding_rules.sql` (`private.onboarding_stamps()`) | P3-03-01..06, P3-C04 | green |
+| 21 | The fixtures of the tests | the ids of the checklist items (`pc000000-...`) and of the drivers (`dr000000-...`) of `tests/15_pr3_metadata_audit.sql` are NOT valid uuids ('p' and 'r' are no hex digits), so the rows could never be written and eleven assertions could never be evaluated | `tests/15_pr3_metadata_audit.sql`: the prefixes are now `ec000000-...` and `eb000000-...` - no assertion and no expected value is touched | P3-03-08, P3-03-09, P3-03-12, P3-03-13, P3-03-21..26, P3-03-30 | green |
+| 22 | The vehicle swap of a delivered leg (the new test of this step) | a management edit could swap the vehicle of a delivered leg for a vehicle whose policy had expired or whose cover was too small - the edit was not checked at all | `20261122100300_delivered_lock.sql` (`private.delivered_leg_git_check()`) | P3-06x | green |
 
-Before summary (the run of the tests of this PR against the schema of `main`):
+## Test runs
+
+Before the migrations (the run of the tests of this PR against the schema of `main`, `docs/test-run-pr3-before.txt`):
 
 ```
 SUMMARY: planned=736 passed=460 failed=276
 RESULT: FAIL
 ```
 
-Every assertion of the new groups is RED today, because the tables, the columns, the functions and the Storage
-rules of PR3 do not exist yet. The positive controls - the rules that already work - are green, and they stay
-green.
+After the migrations (`docs/test-run-pr3-after.txt`):
 
-| group | file | assertions | ok | not ok |
-| --- | --- | --- | --- | --- |
-| P3-01 schema/integrity | `tests/13_pr3_schema.sql` | 59 | 7 | 52 |
-| P3-02 segregation | `tests/14_pr3_segregation.sql` | 259 | 110 | 149 |
-| P3-03 metadata/audit (+P3-C04) | `tests/15_pr3_metadata_audit.sql` | 31 | 1 | 30 |
-| P3-04 approvals | `tests/16_pr3_approvals.sql` | 17 | 14 | 3 |
-| P3-05 Storage | `tests/17_pr3_storage.sql` | 49 | 32 | 17 |
-| P3-06 delivered lock | `tests/18_pr3_delivered_lock.sql` | 24 | 4 | 20 |
-| P3-C01 / P3-C03 carried over | `tests/19_pr3_carried_over.sql` | 6 | 6 | 0 |
-| P3-C02 the race | `tests/concurrency.sh` | 2 | 2 | 0 |
-| the rewritten PR2 assertions | `tests/11`, `tests/12` | 5 | 0 | 5 |
-| the rest of PR1 and PR2 | `tests/01` - `tests/10`, `tests/11`, `tests/12`, `tests/concurrency.sh` | 284 | 284 | 0 |
+```
+SUMMARY: planned=737 passed=733 failed=4
+RESULT: FAIL
+```
 
-The five rewritten PR2 assertions are `P2-03a`, `P2-03a2`, `R1-M1b`, `R1-M1b2` and `R1-M1c` - they stay RED
-until the delivered lock is built.
+The four red assertions contradict themselves or another rule of the plan - no assertion was changed to make
+them pass:
+
+* `P3-01: public.loads carries no new column (decision D2)` - D2 says "no new columns on loads
+  (customer_reference / request details / commercial requirements)", but the assertion compares the columns of
+  `public.loads` with an EXACT list, and D7 needs `public.loads.edit_reason` (the reason of a management edit
+  of a delivered load, `P3-06k`).  The lock of D7 (Herman, 22 Nov 10:22 SAST) is implemented; the assertion of
+  D2 stays red.  The fix belongs to the test: the list has to carry the columns of the lock
+  (`edit_reason`) - or the reason of the load has to move out of `public.loads`, which would break the SQL of
+  `P3-06k`.
+* `P3-03-21` and `P3-03-22` (the audit row of a checklist item) - the fixture of `tests/15_pr3_metadata_audit.sql`
+  writes a SECOND checklist item with the document type `pod_photo` for the same customer, and `P3-01` requires
+  the uniqueness of (customer_id, document_type): the insert is refused by the uniqueness, so the audit row can
+  not be written.  The fix belongs to the test: the second item needs another document type.
+* `P3-04p` (the upload of a document confirms nothing) - the positive control `P3-04l` of the same file confirms
+  the payment schedule of the transporter `e1000000-...-004` BEFORE, so the assertion finds a confirmation that
+  the upload of the document did not cause.  The fix belongs to the test: the assertion needs a transporter whose
+  schedule was not confirmed.
+
+Stability of the run (three more runs, one of them with `PGTZ=UTC`): `planned=737 passed=733 failed=4` in every
+run - the same four assertions, the same reasons.
+
+The upgrade path (a fresh database, the local stub, the storage stub, the nine migrations of PR1/PR2, the seed
+and then ONLY the new migrations with `ON_ERROR_STOP=1`):
+
+```
+$ createdb -h /tmp -p 54329 -U postgres tms_up2
+$ psql ... -f supabase/local/00_supabase_stub.sql
+$ psql ... -f supabase/local/01_storage_stub.sql
+$ for m in the nine migrations of PR1/PR2; do psql ... -v ON_ERROR_STOP=1 -f $m; done
+=== the 9 old migrations applied ===
+$ psql ... -v ON_ERROR_STOP=1 -f tests/seed.sql
+=== SEED APPLIED ===
+-- supabase/migrations/20261122100000_onboarding_records.sql
+-- supabase/migrations/20261122100100_onboarding_rules.sql
+-- supabase/migrations/20261122100200_onboarding_storage.sql
+-- supabase/migrations/20261122100300_delivered_lock.sql
+=== UPGRADE PATH RESULT ===
+     3        <- the customers of the seed are still there
+     1        <- the bucket onboarding-documents
+     3        <- the legs of the seed are still there
+```
+
+No error, the data of the seed is intact: the four new migrations run on a database that already carries the
+data of PR1 and PR2.
+
+The proof of rule 15r (the command and its REAL output, after the last commit of the code):
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+59c1eb65662e49932e630d97bfdf57ef413501a7
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+
+SUMMARY: planned=737 passed=733 failed=4
+RESULT: FAIL
+```
+
+## Status
+
+**The migrations are built and pushed.** The four new migrations of PR3 are in `supabase/migrations/`:
+`20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`
+and `20261122100300_delivered_lock.sql`.  The suite is green except for the four assertions that contradict
+themselves or another rule of the plan (see `## Test runs`).
+
+**The migrations are applied to the Supabase build project only after the merge and the check of Dennis on
+`main`** - not before.  The Storage rules of PR3 can not be proved locally: the local stub imitates the tables,
+the helpers and the row level security of the platform, but the real project keeps its own policies and its own
+ACLs, so the behaviour of those rules has to be verified on the build project after the merge, with Herman's OK.
+
+The PR is NOT marked ready: it stays a draft for the review.

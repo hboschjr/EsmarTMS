@@ -35,6 +35,13 @@ import { expect, test, type Page } from '@playwright/test';
 //
 // THE TEXTS - they are spelled out here on purpose: these tests check the
 // DEPLOYED build and not a constant of the source.
+//
+// The wording of the confirm step is checked with toContainText and NOT with
+// toHaveText: the dialog holds the "Yes" and the "No" button that this very
+// test clicks, and the text of a button is part of the text of the dialog -
+// the text of the dialog can therefore never be exactly the wording of
+// Herman.  The exact bytes of the wording are checked by the unit test
+// (tests/confirm.test.ts).
 // ---------------------------------------------------------------------------
 
 const DELIVER_TEXT = 'Are you sure you would like to mark this as delivered? As this cannot be edited.';
@@ -200,7 +207,7 @@ test.describe('the delivery of a leg', () => {
 
     const dialog = confirmDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog).toHaveText(DELIVER_TEXT);
+    await expect(dialog).toContainText(DELIVER_TEXT);
 
     await dialog.getByRole('button', { name: /^no$/i }).click();
     await expect(dialog).toBeHidden();
@@ -250,7 +257,7 @@ test.describe('the cancellation of a load', () => {
 
     const dialog = confirmDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog).toHaveText(CANCEL_TEXT);
+    await expect(dialog).toContainText(CANCEL_TEXT);
 
     await dialog.getByRole('button', { name: /^no$/i }).click();
     await expect(dialog).toBeHidden();

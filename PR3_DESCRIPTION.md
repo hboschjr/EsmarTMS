@@ -262,7 +262,11 @@ and are not used for GIT. The cargo value is locked WITH the load: it is editabl
 rules above.
 
 **The renewals still work.** A vehicle whose legs are closed may have its policy renewed - a lower cover, a new
-policy number, a later expiry. A closed leg is not re-checked. The `leg_financials` of a delivered leg stay
+policy number, a later expiry. A closed leg is not re-checked and the renewal never rewrites the stored snapshot of a
+delivered leg.  **A renewal does not block a later write that does not change the value of the load** (a notes edit, a
+plain cancel, a delivery - the rule of the review round 7).  **A renewal does stop the grants of that truck from
+matching**, so a CHANGE OF THE VALUE after a renewal needs a FRESH grant (the rule fails closed) - the open question for
+Max is in the section of the round 7 below. The `leg_financials` of a delivered leg stay
 editable by exactly the roles that may edit them today (Finance, Management and the Operations user that entered
 them).
 
@@ -1206,7 +1210,7 @@ passes with it. `P3R4-9a` .. `P3R4-9d` in `tests/24_pr3_review_r4.sql`: a client
 |---|---|---|
 | **S1** - the upgrade backfill of the granted policy (the owner decision of Max) | DONE - every override that exists at the upgrade is voided (the section above) | The decision of Max, the way the owner wanted it |
 | **S2** - the grant-time transporter fallback is order-dependent (the first leg by seq, even with a NULL transporter) | DONE - the fallback takes the **first sibling leg with a NON-NULL transporter** (the first one by seq); a grant of a leg without a transporter may not name a truck of another transporter | The old fallback found nothing and the check of the transporter of the truck was skipped altogether |
-| **S3** - a routine renewal of the truck voids a closed-leg grant | DOCUMENTED (as in the round 3) - it fails closed: the management grants again before a covered historical edit | A note only |
+| **S3** - a routine renewal of the truck voids a closed-leg grant | DOCUMENTED (as in the round 3) and CORRECTED in the round 7: the grant stops matching, so a CHANGE OF THE VALUE needs a fresh grant (it fails closed) - but a write that does not change the value (a notes edit, a plain cancel, a delivery) works and is no longer refused | A note only |
 | **S4** - the comments and the documents | DONE - the four corrections are in the section below | The findings of Dennis |
 | **S5/S6 (carried)** - Hermes reads the new customer VAT and address columns, the policy history, the real Storage | SKIPPED (as Tommy listed it): Hermes and the VAT/address columns are Herman's, the policy history comes with a later PR and the real Storage is checked after the merge | Out of PR3 |
 
@@ -1459,7 +1463,9 @@ exactly as it was reviewed):
 | the trigger of the loads | `private.loads_git_invariant()` + `CREATE CONSTRAINT TRIGGER loads_git_invariant` | `AFTER UPDATE` on `public.loads`, `NOT DEFERRABLE`, `FOR EACH ROW` - every delivered leg of that load, ordered by id |
 | the privileges | the four functions | `SECURITY DEFINER`, `set search_path = ''`, schema-qualified names, `REVOKE EXECUTE ... FROM public, anon, authenticated` |
 
-The cancelled legs are exempt (a plain cancel always works) and **no existing check was removed** (defence in depth).
+The cancelled legs are exempt (a plain cancel - a cancel that does not CHANGE the value - always works; a cancel that
+changes the value is judged like any other change of the value, the rule of the round 7) and **no existing check was
+removed** (defence in depth).
 
 ### The tests of the round 6
 
@@ -1646,3 +1652,167 @@ RESULT: PASS
 The upgrade path of `tests/upgrade.sh` (32 assertions) is green in both runs: the legacy load that was cancelled before
 PR3 has no delivered leg (its open legs are closed as `cancelled` by the backfill of `100500`) and the plain cancel of the
 second load over the cover has no delivered leg either - a cancelled LEG is exempt, exactly as before.
+
+## Review round 7 (Dennis, the review at head `97bfe9a` - the verdict was FAIL with two must-fixes)
+
+**The head that was reviewed:** `97bfe9a137ae5c94ceda519239314dd6065a331f` (the description of the round 6b).  The two
+must-fixes (M1 and M2), the should-fix S1 and the decision of Max about the CANCELLED legs are fixed here.  The
+migrations of PR3 are now **16** (`20261122100000` .. `20261122101500`) and the file of the round 7 is NEW - no committed
+migration was edited.
+
+### M1 - the invariant locked the load after a renewal and on the legacy rows
+
+**The root cause.**  `private.loads_git_invariant()` (`101400:86-106`) re-judges EVERY delivered leg of the load on
+EVERY UPDATE of the load - even when neither the value nor the status changes - and `private.git_override_covers()`
+(`101300:103-147`) compares a grant with the **LIVE** policy of the truck.  A routine renewal therefore stops the grant
+from matching, the delivered leg of the load is no longer covered and EVERY later write of the load (a notes edit, a
+plain cancel, a delivery) was refused with `GIT: load value exceeds cover`.  The same happened on the LEGACY rows: a
+main-era delivered leg without a truck (`GIT: the leg has no truck`) and a legacy leg whose snapshot expires before its
+delivery day.
+
+**The fix (the reading of the owner).**  The loop of the load runs **only when the value of the cargo changes**
+(`new.load_value_zar is distinct from old.load_value_zar`), whatever the status of the load is.  The rule is stated in
+the header of the migration and it is the reading of the owner of "only when the value or the status changes, never on a
+plain cancel":
+
+* a **status change with an unchanged value judges nothing new** - the stored delivered legs and the value of the load
+  are the same, and every leg that MOVES to delivered is still judged by the legs constraint trigger
+  (`private.legs_git_invariant()`) and by the legs guard.  Judging it again is exactly what blocked the delivery after a
+  renewal;
+* the loop still runs on a **value raise**, on a **cancel with a change of the value**, on a **value raise of a
+  cancelled load that holds a delivered leg** (the intent of the round 6b) and on a delivery or an activation that
+  changes the value;
+* the loop does NOT run on a **plain cancel** (the value is unchanged), on a **notes-only edit** and on a status change
+  with the value unchanged.
+
+**The open question for Max.**  The grant still matches the **LIVE** policy of the truck, so a **value change after a
+renewal still needs a fresh grant** (the rule fails closed).  Whether a grant of an ALREADY DELIVERED leg has to match
+the **snapshot** policy of the leg ('the snapshot is the authority') is NOT decided by this round - it is left open for
+Max.
+
+### M2 - a grant bound to a blank policy still matched
+
+**The root cause.**  `private.git_override_covers()` (`101300:134-145`) checks the granted and the live policy number
+against NULL only - a policy number of spaces is not NULL - and the grant copies the live policy as it is
+(`101100:198-207`).  A grant that named a BLANK policy therefore matched a truck whose policy number was blank and the
+value of the load could be raised over the cover.
+
+**The fix (three parts).**
+
+1. a policy number that holds **no visible character** is stored as **MISSING**: a NEW BEFORE INSERT OR UPDATE trigger
+   (`private.vehicles_policy_normalise()`) normalises it with the house test `private.visible_text()` (the whitespace of
+   every kind, the tab, the newline, the no-break space U+00A0, the zero width characters U+200B, U+200C, U+200D,
+   U+2060, U+FEFF).  The existing rows are normalised by the migration itself - the guard of the vehicle (the trigger
+   `transporter_vehicles_trg_guard`) would refuse a truck whose policy loses its cover, so **only that one trigger** is
+   switched off for that one statement and it is switched on again right after it;
+2. the matcher requires **both** the granted and the live policy number to hold a real letter or a digit
+   (`~ '[[:alnum:]]'`);
+3. the **S1** of the same replacement: a grant with a **NULL delivery date matches NOTHING** (the `IS NOT DISTINCT FROM`
+   of the round 3 is gone - `o.granted_delivery_date is not null and o.granted_delivery_date = p_delivery_date`).
+
+### Max's decision (the round 6, Q4) - a CANCELLED leg carries no goods
+
+`private.loads_guard()` (replaced in the migration of the round 7, the body of `101100:497-645` copied as it is) counts
+**only the legs that are not cancelled** in the leg count (an LC needs exactly 1 leg, an ML at least 2), in the
+activation loop (every leg needs a transporter, a truck and a day), in the 'a load needs at least 1 leg' check and in the
+'no truckless leg at delivery' check.  Everything else of the guard stays exactly as it was.
+
+### The upgrade audit (Dennis)
+
+The migration raises a **NOTICE** with the count (and the first 50 leg ids) of the delivered legs that ALREADY break the
+invariant - a leg without a truck, a leg with an empty snapshot, a leg whose load has no value and a leg whose value is
+above the cover of its snapshot without a matching override.  **No row is changed by the audit.**  The NOTICE of a fresh
+database is `PR3 round 7: no delivered leg breaks the GIT invariant`.
+
+### The tests of the round 7
+
+`tests/27_pr3_review_r7.sql` (NEW, plan 64, the names `P3R7-*`) and the four new checks of the upgrade path
+(`P3R7-U*` in `tests/upgrade.sh`, the plan of that file is now 36).
+
+**Before the fix** (`docs/test-run-pr3-r7-before.txt`, the commit `7370445`, the migration of the round 7 does NOT
+exist in that run):
+
+```
+SUMMARY: planned=1268 passed=1240 failed=28
+RESULT: FAIL
+```
+
+The 28 red assertions are exactly the ones that the round 7 changes:
+
+```
+P3R7-1g, P3R7-1h   the notes edit of the load after the renewal
+P3R7-1i, P3R7-1j   the plain cancel of the load after the renewal
+P3R7-1o, P3R7-1p   the delivery of the load with an unchanged value after the renewal
+P3R7-2a, P3R7-2b   the plain cancel of a legacy load with a delivered truckless leg (operations)
+P3R7-2c, P3R7-2d   the plain cancel of a legacy load with a delivered truckless leg (management)
+P3R7-2e, P3R7-2f   the notes edit of a legacy load with a delivered truckless leg
+P3R7-3c           the blank policy number of a truck is stored as MISSING
+P3R7-3e, P3R7-3f   the raise under a grant that names a blank policy is refused
+P3R7-3h, P3R7-3j, P3R7-3l, P3R7-3n   the tab, the newline, the no-break space and the zero width space are stored as MISSING
+P3R7-4c, P3R7-4d   the raise under a grant with a NULL day is refused
+P3R7-5a .. P3R7-5d the ML with a cancelled truckless leg activates and delivers
+P3R7-5f .. P3R7-5h the LC with a cancelled truckless leg activates and delivers
+```
+
+No other assertion of the suite was red and no assertion that had to be red was green.  The four new checks of the
+upgrade path are red on the code of the round 6 as well (the plain cancel and the notes edit of the main-era load with
+a delivered truckless leg and the blank policy number of a main-era truck).
+
+**After the fix** (`docs/test-run-pr3-r7-after.txt`, the commit `d48838f`):
+
+```
+SUMMARY: planned=1272 passed=1272 failed=0
+RESULT: PASS
+```
+
+### The older tests that changed
+
+**No older assertion was changed and no assertion was weakened.**  The only change to an older test file is the ADDITION
+of the four checks `P3R7-U*` to `tests/upgrade.sh` (the plan of that file went from 32 to 36) - the reason is the round 7
+itself: the upgrade path had to prove that a main-era load with a delivered truckless leg can be cancelled and noted
+after the upgrade and that the blank policy number of a main-era truck is stored as MISSING.  The checks of the rounds 1
+to 6 (including the `P3R6-8*` of the round 6b - the value raise of a cancelled load with a delivered leg is refused and
+the cancel with a raise is refused) are unchanged and green.
+
+### The race script (the should-fix of the round 6)
+
+`tests/race_r7.sh` is NEW and it is **outside the fixed plan harness** - `scripts/test.sh` does NOT run it.  It runs the
+two races of the round 7 with a FORCED interleaving of two psql sessions (the first session holds the row lock of the
+load with `pg_sleep`, the second one writes in the meantime and waits for that lock) and it asserts that the final state
+is always consistent - a delivered leg is never left uncovered.  The header of the script and the README (the section
+'Running the tests') say how to run it (`bash scripts/test.sh` first - it needs the database `tms_test` - and then
+`bash tests/race_r7.sh`).
+
+**The results of the three runs** (the raise of the value vs the delivery of the leg and vs the swap of a closed leg):
+
+```
+run 1: SUMMARY: planned=7 passed=7 failed=0
+run 2: SUMMARY: planned=7 passed=7 failed=0
+run 3: SUMMARY: planned=7 passed=7 failed=0
+```
+
+Every run: no delivered leg was left uncovered, the raise over the cover never changed the value of the load and the swap
+of a closed leg to a truck without a policy was refused.
+
+### The should-fixes of the round 7
+
+| Should-fix | What was done | Why |
+|---|---|---|
+| **S1** - a grant with a NULL day matches a leg with a NULL day | DONE - a grant with no day matches nothing (`101500`) | the matcher compared the day with `IS NOT DISTINCT FROM` |
+| **S2** - the lines of the description about a plain cancel and about a renewal | DONE - the two lines are corrected above (and the S3 of the round 3 with them) | the round 7 changed the rule |
+| **the race script** | DONE - `tests/race_r7.sh`, three green runs, documented in the README | the script of the round 6 |
+| **S6 (carried)** - the Hermes VAT/address reads, the policy history, the real Storage | SKIPPED (as Tommy listed it) | out of PR3 |
+| **open for Max** - the grant of an already delivered leg against the SNAPSHOT policy | OPEN - not decided by this round | Max |
+
+### The proof (15r) of the round 7
+
+The proof (15r) is after the last code commit (`487e2b1` - the description is a document, the code is that commit; the
+commit `d48838f` only adds the checks of the upgrade path, the race script and the README):
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+d48838f2277f988795bd49dd5ed60e59dd24f1b5
+
+SUMMARY: planned=1272 passed=1272 failed=0
+RESULT: PASS
+```

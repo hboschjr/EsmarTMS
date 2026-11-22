@@ -29,6 +29,9 @@ psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  t
 -- migration: supabase/migrations/20261122100500_cancelled_lock.sql
 -- migration: supabase/migrations/20261122100600_blank_schedule_null.sql
 -- migration: supabase/migrations/20261122100700_pr3_review_r2.sql
+-- migration: supabase/migrations/20261122100800_pr3_r2_override_binding.sql
+psql:supabase/migrations/20261122100800_pr3_r2_override_binding.sql:88: NOTICE:  constraint "git_overrides_granted_value_check" of relation "git_overrides" does not exist, skipping
+-- migration: supabase/migrations/20261122100900_pr3_r2_override_named_grant.sql
 
 -- running test files
 
@@ -209,8 +212,8 @@ ok - R1-7: a load that is inserted as active is stored as a draft
 ok - R1-7: an ML that is inserted as active is stored as a draft
 --   ok=19 notok=0 missing=0
 
--- test file: tests/08_git.sql (plan 51)
-ok - setup: created the two dedicated GIT test vehicles
+-- test file: tests/08_git.sql (plan 61)
+ok - setup: created the four dedicated GIT test vehicles
 ok - setup: created the loads and the legs of the edit tests and of the override tests
 ok - an expired GIT policy blocks the assignment
 ok - a GIT expiry before the leg delivery date blocks it
@@ -229,7 +232,17 @@ ok - a non-management user cannot insert a git_override
 ok - a git_override with a blank reason is refused
 ok - a git_override with a too short reason is refused
 ok - management can insert a git_override with a proper reason
-ok - a management override lets the blocked assignment through
+ok - an override of a leg without a truck does not carry the assignment of a truck
+ok - the leg still has no truck after the refused assignment
+ok - the value of the load may be lowered while the leg has no truck
+ok - the truck goes onto the leg (the normal rule allows it)
+ok - management may name the granted value of an override
+ok - the fresh override carries the raise of the cargo value to 600 000
+ok - management may name the truck of an override
+ok - the override records the truck that it names, the value of the load and the day of the leg
+ok - a management override that names the truck lets the blocked assignment through
+ok - the grant of one truck does not carry another truck
+ok - the leg still stands on the truck of the grant
 ok - the management override appears in audit_log
 ok - setup (R1): created the two vehicles with a blank GIT policy number
 ok - R1-5: a vehicle that is on a leg may not be moved to another transporter
@@ -261,7 +274,7 @@ ok - P2-01c: a GIT override reason of 10 x U+200C (ZERO WIDTH NON-JOINER) plus o
 ok - P2-01d: a GIT override reason of 10 x U+200D (ZERO WIDTH JOINER) plus one letter is refused
 ok - P2-01e: a GIT override reason of 10 x U+2060 (WORD JOINER) plus one letter is refused
 ok - P2-01f: a GIT override reason of ten real characters is accepted (positive control)
---   ok=51 notok=0 missing=0
+--   ok=61 notok=0 missing=0
 
 -- test file: tests/09_grants_anon.sql (plan 14)
 ok - private.loadcon_counters exists
@@ -942,7 +955,7 @@ ok - P3R1-Y1a: a transporter whose payment schedule is MISSING may be confirmed 
 ok - P3R1-Y1b: the confirmation of the missing schedule consumed the request
 --   ok=22 notok=0 missing=0
 
--- test file: tests/22_pr3_review_r2.sql (plan 34)
+-- test file: tests/22_pr3_review_r2.sql (plan 71)
 ok - P3R2-1a: a leg may not be born delivered (operations)
 ok - P3R2-1b: the leg that was born delivered was not stored
 ok - P3R2-1c: a leg may not be born cancelled (management)
@@ -957,7 +970,7 @@ ok - P3R2-1k: no leg was added to the delivered load and none to the cancelled l
 ok - P3R2-2a: the override records the vehicle of the leg at the moment of the grant
 ok - P3R2-2b: the override records the value of the load at the moment of the grant
 ok - P3R2-2c: the override records the delivery date of the leg at the moment of the grant
-ok - P3R2-2d: the client may not name the granted values of an override (the server sets them)
+ok - P3R2-2d: the client may name the truck, the value and the day of an override (all three are stored as named)
 ok - P3R2-2e: the granted values of an override may not be changed
 ok - P3R2-2f: the swap of the leg onto a truck without a policy is refused (the override is bound to its truck)
 ok - P3R2-2g: the leg still stands on its truck
@@ -977,7 +990,44 @@ ok - P3R2-3c: the value of the load of item 3 is unchanged
 ok - P3R2-3d: the positive control of item 3 is allowed (the expiry is after the delivery date)
 ok - P3R2-3e: the raise of a load with a leg without a snapshot is refused (a NULL snapshot is no cover)
 ok - P3R2-3f: the value of the load with the leg without a snapshot is unchanged
---   ok=34 notok=0 missing=0
+ok - P3R2-2r: the client may name the granted value of an override (600 000 is stored)
+ok - P3R2-2s: the raise of the open load to the granted value of 600 000 is allowed
+ok - P3R2-2t: the raise of the open load to 600 001 is refused (the value is over the granted value)
+ok - P3R2-2u: the value of the open load is unchanged (600 000)
+ok - P3R2-2v: the override of the open load stores the value of the load (400 000) when the client names none
+ok - P3R2-2w: the raise of the open load to 400 001 is refused (the value is over the granted value)
+ok - P3R2-2x: the value of the open load is unchanged (400 000)
+ok - P3R2-2y: the override of a leg without a truck records no truck
+ok - P3R2-2z: the assignment of a truck to a leg with a grant of a leg without a truck is refused
+ok - P3R2-2aa: the leg still has no truck
+ok - P3R2-2ab: the value of the load is lowered to 40 000 (the normal rule allows it)
+ok - P3R2-2ac: the truck is assigned (the normal rule allows it now)
+ok - P3R2-2ad: the fresh override records the truck of the leg, the named value and the day of the leg
+ok - P3R2-2ae: the raise to 60 000 is allowed (the fresh override covers the truck, the value and the day)
+ok - P3R2-2af: the override of the closed load stores the value of the load (400 000)
+ok - P3R2-2ag: the raise above the granted value and above the cover is refused
+ok - P3R2-2ah: the value of the closed load is unchanged (400 000)
+ok - P3R2-2ai: after a fresh override that names 600 000 the raise of the closed load is allowed
+ok - P3R2-2aj: the granted truck of an override may not be changed
+ok - P3R2-2ak: the granted truck of the override is unchanged
+ok - P3R2-2al: the granted day of an override may not be changed
+ok - P3R2-2am: the granted day of the override is unchanged
+ok - P3R2-2an: a negative granted value is refused
+ok - P3R2-2ao: no override with a negative or missing granted value is stored
+ok - P3R2-2ap: the grant that NAMES a truck is stored with that truck
+ok - P3R2-2aq: the swap of the closed leg onto the NAMED truck is allowed
+ok - P3R2-2ar: the swap of the closed leg onto ANOTHER truck is refused
+ok - P3R2-2as: the closed leg still stands on the truck of the grant
+ok - P3R2-2at: the granted truck of an override may not be changed
+ok - P3R2-2au: the granted truck of the override is unchanged
+ok - P3R2-2av: the grant that names nothing is filled by the server (the truck of the leg, the value of the load, the day of the leg)
+ok - P3R2-2aw: the grant that NAMES a day is stored with that day
+ok - P3R2-2ax: the move of the delivery date to the NAMED day is allowed
+ok - P3R2-2ay: the move of the delivery date to the day after the named day is refused
+ok - P3R2-2az: the delivery date of the leg is unchanged
+ok - P3R2-2ba: the grant that names a truck that does not exist is refused
+ok - P3R2-2bb: only the one proper grant of the leg is stored
+--   ok=71 notok=0 missing=0
 
 -- running tests/concurrency.sh (planned 10)
 ok - concurrent creation issues 100 unique loadcons
@@ -1010,5 +1060,5 @@ ok - finance confirms the payment schedule of a legacy blank row
 ok - management confirms the payment schedule of a legacy blank row
 ok - the value edit of a delivered load with an expired policy is refused
 
-SUMMARY: planned=907 passed=907 failed=0
+SUMMARY: planned=954 passed=954 failed=0
 RESULT: PASS

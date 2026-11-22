@@ -190,7 +190,7 @@ new migrations; item 2 is coverage-only because its guard already works.
 | 5 | Prevent delivery with zero legs | the leg count was validated on the way to `active` only | `20261122090000_workflow_guards.sql` (`private.loads_guard`) | `P2-05a`, `P2-05b` | fixed - `P2-05c` (delivery WITH a leg) stayed green |
 | 6 | Make Operations' unlock attempt raise | the RLS `USING` clause hid the locked row before the row trigger could raise, so the UPDATE changed zero rows and raised NOTHING | `20261122090000_workflow_guards.sql` (the policy `leg_financials_update` is replaced, `private.leg_financials_guard` refuses a locked row) | `P2-06` | fixed - the own rows of Operations pass the `USING` clause, the `WITH CHECK` clause stays restrictive |
 | 7 | Use Johannesburg's date for GIT expiry | the expiry was compared with `current_date`, which follows the TIME ZONE of the session (UTC on Supabase) | `20261122090000_workflow_guards.sql` (`private.git_check_leg`) | `P2-07` | fixed - `(now() at time zone 'Africa/Johannesburg')::date` |
-| 8 | Deny future default table/function grants | the default privileges left `authenticated` on the tables of the schema public and the schema private had NO default privilege at all, so a new function kept the PUBLIC EXECUTE | `20261122090200_security_hardening.sql` | `P2-08a`..`P2-08d` | fixed - see the note on the global default privileges below |
+| 8 | Deny future default table/function grants | the default privileges left `authenticated` on the tables of the schema public and the schema private had NO default privilege at all, so a new function kept the PUBLIC EXECUTE | `20261122090200_security_hardening.sql` | `P2-08a`..`P2-08d` | fixed - see the note on the global default privileges below; the GLOBAL default EXECUTE-to-PUBLIC is revoked by the migration and the test toolkit grants its own EXECUTE in the LOCAL helpers, so NO test plumbing lives in a migration |
 | 9 | Server-stamp creator and creation time | `created_by` / `created_at` were filled in by the DEFAULT of the column, and a default fires only when the client leaves the value out | `20261122090000_workflow_guards.sql` (`private.loads_guard`, the new `private.git_overrides_guard`) | `P2-09a`, `P2-09b` | fixed - `auth.uid()` / `now()`, the fixture creators stay when no user is logged in |
 | 10 | Block audit-log truncation | the append-only trigger covered UPDATE and DELETE only | `20261122090100_constraints_and_audit.sql` | `P2-10` | fixed - a BEFORE TRUNCATE statement trigger uses the same function |
 | 11 | Constrain leg statuses | `legs.status` was unrestricted text apart from its default | `20261122090100_constraints_and_audit.sql` | `P2-11a`, `P2-11b` | fixed - `P2-11c` (the four approved statuses) stayed green |
@@ -231,11 +231,18 @@ in PostgreSQL 17: a schema wide default privilege MERGES with the built in
 default of the object type, and only a **global** entry replaces it.  The
 migration therefore revokes the global default privileges as well as the ones of
 both schemas.  The global entry takes the PUBLIC EXECUTE away from every new
-function - and that includes the functions of the test toolkit of this
+function.
+
+The global revoke also hits the functions of the test toolkit of this
 repository, which live in the schema `tap` and which the roles of the
-application call.  The migration therefore creates the schema `tap` (it is EMPTY
-in a deployed project) and gives that schema its own default privileges, so that
-the toolkit keeps working.
+application call.  The toolkit therefore grants the EXECUTE to itself EXPLICITLY,
+in the LOCAL test helpers (`tests/helpers.sql`, plus the test files that add a
+function to the schema `tap` after the helpers ran).  The migration does **not**
+create the schema `tap` and does **not** make any function of it executable by
+anon: a migration that runs on the build project and later in production has no
+business carrying the plumbing of the test toolkit, and an API-adjacent schema
+whose every future function is executable by anon is exactly what the item 8
+fix is about.
 
 ## Test runs
 
@@ -298,8 +305,12 @@ Two things to know before the migrations run on the build project:
 
 1. `20261122090100_constraints_and_audit.sql` adds the CHECK of the leg
    statuses - the rows that carry another status have to be fixed first.
-2. `20261122090200_security_hardening.sql` creates the EMPTY schema `tap` (see
-   the note of item 8 above).
+2. The item 8 migration (`20261122090200_security_hardening.sql`) revokes the
+   GLOBAL default EXECUTE-to-PUBLIC for the functions that are created LATER by
+   the migration role (postgres).  **Any function that is created later by
+   postgres - including by a future `create extension` that runs as postgres -
+   gets NO PUBLIC execute and needs an explicit grant.**  Please flag this for
+   Dennis's review.
 
 ## Out of scope
 

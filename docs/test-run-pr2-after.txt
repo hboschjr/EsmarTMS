@@ -22,7 +22,6 @@ psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  t
 -- running test files
 
 -- test file: tests/01_roles.sql (plan 15)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - finance can read customers
 ok - finance can read transporters
 ok - finance can read transporter_vehicles
@@ -41,7 +40,6 @@ ok - a user can read their own app_users row
 --   ok=15 notok=0 missing=0
 
 -- test file: tests/02_default_deny.sql (plan 12)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - every table in schema public has RLS enabled
 ok - no policy uses "true" or only checks that auth.uid() is not null
 ok - anon has no table privileges in schema public
@@ -57,7 +55,6 @@ ok - no DELETE grant exists on the business tables
 --   ok=12 notok=0 missing=0
 
 -- test file: tests/03_money.sql (plan 44)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - finance reads all leg_financials rows
 ok - finance sees the correct ZAR margin (17500.00) for the mixed USD/ZAR leg in leg_margins
 ok - management reads all leg_financials rows
@@ -105,7 +102,6 @@ ok - R3-S: locked_by is NULL while locked_at is NULL
 --   ok=44 notok=0 missing=0
 
 -- test file: tests/04_audit.sql (plan 10)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup: operations inserted a load (the audited insert)
 ok - setup: operations changed the rate on its own leg_financials row (the audited update)
 ok - operations cannot read audit_log
@@ -119,7 +115,6 @@ ok - management can read audit_log
 --   ok=10 notok=0 missing=0
 
 -- test file: tests/05_approvals_hermes.sql (plan 44)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup: created the app_users, transporter, load, leg and money row this file works with
 ok - setup: management user 1 raised the five approval requests
 ok - the requester cannot approve their own approval request
@@ -167,7 +162,6 @@ ok - R3-S: finance as the requester of a payment_schedule_confirmation request m
 --   ok=44 notok=0 missing=0
 
 -- test file: tests/06_loadcon.sql (plan 12)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup: created the customer and the load this file works with
 ok - a generated loadcon matches the format LC-YYMM-NNNN
 ok - a generated loadcon matches the format ML-YYMM-NNNN
@@ -183,7 +177,6 @@ ok - an insert fails when the monthly loadcon counter is at 9999
 --   ok=12 notok=0 missing=0
 
 -- test file: tests/07_legs_activation.sql (plan 19)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup: created the eleven loads and the legs this file works with
 ok - setup: activated the LC the second leg test works on
 ok - an LC with 0 legs cannot be activated
@@ -206,7 +199,6 @@ ok - R1-7: an ML that is inserted as active is stored as a draft
 --   ok=19 notok=0 missing=0
 
 -- test file: tests/08_git.sql (plan 51)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup: created the two dedicated GIT test vehicles
 ok - setup: created the loads and the legs of the edit tests and of the override tests
 ok - an expired GIT policy blocks the assignment
@@ -261,7 +253,6 @@ ok - P2-01f: a GIT override reason of ten real characters is accepted (positive 
 --   ok=51 notok=0 missing=0
 
 -- test file: tests/09_grants_anon.sql (plan 14)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - private.loadcon_counters exists
 ok - anon has no SELECT privilege on any table or view of schema public
 ok - anon has no INSERT privilege on any table or view of schema public
@@ -279,7 +270,6 @@ ok - P2-12: authenticated is not a member of the role anon
 --   ok=14 notok=0 missing=0
 
 -- test file: tests/10_single_use_guard.sql (plan 14)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup (R4): management user 1 raised the two approval requests
 ok - setup (R4): management user 2 approved the two approval requests
 ok - setup (R4): the two approval requests are approved and not consumed
@@ -297,7 +287,6 @@ ok - P2-02b: the consumption of an approval request may not be cleared
 --   ok=14 notok=0 missing=0
 
 -- test file: tests/11_pr2_should_fixes.sql (plan 35)
-psql:tests/helpers.sql:32: NOTICE:  schema "tap" already exists, skipping
 ok - setup (P2-03): created the delivered and the cancelled load with their vehicles
 ok - P2-03a: raising the value of a delivered load above the GIT cover is refused
 ok - P2-03b: lowering the GIT cover of the vehicle of a delivered load is refused

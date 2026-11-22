@@ -61,24 +61,6 @@ alter default privileges in schema private revoke all on sequences from anon, pu
 alter default privileges in schema private revoke all on functions from anon, public, authenticated;
 alter default privileges in schema private revoke all on types     from anon, public, authenticated;
 
--- ---------------------------------------------------------------------------
--- the schema of the test toolkit
---
--- The global default privileges above take the PUBLIC EXECUTE of every new
--- function away - and the toolkit of this repository lives in the schema
--- `tap`, whose functions the roles of the application call.  The schema
--- therefore gets its own default privileges: the application role keeps the
--- EXECUTE of the toolkit, PUBLIC does not get it.
---
--- The schema is EMPTY in a deployed project - only the toolkit of this
--- repository ever puts anything into it, and the test files create their
--- functions in it with `create or replace`.
--- ---------------------------------------------------------------------------
-create schema if not exists tap;
-
-alter default privileges for role postgres in schema tap grant execute on functions to postgres;
-alter default privileges for role postgres in schema tap grant execute on functions to anon, authenticated, public;
-
 -- ===========================================================================
 -- item 13 - the margin view runs with the rights of the reader
 --

@@ -1221,6 +1221,12 @@ begin
 end
 $$;
 
+-- The migration of item 8 revokes the GLOBAL default EXECUTE-to-PUBLIC for the
+-- functions that are created LATER by postgres, so the function above has no
+-- PUBLIC EXECUTE - the toolkit grants it to itself explicitly (see the end of
+-- tests/helpers.sql).
+grant execute on all functions in schema tap to anon, authenticated, public;
+
 do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
 
 select tap.p2_01_refused(U&'\00AD',

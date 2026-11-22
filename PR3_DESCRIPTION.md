@@ -1369,3 +1369,165 @@ changes no code and no test):
 SUMMARY: planned=1111 passed=1111 failed=0
 RESULT: PASS
 ```
+
+---
+
+## Review round 6 (Dennis, comment 7082220347 - the round 5 FAILED on the must-fix T3)
+
+The round 5 was failed on one point: the GIT cover of a **delivered** leg was checked on **one route only**.  The round 6
+replaces the route-specific patching with **one final invariant**.
+
+### The root cause (the must-fix T3)
+
+`private.legs_delivered_lock()` ran the no-truck and the empty-snapshot checks **on a status change only** (`101200:99-124`);
+a truck change on an already delivered leg only **re-took the snapshot** (`101200:125-135`); `legs_guard()` **returns early**
+for a closed leg; and `private.git_override_covers()` (`101100:267-289`) matched a **NULL granted truck to a NULL truck** and
+a **NULL granted policy to a truck whose policy is NULL** (`IS NOT DISTINCT FROM`) - so an override of a truckless leg became
+the cover of a truckless leg.  Every round patched **one** route; Max ordered **one final invariant** instead.
+
+### Design (Kimi plan, ordered by Max)
+
+> Replace route-specific patching with one final database invariant covering every write route.  Add only
+> `supabase/migrations/20261122101300_pr3_review_r6.sql`; earlier migrations remain unchanged.
+>
+> **Exact invariant** - for every leg whose final `status = 'delivered'`: (1) `vehicle_id` is non-NULL; (2) its server-owned
+> snapshot has a nonblank policy number, a non-NULL finite nonnegative cover and a non-NULL expiry; (3) without an override,
+> the snapshot expiry is on/after `delivery_date` and `loads.load_value_zar <= git_snapshot_cover_limit_zar`; (4) a non-voided
+> override may instead approve the value/date, but only when it is bound to that leg, the current truck, the delivery date, the
+> value and an unchanged granted policy through `git_override_covers`; (5) an override never supplies a missing cover - a NULL
+> granted truck, policy number, cover or expiry never matches, and a NULL live policy field never matches through NULL = NULL.
+>
+> **Use the leg snapshot**, not the live policy of the truck, for the ordinary delivered-leg check: it is the cover under which
+> the delivery happened and it keeps the historical edits after an expiry or a renewal.  A swap re-takes that snapshot from the
+> new truck as today.  A matching override may approve a day beyond the expiry of the snapshot, but it may not repair a missing
+> or invalid snapshot.  `git_check_leg` keeps its Johannesburg-current-date check for the assignment and the delivery; the final
+> snapshot check compares the expiry with the **date of the delivery only**, never with Johannesburg today.
+>
+> **Trigger design** - a read-only checker and two trigger functions, all `SECURITY DEFINER`, `set search_path = ''`, with
+> schema-qualified objects:
+>
+> ```sql
+> private.git_assert_delivered_leg(p_leg_id uuid):
+>   read the final leg and its load;  return unless leg.status = 'delivered';
+>   no truck                  -> 'GIT: the leg has no truck';
+>   missing/blank snapshot    -> 'GIT: the delivery of the leg % needs the cover of its truck';
+>   invalid finite cover      -> 'GIT: invalid cover limit';
+>   if strict git_override_covers(leg, truck, value, date) then return;
+>   expiry before delivery    -> 'GIT: expires before delivery';
+>   NULL load value           -> 'GIT: missing load value';
+>   value above the snapshot  -> 'GIT: load value exceeds cover';
+>
+> CREATE CONSTRAINT TRIGGER legs_git_invariant
+> AFTER INSERT OR UPDATE ON public.legs
+> NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION private.legs_git_invariant();   -- the NEW final row
+>
+> CREATE CONSTRAINT TRIGGER loads_git_invariant
+> AFTER UPDATE ON public.loads
+> NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION private.loads_git_invariant();   -- every delivered leg of NEW.id, by id
+> ```
+>
+> Non-deferrable constraint triggers run at the end of the statement, after the ordinary load-close cascade and the other
+> triggers, so they judge the stored final rows whatever the route or the order of the triggers.  Every load UPDATE re-checks
+> the delivered legs of that load - the value raises and the unrelated edits alike; the cancelled legs return immediately.
+>
+> `git_override_covers` is replaced only to fail closed on the NULL truck/policy bindings (the NULL-safe policy equality becomes
+> an explicit non-NULL equality); every existing leg/date/value/policy binding and the voiding rules are retained.  The EXECUTE of
+> every new or replaced function is revoked from `public`, `anon` and `authenticated`.
+>
+> **No trigger on `transporter_vehicles`** - `vehicles_guard` already checks the open legs and skips the closed ones.  The
+> snapshot as the authority makes the renewals, the lower cover and the policy-number changes of a closed-leg truck safe; an old
+> override stops matching after such a change, so a fresh grant is needed only when an override is really needed.
+>
+> **What stays** - `legs_delivered_lock` (a)/(b) (defence in depth, the ownership of the snapshot, the clear errors),
+> `legs_guard` (the live-policy validation of Johannesburg and the locking), `delivered_leg_git_check`, `loads_delivered_lock`,
+> the role/switch/reason/audit guards and the prohibition of an insert.  **Nothing is removed**: the final checks make some paths
+> redundant, but they do not conflict.
+>
+> **Legacy fixtures** - `ALTER TABLE ... DISABLE TRIGGER USER` disables the user constraint triggers too, so the legacy fixtures
+> that postgres builds still work and the new triggers do not validate the old rows retroactively during the migration.
+
+### What was built
+
+One new migration, `supabase/migrations/20261122101300_pr3_review_r6.sql` (no committed migration was edited - `101200` stays
+exactly as it was reviewed):
+
+| What | Where | What it does |
+|---|---|---|
+| the strict matcher | `private.git_override_covers` (replaced) | a NULL granted truck, a NULL granted policy number/cover/expiry or a NULL live policy field **never** matches; the voiding and the leg/date/value/policy bindings stay as they are |
+| the checker | `private.git_assert_delivered_leg(uuid)` (new, read-only) | the one final check of one delivered leg - the truck, the snapshot, the expiry against the date of the delivery and the value of the load against the cover of the snapshot |
+| the trigger of the legs | `private.legs_git_invariant()` + `CREATE CONSTRAINT TRIGGER legs_git_invariant` | `AFTER INSERT OR UPDATE` on `public.legs`, `NOT DEFERRABLE`, `FOR EACH ROW` - the final row |
+| the trigger of the loads | `private.loads_git_invariant()` + `CREATE CONSTRAINT TRIGGER loads_git_invariant` | `AFTER UPDATE` on `public.loads`, `NOT DEFERRABLE`, `FOR EACH ROW` - every delivered leg of that load, ordered by id |
+| the privileges | the four functions | `SECURITY DEFINER`, `set search_path = ''`, schema-qualified names, `REVOKE EXECUTE ... FROM public, anon, authenticated` |
+
+The cancelled legs are exempt (a plain cancel always works) and **no existing check was removed** (defence in depth).
+
+### The tests of the round 6
+
+`tests/26_pr3_review_r6.sql` (new, plan 66, the names `P3R6-*`):
+
+| The group | What it proves |
+|---|---|
+| `P3R6-1` | the exact sequence of Dennis (p3r5b, T3a): the grant with a NULL truck, the clear of the truck of the delivered leg, the raise over the cover and the plain cancel - with the control of the clear without a grant |
+| `P3R6-2`, `P3R6-3` | p3r5c (T3b, draft parent) and p3r5e (T3b, delivered parent) with the p3r5d control |
+| `P3R6-4` | the raise of the value of a load whose leg is **already delivered**: refused above the cover of the snapshot, allowed by a **matching** override, refused by a voided one and by one that is mismatched by the day, the truck, the amount, the leg or a stale policy |
+| `P3R6-5` | the **routes**: the direct UPDATE of the leg, the close of the load and the INSERT of a delivered leg - where an older BEFORE guard refuses already, **only that named BEFORE trigger** is disabled in the fixture (as postgres, inside the transaction), so the constraint trigger itself has to fire |
+| `P3R6-6` | what still works: a covered delivery, the Management swap of a delivered leg onto a covered truck (with the switch and the reason), the plain cancels of a draft, a truckless draft and an active load, the empty snapshot of a cancelled truckless leg and the renewal of the policy of a closed-leg truck |
+| `P3R6-7` | the **catalog**: the two constraint triggers exist, are `NOT DEFERRABLE` and sit on the tables of the application, the four functions are `SECURITY DEFINER` with `search_path = ''` and no EXECUTE for `anon`, `authenticated` or `PUBLIC` |
+
+### The older tests that were changed (the reason of every one of them)
+
+The two assertions below encoded the **hole** of the round 5 (an override with no truck and no policy replacing a missing
+cover).  They now state the new rule, and **no assertion was weakened** - every changed test keeps a **positive control on a
+covered leg**:
+
+| The test | What it said | What it says now | The control |
+|---|---|---|---|
+| `tests/20_pr3_review_r1.sql` `P3R1-3e` (+ the new `P3R1-3e2`) | "the same raise passes with the override of the leg" - the override of the truckless leg `...821` was the cover of the truckless leg | "the raise with an override that has **NO truck** is refused (an override without a truck never matches)" and "the value of the load of item 3 is still 400000.00 after the refused raise" | the new `P3R1-3f`: a raise above the cover of the **covered** leg `...822` passes with a **matching** override |
+| `tests/21_pr3_cancelled_lock.sql` `P3R1-X15b` | "the override of that leg lets the raise of a cancelled load through" | "an override that has **NO truck** never matches - the raise of a cancelled load is refused" and the value stays 1000.00 | the new `P3R1-X15c`: a raise of a cancelled load with a **covered** leg passes with a matching override |
+| `tests/upgrade.sh` `P3R5-U2` (the result 26) | the refusal of the delivery of the active load over the cover had to be a nonzero status only | the refusal has to be a nonzero status **and** the message of the server `GIT: load value exceeds cover` (the should-fix **S1** of the round 5) | the plan of the upgrade test stays 32 |
+
+### The should-fixes of the round 6
+
+| Should-fix | What was done | Why |
+|---|---|---|
+| **S1 / U2** - the refusal of `tests/upgrade.sh` had to carry the text `GIT: load value exceeds cover` | DONE - the result 26 requires the nonzero status **and** the message of the server | the should-fix of the round 5, closed in this round |
+| **S2** - a cancelled truckless leg blocks the activation/delivery of its draft | **PARKED** (Max and Herman) - no change | a separate workflow policy; changing it here would silently broaden the round 6 |
+| **S6** (the reads of Hermes, the history of the policy, the real Storage check after the merge) | **CARRIED** - unchanged | not in the scope of this round |
+
+### The deviations from the plan
+
+| The point of the plan | What was done | Why |
+|---|---|---|
+| the race test `P3R6-C1` (a load-value edit against a delivered-leg edit/close) in `tests/concurrency.sh` | **SKIPPED** - it was not added | the harness of that file counts a fixed plan of 10 and a race there would make the suite flaky; the risk of the design is answered by the two `NOT DEFERRABLE` constraint triggers (they run at the end of the statement, on the stored final rows) - the race is reported here instead of being faked |
+| the checker compares the expiry with the date of the delivery | as the plan says | the check never uses the current date of Johannesburg |
+
+### The migrations and the counts of the round 6
+
+The migrations of PR3 are now **14** (`100000` .. `101300`) - the new one is `20261122101300_pr3_review_r6.sql` and the
+committed files (`101000`, `101100`, `101200`) are **NOT** edited.  The plan of the suite is **1180** (the tests of the round 6
+added 66 assertions in `tests/26_pr3_review_r6.sql`, 3 assertions in the two older files and the stronger check in
+`tests/upgrade.sh`).
+
+**Before the fix** (the tests of `70323ba` on the code of `9001b33` - `docs/test-run-pr3-r6-before.txt`):
+
+```
+SUMMARY: planned=1180 passed=1149 failed=31
+RESULT: FAIL
+```
+
+**After the fix** (the same tests on the code of the fix commit - `docs/test-run-pr3-r6-after.txt`):
+
+```
+SUMMARY: planned=1180 passed=1180 failed=0
+RESULT: PASS
+```
+
+**The proof of the last code commit** (`git rev-parse HEAD && bash scripts/test.sh | tail -3` on the fix commit
+`daab378aed56fff7af517d1c1ac5d3efe2ccc46d` - the last code commit of this round; the commit of this description changes no
+code and no test):
+
+```
+daab378aed56fff7af517d1c1ac5d3efe2ccc46d
+SUMMARY: planned=1180 passed=1180 failed=0
+RESULT: PASS
+```

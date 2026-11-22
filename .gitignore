@@ -13,3 +13,8 @@
 # Logs and scratch output (the test run reports in docs/ ARE committed)
 *.log
 tmp/
+
+# The web interface (UI-1): the dependencies and the build output are never
+# committed - only web/package-lock.json is.
+web/node_modules/
+web/dist/

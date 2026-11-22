@@ -1,4 +1,4 @@
--- plan: 35
+-- plan: 36
 -- tests/11_pr2_should_fixes.sql
 --
 -- PR2 - the RED tests of the PR1 review should-fixes (the plan of Kimi K3.1
@@ -94,6 +94,14 @@ grant execute on all functions in schema tap to anon, authenticated, public;
 -- This REVERSES the item-3 decision of PR2, on the instruction of Dennis
 -- (review round 1, M1).
 --
+-- PR3 (Herman's delivered lock, 22 Nov 10:22 SAST - D7) undoes the reversal
+-- for the DELIVERED load only: a delivered load may not be edited at all any
+-- more (the other roles are refused by the lock, management only with a
+-- written reason and only when the GIT check of the delivery date passes).
+-- The CANCELLED load keeps the behaviour of the review round 1 - D7 says that
+-- the cancelled loads keep today's behaviour, so `cancelled` is not in
+-- private.locked_statuses() yet.
+--
 -- The rows of this section (created by the setup below):
 --   f1000000-...-000000000001  the vehicle of the delivered load
 --   f1000000-...-000000000002  the vehicle of the cancelled load
@@ -126,30 +134,83 @@ select tap.lives($sql$
   'setup (P2-03): created the delivered and the cancelled load with their vehicles');
 
 -- ---------------------------------------------------------------------------
--- P2-03a: the value of a DELIVERED load is NOT re-checked - the raise is stored
+-- P2-03a: the raise of the value of a DELIVERED load is REFUSED
 --
---          REVERSED in the review round 1 (Dennis, M1): the assertion used to
---          be that the raise of the value of a delivered load above the cover
---          of its vehicle is refused.  A delivered load is history and the
---          policy of today does not speak about it.
+--          changed by Herman's delivered lock, 22 Nov 10:22 SAST
+--
+--          The item-3 decision of PR2 (the skip of a finished load) is undone
+--          by the delivered lock of D7: a delivered load may not be edited at
+--          all.  The other roles are refused by the LOCK, and management may
+--          only edit it with a written reason - and then the GIT check still
+--          runs, against the cover that applied on the DELIVERY DATE.
+--
+--          P2-03a:   operations (a role that may edit an open load) is
+--                    refused by the lock and the value stays.
+--          P2-03a2:  management, WITH a reason, is refused as well - this
+--                    time by the GIT check, because the cover of the delivery
+--                    date is 500000 and the new value is 600000, and there is
+--                    no override for that leg.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
   declare
-    v_err text;
+    v_err    text;
+    v_val    numeric;
+    v_before numeric;
   begin
+    select load_value_zar into v_before
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set load_value_zar = 600000.00 where id = ''10000000-0000-4000-8000-000000000031''');
 
-    if v_err is not null then
-      raise exception 'the raise of the value of the delivered load was refused: %', v_err;
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
+    if v_val is distinct from v_before then
+      raise exception 'the raise of the value of the delivered load was stored (the value is % now)', v_val;
     end if;
   end $$;
 
-  select (select load_value_zar
-            from public.loads
-           where id = '10000000-0000-4000-8000-000000000031') = 600000.00;$sql$,
-  'P2-03a: the value of a delivered load is not re-checked (the raise above the cover is stored)');
+  select true;$sql$,
+  'P2-03a: the value of a delivered load is not raised by operations (the delivered lock refuses it)');
+
+select tap.is_true($sql$
+  do $$
+  declare
+    v_err    text;
+    v_val    numeric;
+    v_before numeric;
+  begin
+    select load_value_zar into v_before
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000004',
+      'update public.loads
+          set load_value_zar = 600000.00,
+              edit_reason = ''Raised the cargo value after the delivery''
+        where id = ''10000000-0000-4000-8000-000000000031''');
+
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
+    if v_val is distinct from v_before then
+      raise exception 'the raise of the value of the delivered load was stored (the value is % now)', v_val;
+    end if;
+    if v_err is null then
+      raise exception 'the raise of the value of the delivered load by management was accepted';
+    end if;
+    if v_err not ilike '%GIT%' then
+      raise exception 'the raise was refused by another rule than the GIT check: %', v_err;
+    end if;
+  end $$;
+
+  select true;$sql$,
+  'P2-03a2: the value of a delivered load is not raised by management either (the GIT check refuses the raise above the cover)');
 
 -- ---------------------------------------------------------------------------
 -- P2-03b: the cover of the vehicle of a DELIVERED load is NOT re-checked -

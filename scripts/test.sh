@@ -3,7 +3,10 @@
 # scripts/test.sh - PR1 database test runner
 #
 #   1. drops and recreates the database `tms_test`
-#   2. applies the LOCAL ONLY supabase stub (supabase/local/00_supabase_stub.sql)
+#   2. applies the LOCAL ONLY supabase stubs
+#      (supabase/local/00_supabase_stub.sql and, since PR3,
+#       supabase/local/01_storage_stub.sql - the storage schema of the
+#       platform NEVER comes from a migration)
 #   3. applies every migration in supabase/migrations/*.sql in filename order
 #   4. runs every tests/[0-9]*.sql file (each file runs in its own transaction)
 #   5. runs tests/concurrency.sh
@@ -51,6 +54,15 @@ fi
 echo
 echo "-- applying supabase/local/00_supabase_stub.sql"
 "${PSQL[@]}" -d "$PGDATABASE" -f supabase/local/00_supabase_stub.sql
+
+# --- 2b. local only storage stub -------------------------------------------
+#
+# Plain PostgreSQL has no storage schema.  The stub is LOCAL ONLY and it is
+# applied here, BEFORE the migrations - a migration that creates the storage
+# schema would be wrong on a real Supabase project.
+echo
+echo "-- applying supabase/local/01_storage_stub.sql"
+"${PSQL[@]}" -d "$PGDATABASE" -f supabase/local/01_storage_stub.sql
 
 # --- 3. migrations ----------------------------------------------------------
 echo

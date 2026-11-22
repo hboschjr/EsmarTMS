@@ -5,9 +5,14 @@
 -- of the should-fixes S1, S2, S3 and S5.
 --
 -- Every R1-* assertion of this file is a RED test against the schema of the
--- head 911a9c3 - except the ones that are the CONTROL of the fix (R1-M1c,
--- R1-M1d, R1-S1c, R1-S2c, R1-S3b and R1-S3c): they pass before the fix and
--- they have to pass after it as well.
+-- head 911a9c3 - except the ones that are the CONTROL of the fix (R1-M1d,
+-- R1-S1c, R1-S3b and R1-S3c): they pass before the fix and they have to pass
+-- after it as well.
+--
+-- PR3 (Herman's delivered lock, 22 Nov 10:22 SAST - D7) rewrote R1-M1b and
+-- R1-M1c: they are RED again until the delivered lock is built, and the
+-- source inspection of R1-S2c is replaced by the behavioural race of P3-C02
+-- in tests/concurrency.sh.
 --
 -- The findings of Dennis (his review of the head 911a9c3):
 --
@@ -45,6 +50,7 @@
 
 begin;
 \ir helpers.sql
+\ir pr3_helpers.sql
 \ir seed.sql
 
 -- ---------------------------------------------------------------------------
@@ -170,14 +176,71 @@ select tap.is_true($sql$
 
   select true;$sql$,
   'R1-M1a: the renewal of the policy of a vehicle with a delivered and a cancelled load is stored');
+-- ---------------------------------------------------------------------------
+-- the fixtures of R1-M1b and R1-M1c
+--
+--   f1000000-...-000000000062  the vehicle of the delivered load of R1-M1b
+--   f1000000-...-000000000063  the vehicle of the delivered load of R1-M1c
+--   10000000-...-000000000063  the delivered load of R1-M1b (value 400000)
+--   10000000-...-000000000064  the delivered load of R1-M1c (value 1000)
+--   20000000-...-000000000063  the leg of the delivered load of R1-M1b
+--   20000000-...-000000000064  the leg of the delivered load of R1-M1c
+-- ---------------------------------------------------------------------------
+do $$
+begin
+  perform tap.p3_try($s$
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values ('f1000000-0000-4000-8000-000000000062', 'b0000000-0000-4000-8000-000000000001',
+            'TEST-R1-062', 'GIT-R1-062', 'Test Insurer', 500000.00, current_date + 3650,
+            current_date + 900),
+           ('f1000000-0000-4000-8000-000000000063', 'b0000000-0000-4000-8000-000000000001',
+            'TEST-R1-063', 'GIT-R1-063', 'Test Insurer', 100000.00, current_date + 3650,
+            current_date + 900)
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values ('10000000-0000-4000-8000-000000000063', 'LC', 'c0000000-0000-4000-8000-000000000001',
+            400000.00, 't12 r1 m1b delivered'),
+           ('10000000-0000-4000-8000-000000000064', 'LC', 'c0000000-0000-4000-8000-000000000001',
+            1000.00, 't12 r1 m1c delivered')
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values ('20000000-0000-4000-8000-000000000063', '10000000-0000-4000-8000-000000000063', 1,
+            'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000062',
+            current_date + 10),
+           ('20000000-0000-4000-8000-000000000064', '10000000-0000-4000-8000-000000000064', 1,
+            'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000063',
+            current_date + 10)
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    update public.loads set status = 'delivered'
+     where id in ('10000000-0000-4000-8000-000000000063',
+                  '10000000-0000-4000-8000-000000000064');$s$);
+end
+$$;
 
 -- ---------------------------------------------------------------------------
--- R1-M1b: the correction of a historical value is stored
+-- R1-M1b: the correction of a historical value
+--
+--          changed by Herman's delivered lock, 22 Nov 10:22 SAST
 --
 -- The second repro of Dennis (repro/p2c.sql): the policy of the vehicle has
--- expired, the delivered load of 400k is corrected to 390k.  The correction
--- has to be STORED - the load is history and the policy of today does not
--- speak about it.
+-- expired, the delivered load of 400k is corrected to 390k.
+--
+-- The delivered lock of D7 undoes the old rule: a delivered load may not be
+-- edited by the other roles any more, and management may only edit it with a
+-- written reason.  The GIT check of such an edit runs against the cover that
+-- applied ON THE DELIVERY DATE (the snapshot of the leg), so a correction
+-- downwards is stored even though the policy of today has expired.
+--
+--   R1-M1b:  operations is refused by the lock and the value stays 400000.
+--   R1-M1b2: management, with a reason, stores the correction (390000).
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -185,24 +248,6 @@ select tap.is_true($sql$
     v_err text;
     v_val numeric;
   begin
-    insert into public.transporter_vehicles
-      (id, transporter_id, registration, git_policy_number, git_insurer,
-       git_cover_limit_zar, git_expiry, driver_licence_expiry)
-    values ('f1000000-0000-4000-8000-000000000062', 'b0000000-0000-4000-8000-000000000001',
-            'TEST-R1-062', 'GIT-R1-062', 'Test Insurer', 500000.00, current_date + 3650,
-            current_date + 900);
-
-    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
-    values ('10000000-0000-4000-8000-000000000063', 'LC', 'c0000000-0000-4000-8000-000000000001',
-            400000.00, 't12 r1 m1b delivered');
-
-    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
-    values ('20000000-0000-4000-8000-000000000063', '10000000-0000-4000-8000-000000000063', 1,
-            'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000062',
-            current_date + 10);
-
-    update public.loads set status = 'delivered' where id = '10000000-0000-4000-8000-000000000063';
-
     -- the policy of the vehicle expires (the load on it is history)
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000002',
       'update public.transporter_vehicles set git_expiry = current_date - 30 where id = ''f1000000-0000-4000-8000-000000000062''');
@@ -211,9 +256,37 @@ select tap.is_true($sql$
       raise exception 'FAILED: the expiry of the policy was refused: %', v_err;
     end if;
 
-    -- the correction of the value of the delivered load, by operations
+    -- the correction of the value of the delivered load, by operations: the
+    -- delivered lock refuses it and the value stays
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set load_value_zar = 390000.00 where id = ''10000000-0000-4000-8000-000000000063''');
+
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000063';
+
+    if v_val is distinct from 400000.00 then
+      raise exception 'FAILED: operations changed the value of the delivered load (it is % now)', v_val;
+    end if;
+  end $$;
+
+  select true;$sql$,
+  'R1-M1b: the value of a delivered load is not corrected by operations (the delivered lock refuses it)');
+
+select tap.is_true($sql$
+  do $$
+  declare
+    v_err text;
+    v_val numeric;
+  begin
+    -- management, WITH a reason: the correction is stored - the GIT check
+    -- runs against the cover of the delivery date, not against the cover of
+    -- today (the policy of the vehicle has expired in the meantime)
+    v_err := tap.r1_run('a0000000-0000-4000-8000-000000000004',
+      'update public.loads
+          set load_value_zar = 390000.00,
+              edit_reason = ''Corrected the cargo value after the delivery''
+        where id = ''10000000-0000-4000-8000-000000000063''');
 
     select load_value_zar into v_val
       from public.loads
@@ -228,21 +301,18 @@ select tap.is_true($sql$
   end $$;
 
   select true;$sql$,
-  'R1-M1b: the correction of the value of a delivered load is stored after the policy has expired');
+  'R1-M1b2: the correction of the value of a delivered load by management with a reason is stored after the policy has expired');
 
 -- ---------------------------------------------------------------------------
--- R1-M1c: a load that is made active again is STILL fully checked
+-- R1-M1c: a delivered load may NOT be made active again (no reopen)
 --
--- The CONTROL of the fix: the activation of a load runs the GIT check of
--- every leg, and that check is NOT skipped.  The lifecycle of the schema
--- allows `delivered` -> `active` (the status of a load is free between
--- draft, active, delivered and cancelled), so the re-activation is tried and
--- it has to be REFUSED with a GIT error - the stored status stays `delivered`.
+--          changed by Herman's delivered lock, 22 Nov 10:22 SAST
 --
--- The leg that fails the GIT check is the one of the value that the same
--- statement carries: before the fix of M1 no leg of a finished load could
--- ever fail the GIT check, because the strict rule of item 3 kept every leg
--- of a finished load in line with the policy of the day.
+-- The re-activation of a delivered load is refused - by the lock and not by
+-- the GIT check alone.  The assertion proves that: the re-activation with a
+-- value above the cover is refused (the GIT check), AND the STATUS-ONLY
+-- re-activation - the value is under the cover, so the GIT check would let it
+-- through - is refused as well.  The status and the value stay as they were.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -251,26 +321,7 @@ select tap.is_true($sql$
     v_stat text;
     v_val  numeric;
   begin
-    insert into public.transporter_vehicles
-      (id, transporter_id, registration, git_policy_number, git_insurer,
-       git_cover_limit_zar, git_expiry, driver_licence_expiry)
-    values ('f1000000-0000-4000-8000-000000000063', 'b0000000-0000-4000-8000-000000000001',
-            'TEST-R1-063', 'GIT-R1-063', 'Test Insurer', 100000.00, current_date + 3650,
-            current_date + 900);
-
-    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
-    values ('10000000-0000-4000-8000-000000000064', 'LC', 'c0000000-0000-4000-8000-000000000001',
-            1000.00, 't12 r1 m1c delivered');
-
-    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
-    values ('20000000-0000-4000-8000-000000000064', '10000000-0000-4000-8000-000000000064', 1,
-            'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000063',
-            current_date + 10);
-
-    update public.loads set status = 'delivered' where id = '10000000-0000-4000-8000-000000000064';
-
-    -- the re-activation: the value of the statement is above the cover, so the
-    -- GIT check of the leg has to refuse it
+    -- the re-activation with a value above the cover
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set status = ''active'', load_value_zar = 200000.00 where id = ''10000000-0000-4000-8000-000000000064''');
 
@@ -282,16 +333,30 @@ select tap.is_true($sql$
       raise exception 'FAILED: the re-activation of the delivered load was accepted (status %, value %)',
         v_stat, v_val;
     end if;
-    if v_err not ilike '%GIT%' then
-      raise exception 'FAILED: the re-activation was refused by another rule: %', v_err;
-    end if;
     if v_stat is distinct from 'delivered' or v_val is distinct from 1000.00 then
       raise exception 'FAILED: the re-activation was stored: status %, value %', v_stat, v_val;
+    end if;
+
+    -- the STATUS-ONLY re-activation: the value is under the cover, so the GIT
+    -- check would let it through - the lock refuses it
+    v_err := tap.r1_run('a0000000-0000-4000-8000-000000000003',
+      'update public.loads set status = ''active'' where id = ''10000000-0000-4000-8000-000000000064''');
+
+    select status, load_value_zar into v_stat, v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000064';
+
+    if v_err is null then
+      raise exception 'FAILED: the status-only re-activation of the delivered load was accepted (status %)',
+        v_stat;
+    end if;
+    if v_stat is distinct from 'delivered' or v_val is distinct from 1000.00 then
+      raise exception 'FAILED: the status-only re-activation was stored: status %, value %', v_stat, v_val;
     end if;
   end $$;
 
   select true;$sql$,
-  'R1-M1c: the re-activation of a delivered load is still fully checked (a GIT error, the status stays delivered)');
+  'R1-M1c: a delivered load is not made active again - the reopen is refused and the status and the value stay');
 
 -- ---------------------------------------------------------------------------
 -- R1-M1d: an ACTIVE load is still checked when its value changes
@@ -645,19 +710,14 @@ select tap.is_true($sql$
 -- ---------------------------------------------------------------------------
 -- R1-S2c: the final step looks the request up FOR UPDATE
 --
--- The CONTROL of the fix: the two lookups of the guard of the transporters
--- (the approval of a transporter and the confirmation of a payment schedule)
--- take the row of the request FOR UPDATE, so that two sessions can never
--- consume the same request.
+-- The source inspection of the guard is GONE (Dennis, minor: "R1-S2c checks
+-- the function source for `for update`, not the behaviour").  The BEHAVIOURAL
+-- proof is the two-session race of P3-C02 in tests/concurrency.sh: a reject
+-- and the final step of the same request race against each other, and the
+-- race has to end with ONE consistent decision - the request is rejected and
+-- NOT consumed, or it is approved and consumed, and the transporter is never
+-- approved on a rejected or on a pending request.
 -- ---------------------------------------------------------------------------
-select tap.is_true($sql$
-  select exists (select 1
-                   from pg_proc p
-                   join pg_namespace n on n.oid = p.pronamespace
-                  where n.nspname = 'private'
-                    and p.proname = 'transporters_guard'
-                    and pg_get_functiondef(p.oid) ilike '%for update%');$sql$,
-  'R1-S2c: the final-step lookups of the guard of the transporters take the request FOR UPDATE');
 
 -- ===========================================================================
 -- R1-S5: private.consume_approval_request() raises when it changes no row

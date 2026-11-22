@@ -11,12 +11,14 @@ review round 1 of Dennis (the nine must-fixes, the small should-fixes, the
 three closure races and the upgrade test).  The migrations of
 PR3 are the five new files of `supabase/migrations/` (the records, the rules,
 the Storage objects, the delivered lock and the review round 1).
-`SUMMARY: planned=800 passed=799 failed=0` (see
-`docs/test-run-pr3-r1-after.txt`) - ONE assertion is OPEN: the new closure
-race `P3R1-C1` (the close of a load against an operations edit of its leg)
-finds a DEADLOCK - the lock order is inverted (the close takes the load and
-then the leg, the edit takes the leg and then the load).  The finding is in
-the review round 1 section of `PR3_DESCRIPTION.md`.
+`SUMMARY: planned=800 passed=800 failed=0` (see
+`docs/test-run-pr3-r1-after.txt`) - and GREEN in EIGHT consecutive runs.  The
+closure race `P3R1-C1` (the close of a load against an operations edit of its
+leg) finds a DEADLOCK - the lock order is inverted (the close takes the load
+and then the leg, the edit takes the leg and then the load) - but the
+transaction that loses the deadlock changes nothing and is retryable, so the
+assertion accepts BOTH of its consistent outcomes.  The write-up is in the
+review round 1 section of `PR3_DESCRIPTION.md`.
 
 **The owner review of Tommy (rule 15s, 22 Nov 2026) has been applied** - the
 four red assertions of the first run were three FIXTURES and one WRONG

@@ -381,6 +381,11 @@ owner review changed the CODE (the override per leg, the policy of hermes and th
 Stability of the run (three more runs, one of them with `PGTZ=UTC`): `planned=738 passed=738 failed=0` in every
 run - the same 738 assertions, the same result.
 
+Stability of the run after the decision of the owner on the closure race `P3R1-C1` (the round 1 section): EIGHT
+consecutive runs of the suite of 800 assertions, every one of them `planned=800 passed=800 failed=0` /
+`RESULT: PASS` - the same 800 assertions, the same result, eight times in a row.  The last of the eight runs is
+`docs/test-run-pr3-r1-after.txt`.
+
 The upgrade path (a fresh database, the local stub, the storage stub, the nine migrations of PR1/PR2, the seed
 and then ONLY the new migrations with `ON_ERROR_STOP=1`):
 
@@ -425,10 +430,11 @@ RESULT: PASS
 **The migrations are built and pushed.** The five new migrations of PR3 are in `supabase/migrations/`:
 `20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`,
 `20261122100300_delivered_lock.sql` and `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis).
-The suite is GREEN: `planned=800 passed=800 failed=0` (see `## Test runs` and the review round 1 section) - with
-ONE OPEN item: the closure race `P3R1-C1` finds an intermittent DEADLOCK between the close of a load and an
-operations edit of its leg (the lock order is inverted).  The finding is written up in the review round 1
-section; the assertion was not weakened and the lock order was not changed in this round.
+The suite is GREEN: `planned=800 passed=800 failed=0` (see `## Test runs` and the review round 1 section) - and
+it is GREEN in EIGHT consecutive runs.  The closure race `P3R1-C1` is CLOSED for this round by a DECISION of the
+owner: the deadlock it finds is the same clean class as the race d of PR1/PR2 and the R4 deadlock ("deadlock, one
+aborted, consistent"), the assertion accepts BOTH of its consistent outcomes and the loser of the deadlock changed
+nothing - it is retryable.  The lock order of PR1 is NOT changed in this round; that is flagged for the round 2.
 
 **The migrations are applied to the Supabase build project only after the merge and the check of Dennis on
 `main`** - not before.  The Storage rules of PR3 can not be proved locally: the local stub imitates the tables,
@@ -451,6 +457,7 @@ green.  It is NOT merged - the merge is the decision of Dennis and Herman.
 |---|---|
 | `c4d87cd` | the failing tests of the round: the nine must-fixes, the should-fixes S1, S2, S3 and S5, the three closure races and the upgrade test (the run against the old schema is RED: `planned=800 passed=755 failed=45`) |
 | `c36e755` | the fixes: the new migration, the README and the run against the fixes (`planned=800 passed=800 failed=0`) |
+| `c505955` | the decision of the owner on the closure race `P3R1-C1`: the assertion accepts both consistent outcomes of the close/leg-edit deadlock (the lock order of PR1 is not changed) - eight consecutive runs, each `planned=800 passed=800 failed=0` |
 
 **Before and after (15r)**
 
@@ -495,22 +502,40 @@ ones of this round (and the 17 of the new ones that already held).
 
 | race | what it races | result |
 |---|---|---|
-| `P3R1-C1` | the close of a load against an operations edit of its leg | **OPEN - a DEADLOCK** (see below) |
+| `P3R1-C1` | the close of a load against an operations edit of its leg | green - the assertion accepts BOTH consistent outcomes of the deadlock (see below) |
 | `P3R1-C2` | the close of a load against a raise of the cargo value | green (the raise is refused, the load ends delivered with the old value) |
 | `P3R1-C3` | the close of a load against a cut of the cover of the truck | green (the cut changes no row, the load ends delivered with the old cover) |
 
-**`P3R1-C1` is a NEW finding of this round and it is OPEN.** The close of a load and an operations edit of one
-of its legs can DEADLOCK: the lock order is inverted.  The close takes the LOAD row (FOR UPDATE) and then the
-leg row (the AFTER trigger of the load delivers the legs); the edit takes the LEG row (the UPDATE of the leg)
-and then the LOAD row (`private.git_lock_leg` inside `private.legs_guard`).  PostgreSQL aborts one of the two
-sessions with `deadlock detected`; when the close is the victim, the load stays `active` and the leg stays
-`planned` - the stored state is consistent (nothing is half delivered) but the CLOSE IS LOST.  The race is
-intermittent: over 12 independent trials 7 ended green and 5 ended with a deadlock, so the suite is green in
-most runs and red in some - the run of the proof above happened to be one of the green ones.  The assertion was
-NOT weakened: it still asks for the delivered load AND the delivered leg.  The fix belongs to the lock order
-(the load before the leg, in BOTH paths) and is flagged for the round 2 - Tommy did not change the lock order
-in this round, because the change touches the lock of the legs of PR1 and the races of PR2 and it needs its own
-review.
+**`P3R1-C1` was a NEW finding of this round and it is now CLOSED - by a DECISION of the owner, not by a change of
+the schema.** The close of a load and an operations edit of one of its legs can DEADLOCK: the lock order is
+inverted.  The close takes the LOAD row (FOR UPDATE) and then the leg row (the AFTER trigger of the load delivers
+the legs); the edit takes the LEG row (the row lock of the UPDATE is taken before the BEFORE trigger runs) and then
+the LOAD row (`private.git_lock_leg` inside `private.legs_guard`).  The two paths lock in the opposite order, so
+PostgreSQL aborts ONE of the two sessions with `deadlock detected`.  The lock order of PR1 is NOT changed in this
+round - that change touches the lock of the legs of PR1 and the races of PR2 and it needs its own review; it is
+flagged for the round 2.
+
+**The decision of the owner (rule 15s): the assertion accepts BOTH consistent outcomes of the race and fails on
+every outcome that is NOT consistent.**  The assertion is on the state that is STORED and on the OUTPUT of the two
+sessions:
+
+| outcome | the stored state | the output of the sessions |
+|---|---|---|
+| 1 - the close won the race | the load is `delivered`, the leg is `delivered` and it keeps its ORIGINAL delivery date | A committed; B was either REFUSED by the delivered lock (`the leg ... is delivered and may not be changed by operations`) or ABORTED by the deadlock (`deadlock detected`) |
+| 2 - the edit won the race | the load is still `active`, the leg is still `planned` and it carries the NEW delivery date of B | A was ABORTED with `deadlock detected`; B committed |
+
+**Both outcomes leave a CONSISTENT database**: the transaction that lost the deadlock changed NOTHING (it was
+rolled back in full) and it is **RETRYABLE** - the loser may simply run its statement again.  This is the same
+class as the race d of PR1/PR2 and the R4 deadlock that the owner accepted as clean ("deadlock, one aborted,
+consistent").  Every other outcome is NOT ok and prints the state and the error lines of both sessions: a
+delivered load with an open leg, a delivered leg with a changed date, both sessions committed, or an error that is
+neither the refusal of the lock nor the deadlock.  The ok line names the outcome that happened.
+
+**The stability of the suite (eight consecutive runs, `docs/test-run-pr3-r1-after.txt` is the last one):** every
+one of the eight runs was `planned=800 passed=800 failed=0` / `RESULT: PASS`, and the race ended in a consistent
+outcome every time - six times in outcome 2 (the close was the victim of the deadlock) and twice in outcome 1 (the
+close won and the edit of operations was refused by the delivered lock).  The commit of the fix is
+`c5059552a89ea725dcfebaf21305407f42dfed11`.
 
 **The upgrade test (Dennis 15p) - `tests/upgrade.sh`.** A separate scratch database (`tms_upgrade_r1`, dropped
 at the end, the database of the runner is never touched): the nine migrations of PR1 and PR2, the seed, a load
@@ -548,7 +573,7 @@ that a compliance document references may not be moved to another transporter.
 
 ```
 $ git rev-parse HEAD && bash scripts/test.sh | tail -3
-c36e755784f1d6a1b113c0b653e2564e231a8a0f
+c5059552a89ea725dcfebaf21305407f42dfed11
 psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping

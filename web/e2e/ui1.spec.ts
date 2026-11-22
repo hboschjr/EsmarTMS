@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-1.
@@ -25,13 +25,30 @@ import { expect, test, type Page } from '@playwright/test';
 //     input[name="password"] and a button that says "Sign in";
 //   * the list of the loads is /loads and it is a table: every load is a row
 //     and the notes of the load are the first cell of the row;
+//   * the detail of a load is /loads/<uuid> and it holds the table of the
+//     legs: every leg is a row and its status is the second cell of the row;
 //   * the button that closes a leg says "Deliver", the button that closes a
 //     load says "Cancel";
 //   * the confirm step is a dialog that shows the exact wording of Herman and
 //     that has a "Yes" and a "No" button;
+//   * the refusal of the database is shown in a box with the role "alert";
 //   * the control that logs out says "Log out";
 //   * the page that sets a new password is /reset-password;
 //   * a user without a usable app_users row sees the text "No access".
+//
+// THE WRITES - THE TESTS WAIT FOR THEM:
+//   the answer "yes" starts the write of the interface: a PATCH to the table
+//   of the record (/rest/v1/loads or /rest/v1/legs).  The test registers the
+//   waiter BEFORE the answer and then waits for the answer of the server.  A
+//   reload before the write is on its way ABORTS the request of the browser:
+//   the record stays open and the test reads a row that the database never
+//   changed.  That was the race of the first run - the test reloaded the page
+//   right after the dialog closed and the PATCH never left the browser.
+//
+// THE ROWS - THE NEWEST OF THEM:
+//   the seed of the browser tests adds a FRESH set of rows every time it is
+//   applied, so the tests take the NEWEST row that carries the notes: the
+//   list of the loads is ordered by the newest first.
 //
 // THE TEXTS - they are spelled out here on purpose: these tests check the
 // DEPLOYED build and not a constant of the source.
@@ -52,6 +69,9 @@ const GIT_COVER = 'GIT: load value exceeds cover';
 
 const ROLES = ['OPERATIONS', 'MANAGEMENT', 'FINANCE', 'ADMINISTRATION', 'NOACCESS'] as const;
 type Role = (typeof ROLES)[number];
+
+/** The tables that the interface closes a record in. */
+type CloseTable = 'loads' | 'legs';
 
 function credentials(role: Role): { email: string; password: string } {
   return {
@@ -87,11 +107,22 @@ function rowsWith(page: Page, notes: string) {
 }
 
 /**
- * The row of the load that is still open.  The seed of the browser tests may
- * have been applied more than once, so there may be more than one row with the
- * same notes - the test takes the one that was not closed yet.
+ * The row of the load that the test closes: the NEWEST row that carries the
+ * notes.
+ *
+ * The list of the loads is ordered by the newest first, so the FIRST row that
+ * carries the notes is the newest of them - and the seed of the browser tests
+ * adds a fresh set of rows every time it is applied, so the newest row is
+ * the open one that the test may close.  When the newest row is already
+ * closed (the seed was applied more than once and an earlier run closed it),
+ * the newest row that is still open is taken: the test always closes a row
+ * that the database may change.
+ *
+ * @param page  the page of the list
+ * @param notes the notes of the load
+ * @returns the row
  */
-async function openRow(page: Page, notes: string) {
+async function newestRow(page: Page, notes: string): Promise<Locator> {
   const rows = rowsWith(page, notes);
   const count = await rows.count();
 
@@ -104,7 +135,59 @@ async function openRow(page: Page, notes: string) {
     }
   }
 
-  return rows.first();
+  throw new Error(`no open row with the notes "${notes}" - the seed of the browser tests is old`);
+}
+
+/**
+ * The loadcon of the row - the number that the database gives to the load.
+ *
+ * The loadcon is UNIQUE, so it names the same row before and after a reload:
+ * the test finds the row it closed again and does not read another one.
+ *
+ * @param row the row of the load
+ * @returns the loadcon
+ */
+async function loadconOf(row: Locator): Promise<string> {
+  const cells = await row.locator('td').allInnerTexts();
+  const loadcon = cells
+    .map((cell) => cell.trim())
+    .find((cell) => /^[A-Z]{2}-\d{4}-\d{4}$/.test(cell));
+
+  if (!loadcon) throw new Error('the row of the load carries no loadcon');
+
+  return loadcon;
+}
+
+/**
+ * The row of the load with the given loadcon.
+ *
+ * @param page    the page of the list
+ * @param loadcon the loadcon of the load
+ * @returns the row
+ */
+function rowWithLoadcon(page: Page, loadcon: string) {
+  return page.getByRole('row', { name: new RegExp(`${loadcon}(?!\\d)`) });
+}
+
+/**
+ * Waits for the write of the interface - the PATCH that the answer "yes"
+ * sends to the table of the record.
+ *
+ * THE WAITER IS REGISTERED BEFORE THE ANSWER: the write starts with the
+ * answer, and a reload before the request is on its way aborts it - the
+ * record stays open and the test would read a row that the database never
+ * changed.
+ *
+ * @param page  the page
+ * @param table the table that the record lives in
+ * @returns the answer of the server
+ */
+function waitForSave(page: Page, table: CloseTable) {
+  const path = table === 'loads' ? /\/rest\/v1\/loads/ : /\/rest\/v1\/legs/;
+
+  return page.waitForResponse(
+    (response) => response.request().method() === 'PATCH' && path.test(response.url()),
+  );
 }
 
 /** The confirm dialog of the interface. */
@@ -115,6 +198,16 @@ function confirmDialog(page: Page) {
 /** The wording element of the confirm dialog - the one the dialog is labelled by. */
 function confirmWording(page: Page) {
   return page.locator('#confirm-wording');
+}
+
+/** The table of the legs of a load - the detail of a load carries one table. */
+function legsTable(page: Page) {
+  return page.getByRole('table', { name: 'The legs of the load' });
+}
+
+/** The row of the leg - the first row of the body of the table of the legs. */
+function legRow(page: Page) {
+  return legsTable(page).getByRole('row').nth(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -195,10 +288,10 @@ test.describe('the close buttons', () => {
 });
 
 // ---------------------------------------------------------------------------
-// the closing of a leg
+// the delivery of a load
 // ---------------------------------------------------------------------------
 
-test.describe('the delivery of a leg', () => {
+test.describe('the delivery of a load', () => {
   test.beforeEach(() => {
     skipWithoutPreview();
   });
@@ -209,7 +302,9 @@ test.describe('the delivery of a leg', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await openRow(page, 'E2E deliver');
+    const row = await newestRow(page, 'E2E deliver');
+    const loadcon = await loadconOf(row);
+
     await row.getByRole('button', { name: /^deliver$/i }).click();
 
     const dialog = confirmDialog(page);
@@ -220,27 +315,48 @@ test.describe('the delivery of a leg', () => {
     await expect(dialog).toBeHidden();
 
     await page.reload();
-    const after = await openRow(page, 'E2E deliver');
+    const after = rowWithLoadcon(page, loadcon);
     await expect(after).not.toContainText(/delivered/i);
   });
 
-  test('Yes closes the leg and it stays closed after a reload', async ({ page }) => {
+  test('Yes closes the LOAD and it stays closed after a reload', async ({ page }) => {
     skipWithout('OPERATIONS');
 
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await openRow(page, 'E2E deliver');
+    const row = await newestRow(page, 'E2E deliver');
+    const loadcon = await loadconOf(row);
+
     await row.getByRole('button', { name: /^deliver$/i }).click();
 
     const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
     await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    // The waiter is registered BEFORE the answer: the write starts with the
+    // answer "yes", and a reload before the request is on its way would
+    // abort it - the load would stay open and the test would read a row that
+    // the database never changed.
+    const save = waitForSave(page, 'loads');
+
     await dialog.getByRole('button', { name: /^yes$/i }).click();
     await expect(dialog).toBeHidden();
 
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    // The interface reads the record again from the server: the row shows the
+    // new status WITHOUT a reload.
+    await expect(row).toContainText(/delivered/i);
+
     await page.reload();
-    const after = await openRow(page, 'E2E deliver');
+
+    const after = rowWithLoadcon(page, loadcon);
     await expect(after).toContainText(/delivered/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
   });
 });
 
@@ -259,7 +375,8 @@ test.describe('the cancellation of a load', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await openRow(page, 'E2E cancel');
+    const row = await newestRow(page, 'E2E cancel');
+
     await row.getByRole('button', { name: /^cancel$/i }).click();
 
     const dialog = confirmDialog(page);
@@ -268,6 +385,43 @@ test.describe('the cancellation of a load', () => {
 
     await dialog.getByRole('button', { name: /^no$/i }).click();
     await expect(dialog).toBeHidden();
+  });
+
+  test('Yes closes the load and it stays closed after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E cancel');
+    const loadcon = await loadconOf(row);
+
+    await row.getByRole('button', { name: /^cancel$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    // The waiter is registered BEFORE the answer - see the delivery above.
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    // The interface reads the record again from the server: the row shows the
+    // new status WITHOUT a reload.
+    await expect(row).toContainText(/cancelled/i);
+
+    await page.reload();
+
+    const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toContainText(/cancelled/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
   });
 });
 
@@ -286,14 +440,40 @@ test.describe('the refusal of the GIT invariant', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await openRow(page, 'E2E git-block');
-    await row.getByRole('button', { name: /^deliver$/i }).click();
+    // The refusal is on the LEG: the detail of the load is opened and the
+    // leg is the one that is delivered.
+    const row = await newestRow(page, 'E2E git-block');
+    await row.getByRole('button', { name: /^open$/i }).click();
+    await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
+
+    const leg = legRow(page);
+
+    await leg.getByRole('button', { name: /^deliver$/i }).click();
 
     const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    // The waiter is registered BEFORE the answer - the server refuses this
+    // write with a 4xx.
+    const refusal = waitForSave(page, 'legs');
+
     await dialog.getByRole('button', { name: /^yes$/i }).click();
     await expect(dialog).toBeHidden();
 
-    await expect(page.getByText(GIT_COVER, { exact: true })).toBeVisible();
+    const response = await refusal;
+    expect(response.status()).toBeGreaterThanOrEqual(400);
+    expect(response.status()).toBeLessThan(500);
+
+    // The refusal of the server is shown UNCHANGED, next to the leg.
+    await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
+
+    // The leg was NOT closed: it is still active after a reload.
+    await page.reload();
+
+    const after = legRow(page);
+    await expect(after.locator('td').nth(1)).toContainText(/active/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(1);
   });
 });
 
@@ -316,7 +496,7 @@ test.describe('the built bundle', () => {
     expect(headers).toContain("form-action 'self'");
     expect(headers).toContain('X-Robots-Tag: noindex, nofollow');
     expect(headers).toContain('X-Content-Type-Options: nosniff');
-    expect(headers).toContain('Referrer-Policy: no-referrer');
+    expect(headers).toContain("Referrer-Policy: no-referrer");
     expect(headers).not.toContain('__SUPABASE_ORIGIN__');
     expect(headers).not.toContain('*.supabase.co');
   });

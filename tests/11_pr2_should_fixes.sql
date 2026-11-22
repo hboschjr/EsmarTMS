@@ -1,4 +1,4 @@
--- plan: 35
+-- plan: 37
 -- tests/11_pr2_should_fixes.sql
 --
 -- PR2 - the RED tests of the PR1 review should-fixes (the plan of Kimi K3.1
@@ -94,6 +94,21 @@ grant execute on all functions in schema tap to anon, authenticated, public;
 -- This REVERSES the item-3 decision of PR2, on the instruction of Dennis
 -- (review round 1, M1).
 --
+-- PR3 (Herman's delivered lock, 22 Nov 10:22 SAST - D7) undoes the reversal
+-- for the DELIVERED load only: a delivered load may not be edited at all any
+-- more (the other roles are refused by the lock, management only with a
+-- written reason and only when the GIT check of the delivery date passes).
+--
+-- changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+--
+-- The CANCELLED load keeps the lock of the DELIVERED load as well: a cancelled
+-- load is finished history, exactly like a delivered one, so `cancelled` is in
+-- private.locked_statuses() now.  A value raise of a cancelled load is
+-- REFUSED for every role but management, and management is judged by the GIT
+-- check of the delivery date (the snapshot) - see P2-03c below.  The renewal
+-- of the cover of a vehicle whose leg is closed is still stored (a closed leg
+-- is not re-checked) - see P2-03d below.
+--
 -- The rows of this section (created by the setup below):
 --   f1000000-...-000000000001  the vehicle of the delivered load
 --   f1000000-...-000000000002  the vehicle of the cancelled load
@@ -126,30 +141,83 @@ select tap.lives($sql$
   'setup (P2-03): created the delivered and the cancelled load with their vehicles');
 
 -- ---------------------------------------------------------------------------
--- P2-03a: the value of a DELIVERED load is NOT re-checked - the raise is stored
+-- P2-03a: the raise of the value of a DELIVERED load is REFUSED
 --
---          REVERSED in the review round 1 (Dennis, M1): the assertion used to
---          be that the raise of the value of a delivered load above the cover
---          of its vehicle is refused.  A delivered load is history and the
---          policy of today does not speak about it.
+--          changed by Herman's delivered lock, 22 Nov 10:22 SAST
+--
+--          The item-3 decision of PR2 (the skip of a finished load) is undone
+--          by the delivered lock of D7: a delivered load may not be edited at
+--          all.  The other roles are refused by the LOCK, and management may
+--          only edit it with a written reason - and then the GIT check still
+--          runs, against the cover that applied on the DELIVERY DATE.
+--
+--          P2-03a:   operations (a role that may edit an open load) is
+--                    refused by the lock and the value stays.
+--          P2-03a2:  management, WITH a reason, is refused as well - this
+--                    time by the GIT check, because the cover of the delivery
+--                    date is 500000 and the new value is 600000, and there is
+--                    no override for that leg.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
   declare
-    v_err text;
+    v_err    text;
+    v_val    numeric;
+    v_before numeric;
   begin
+    select load_value_zar into v_before
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set load_value_zar = 600000.00 where id = ''10000000-0000-4000-8000-000000000031''');
 
-    if v_err is not null then
-      raise exception 'the raise of the value of the delivered load was refused: %', v_err;
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
+    if v_val is distinct from v_before then
+      raise exception 'the raise of the value of the delivered load was stored (the value is % now)', v_val;
     end if;
   end $$;
 
-  select (select load_value_zar
-            from public.loads
-           where id = '10000000-0000-4000-8000-000000000031') = 600000.00;$sql$,
-  'P2-03a: the value of a delivered load is not re-checked (the raise above the cover is stored)');
+  select true;$sql$,
+  'P2-03a: the value of a delivered load is not raised by operations (the delivered lock refuses it)');
+
+select tap.is_true($sql$
+  do $$
+  declare
+    v_err    text;
+    v_val    numeric;
+    v_before numeric;
+  begin
+    select load_value_zar into v_before
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000004',
+      'update public.loads
+          set load_value_zar = 600000.00,
+              edit_reason = ''Raised the cargo value after the delivery''
+        where id = ''10000000-0000-4000-8000-000000000031''');
+
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000031';
+
+    if v_val is distinct from v_before then
+      raise exception 'the raise of the value of the delivered load was stored (the value is % now)', v_val;
+    end if;
+    if v_err is null then
+      raise exception 'the raise of the value of the delivered load by management was accepted';
+    end if;
+    if v_err not ilike '%GIT%' then
+      raise exception 'the raise was refused by another rule than the GIT check: %', v_err;
+    end if;
+  end $$;
+
+  select true;$sql$,
+  'P2-03a2: the value of a delivered load is not raised by management either (the GIT check refuses the raise above the cover)');
 
 -- ---------------------------------------------------------------------------
 -- P2-03b: the cover of the vehicle of a DELIVERED load is NOT re-checked -
@@ -177,33 +245,81 @@ select tap.is_true($sql$
   'P2-03b: the cover of the vehicle of a delivered load is not re-checked (the new cover is stored)');
 
 -- ---------------------------------------------------------------------------
--- P2-03c: the value of a CANCELLED load is NOT re-checked - the raise is stored
+-- P2-03c: the value of a CANCELLED load is NOT re-checked by the policy of
+--          today - but the LOAD is LOCKED
+--
+--          changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
 --
 --          REVERSED in the review round 1 (Dennis, M1) - see P2-03a.
+--
+--          A cancelled load is finished history, exactly like a delivered one:
+--          the other roles are REFUSED by the lock and the value stays as it
+--          was.  Management may edit it with a written reason - and then the
+--          GIT check of the delivery date (the snapshot) runs: a raise above
+--          the cover of the delivery date is refused there (the cover of the
+--          vehicle of the leg of this load is 500000 and the new value is
+--          600000, and there is no override for that leg).
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
   declare
     v_err text;
+    v_val numeric;
   begin
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set load_value_zar = 600000.00 where id = ''10000000-0000-4000-8000-000000000032''');
 
-    if v_err is not null then
-      raise exception 'the raise of the value of the cancelled load was refused: %', v_err;
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000032';
+
+    if v_val is distinct from 1000.00 then
+      raise exception 'the raise of the value of the cancelled load was stored (the value is % now)', v_val;
     end if;
   end $$;
 
-  select (select load_value_zar
-            from public.loads
-           where id = '10000000-0000-4000-8000-000000000032') = 600000.00;$sql$,
-  'P2-03c: the value of a cancelled load is not re-checked (the raise above the cover is stored)');
+  select true;$sql$,
+  'P2-03c: the value of a cancelled load is not raised by operations (the cancelled lock refuses it)');
+
+select tap.is_true($sql$
+  do $$
+  declare
+    v_err text;
+    v_val numeric;
+  begin
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000004',
+      'update public.loads
+          set load_value_zar = 600000.00,
+              edit_reason = ''Raised the cargo value after the cancellation''
+        where id = ''10000000-0000-4000-8000-000000000032''');
+
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000032';
+
+    if v_val is distinct from 1000.00 then
+      raise exception 'the raise of the value of the cancelled load was stored (the value is % now)', v_val;
+    end if;
+    if v_err is null or v_err not ilike '%GIT%' then
+      raise exception 'the raise of management was not refused by the GIT check: %', coalesce(v_err, 'no error');
+    end if;
+  end $$;
+
+  select true;$sql$,
+  'P2-03c2: the value of a cancelled load is not raised by management either (the GIT check of the delivery date refuses it)');
 
 -- ---------------------------------------------------------------------------
 -- P2-03d: the cover of the vehicle of a CANCELLED load is NOT re-checked -
 --          the new cover is stored
 --
 --          REVERSED in the review round 1 (Dennis, M1) - see P2-03a.
+--
+--          changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+--
+--          The decision does not change this one: the leg of a cancelled load
+--          is CLOSED now (the cancel closes the open legs of the load), and a
+--          closed leg is not re-checked - so the renewal of the cover is still
+--          STORED.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -277,8 +393,9 @@ select tap.is_true($sql$
 -- ===========================================================================
 -- P2-05: a load with no legs may not be delivered
 --
--- The leg count is checked on the way to `active` only - a draft load with no
--- leg at all may be delivered.
+-- The leg count is checked on the way to `active` AND on the way to
+-- `delivered` (the rule of the review round 3) - a load with no leg at all
+-- may NOT be delivered.
 --
 -- The rows of this section:
 --   10000000-...-000000000051  a draft LC with no leg
@@ -299,7 +416,8 @@ select tap.lives($sql$
           1000.00, 't11 p2 05 lc one leg');
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('20000000-0000-4000-8000-000000000053', '10000000-0000-4000-8000-000000000053', 1,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10);$sql$,
+          'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+          current_date + 10);$sql$,
   'setup (P2-05): created the two loads without a leg and the load with one leg');
 
 -- ---------------------------------------------------------------------------
@@ -837,28 +955,67 @@ select tap.throws($sql$
 -- ---------------------------------------------------------------------------
 -- P2-11c: every approved status is accepted
 --
---          This one PASSES today: it is the coverage of the rule that the fix
---          has to keep (the fix may not refuse one of the four statuses).
+--          REVIEW ROUND 2 (must-fix N1 of Dennis): the status of a leg
+--          belongs to the SERVER on the INSERT as well - a leg may not be
+--          BORN 'delivered' or 'cancelled' (an application client may never
+--          write the closed statuses of a leg, and the snapshot is taken by
+--          the server at the close).  The two OPEN statuses are still
+--          accepted and the two CLOSED ones are refused and are NOT stored -
+--          the coverage of that refusal is P3R2-1a and P3R2-1c of the review
+--          round 2.
 -- ---------------------------------------------------------------------------
-select tap.is_count($sql$
-  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
-  values ('20000000-0000-4000-8000-000000000103', '10000000-0000-4000-8000-000000000101', 3,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'planned'),
-         ('20000000-0000-4000-8000-000000000104', '10000000-0000-4000-8000-000000000101', 4,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'active'),
-         ('20000000-0000-4000-8000-000000000105', '10000000-0000-4000-8000-000000000101', 5,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'delivered'),
-         ('20000000-0000-4000-8000-000000000106', '10000000-0000-4000-8000-000000000101', 6,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'cancelled');
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_n   bigint;
+  begin
+    -- the two OPEN statuses are accepted
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+    values ('20000000-0000-4000-8000-000000000103', '10000000-0000-4000-8000-000000000101', 3,
+            'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'planned'),
+           ('20000000-0000-4000-8000-000000000104', '10000000-0000-4000-8000-000000000101', 4,
+            'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'active');
 
-  select count(*)
-    from public.legs
-   where id in ('20000000-0000-4000-8000-000000000103',
-                '20000000-0000-4000-8000-000000000104',
-                '20000000-0000-4000-8000-000000000105',
-                '20000000-0000-4000-8000-000000000106');$sql$,
-  4,
-  'P2-11c: every approved leg status is accepted (planned, active, delivered, cancelled)');
+    select count(*) into v_n
+      from public.legs
+     where id in ('20000000-0000-4000-8000-000000000103',
+                  '20000000-0000-4000-8000-000000000104');
+    if v_n <> 2 then
+      raise exception 'FAILED: the two OPEN leg statuses were not accepted (% rows)', v_n;
+    end if;
+
+    -- a leg may not be BORN delivered
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
+      'insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+       values (''20000000-0000-4000-8000-000000000105'', ''10000000-0000-4000-8000-000000000101'', 5,
+               ''b0000000-0000-4000-8000-000000000001'', null, current_date + 10, ''delivered'')');
+    if v_err is null then
+      raise exception 'FAILED: a leg was born delivered without an error';
+    end if;
+
+    -- a leg may not be BORN cancelled
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
+      'insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+       values (''20000000-0000-4000-8000-000000000106'', ''10000000-0000-4000-8000-000000000101'', 6,
+               ''b0000000-0000-4000-8000-000000000001'', null, current_date + 10, ''cancelled'')');
+    if v_err is null then
+      raise exception 'FAILED: a leg was born cancelled without an error';
+    end if;
+
+    -- and neither of them is stored
+    select count(*) into v_n
+      from public.legs
+     where id in ('20000000-0000-4000-8000-000000000105',
+                   '20000000-0000-4000-8000-000000000106');
+    if v_n <> 0 then
+      raise exception 'FAILED: % leg(s) were born closed', v_n;
+    end if;
+
+    raise exception 'refused: %', v_err;
+  end $$;$sql$,
+  'refused',
+  'P2-11c: the two OPEN leg statuses are accepted and a leg may not be BORN closed (N1)');
 
 -- ===========================================================================
 -- P2-13: the margin view runs with the rights of the caller

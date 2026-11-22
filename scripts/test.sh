@@ -3,7 +3,10 @@
 # scripts/test.sh - PR1 database test runner
 #
 #   1. drops and recreates the database `tms_test`
-#   2. applies the LOCAL ONLY supabase stub (supabase/local/00_supabase_stub.sql)
+#   2. applies the LOCAL ONLY supabase stubs
+#      (supabase/local/00_supabase_stub.sql and, since PR3,
+#       supabase/local/01_storage_stub.sql - the storage schema of the
+#       platform NEVER comes from a migration)
 #   3. applies every migration in supabase/migrations/*.sql in filename order
 #   4. runs every tests/[0-9]*.sql file (each file runs in its own transaction)
 #   5. runs tests/concurrency.sh
@@ -51,6 +54,15 @@ fi
 echo
 echo "-- applying supabase/local/00_supabase_stub.sql"
 "${PSQL[@]}" -d "$PGDATABASE" -f supabase/local/00_supabase_stub.sql
+
+# --- 2b. local only storage stub -------------------------------------------
+#
+# Plain PostgreSQL has no storage schema.  The stub is LOCAL ONLY and it is
+# applied here, BEFORE the migrations - a migration that creates the storage
+# schema would be wrong on a real Supabase project.
+echo
+echo "-- applying supabase/local/01_storage_stub.sql"
+"${PSQL[@]}" -d "$PGDATABASE" -f supabase/local/01_storage_stub.sql
 
 # --- 3. migrations ----------------------------------------------------------
 echo
@@ -114,6 +126,31 @@ fi
 total_planned=$((total_planned + cplan))
 total_ok=$((total_ok + cok))
 total_failed=$((total_failed + cnok + cmissing))
+
+# --- 6 - the UPGRADE test ----------------------------------------------------
+#
+# The upgrade test builds its OWN scratch database (tms_upgrade_r1), applies
+# the nine PR1/PR2 migrations, the seed and a load that was delivered before
+# PR3, and only then the migrations of PR3.  It drops its own database at the
+# end and never touches the database of the runner.
+echo
+# the number of expected result lines is declared in tests/upgrade.sh
+uplan="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$REPO_ROOT/tests/upgrade.sh" \
+         | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\).*/\1/p')"
+[ -n "$uplan" ] || uplan=1
+echo "-- running tests/upgrade.sh (planned $uplan)"
+uout="$(bash tests/upgrade.sh 2>&1)"
+printf '%s\n' "$uout"
+uok="$(printf '%s\n' "$uout" | grep -c '^ok ' || true)"
+unok="$(printf '%s\n' "$uout" | grep -c '^not ok ' || true)"
+ugot=$((uok + unok))
+umissing=0
+if [ "$ugot" -lt "$uplan" ]; then
+  umissing=$((uplan - ugot))
+fi
+total_planned=$((total_planned + uplan))
+total_ok=$((total_ok + uok))
+total_failed=$((total_failed + unok + umissing))
 
 # --- summary ----------------------------------------------------------------
 echo

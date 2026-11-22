@@ -209,9 +209,12 @@ and is used for BOTH the legs and the loads. When Herman answers the question ab
 of change. The cancelled loads keep today's behaviour until then.
 
 **Closing a load closes its legs.** Moving a load to `delivered` sets ALL of its legs to `delivered` in the same
-statement, and it snapshots onto every leg the GIT policy, the cover and the expiry of the vehicle of that leg.
-From that moment the load row and all of its legs are locked, and NO new leg can be added to that load - by ANY
-role, Management included. (Tommy's reading of "no new legs" - flagged for Herman.)
+statement - EVERY open leg, also the leg that has no vehicle - and it snapshots onto every leg the GIT policy, the
+cover and the expiry of the vehicle of that leg (an EMPTY snapshot when the leg has no vehicle). From that moment
+the load row and all of its legs are locked, and NO new leg can be added to that load - by ANY role, Management
+included. (Tommy's reading of "no new legs" - flagged for Herman.)  The close uses NO session flag: the lock of
+the leg allows the step that closes the load (a leg that is open may become delivered) and refuses everything
+else, so a client can not switch the lock off.
 
 **The one exception, and the one switch.** Management may edit the fields of a delivered leg or a delivered load
 - but only while the switch is on. The switch is a row in `private.app_settings`
@@ -220,11 +223,13 @@ grants, so no role of the application can read it or change it - only postgres c
 an UPDATE of that row, not a schema change. A missing row means false: the switch fails closed.
 
 **The written reason.** A Management edit of a delivered row has to set the new write-only column `edit_reason`
-in the same statement, and the reason has to be real: at least one letter or digit after the whitespace and the
-invisible characters are removed. `null`, `''`, a blank and an invisible-only reason are all refused. The guard
-writes an audit row with the action `delivered_edit` - the actor, the actor role, the table, the record id, the
-old and the new values and the reason - and then stores `edit_reason` as NULL, so every edit needs a fresh reason.
-On a row that is not delivered, `edit_reason` is ignored and stored NULL.
+in the same statement, and the reason has to be real: the rule of the override of the GIT check - at least TEN
+visible characters (the whitespace and the invisible characters do not count) and at least one letter or digit.
+`null`, `''`, a blank, an invisible-only reason and a one letter reason are all refused. The guard writes an
+audit row with the action `delivered_edit` - the actor, the actor role, the table, the record id, the old and
+the new values and the reason - and then stores `edit_reason` as NULL. The column is stored NULL on EVERY write
+of the loads and the legs - whether or not a reason was consumed - so a reason left behind by an earlier write
+can never be the reason of a later edit.
 
 **The GIT check still runs, against the day of the delivery.** A Management edit that changes the cargo value
 (`loads.load_value_zar`), the vehicle or the delivery date of a delivered leg runs the full GIT check - but
@@ -236,6 +241,13 @@ value edit checks every leg of the load on its own, and the override of one leg 
 the load nor a leg of another load of the same transporter (`P3-06y`). If the vehicle is changed, the database has
 no policy history, so the CURRENT policy of the new vehicle is judged against the delivery date - flagged for
 Dennis.
+
+**The snapshot belongs to the server.** The three `git_snapshot_*` columns of a leg are written by the database
+only: no client, no role and no reason may write them - a change is refused. The server takes the snapshot when
+the leg is closed and it RE-TAKES it when Management swaps the truck of a delivered leg, from the policy of the
+NEW truck (judged at the delivery date). A leg WITHOUT a snapshot carries NO cover: the GIT check fails closed and
+the edit is refused unless that leg has its own override. The expiry of the snapshot is judged against the
+DELIVERY DATE - the policy of today is never the test of a delivery that already happened.
 
 **The cargo value is not exempted.** The GIT check uses `loads.load_value_zar` - the cargo value of the load, the
 only money column of the loads and the legs. The customer rate and the transporter cost live in `leg_financials`
@@ -410,10 +422,13 @@ RESULT: PASS
 
 ## Status
 
-**The migrations are built and pushed.** The four new migrations of PR3 are in `supabase/migrations/`:
-`20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`
-and `20261122100300_delivered_lock.sql`.  The suite is GREEN: `planned=738 passed=738 failed=0` (see
-`## Test runs`), after the fixes of the owner review.
+**The migrations are built and pushed.** The five new migrations of PR3 are in `supabase/migrations/`:
+`20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`,
+`20261122100300_delivered_lock.sql` and `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis).
+The suite is GREEN: `planned=800 passed=800 failed=0` (see `## Test runs` and the review round 1 section) - with
+ONE OPEN item: the closure race `P3R1-C1` finds an intermittent DEADLOCK between the close of a load and an
+operations edit of its leg (the lock order is inverted).  The finding is written up in the review round 1
+section; the assertion was not weakened and the lock order was not changed in this round.
 
 **The migrations are applied to the Supabase build project only after the merge and the check of Dennis on
 `main`** - not before.  The Storage rules of PR3 can not be proved locally: the local stub imitates the tables,
@@ -422,3 +437,122 @@ ACLs, so the behaviour of those rules has to be verified on the build project af
 
 The PR is marked ready for the review: the owner review of Tommy (rule 15s) has been applied and the suite is
 green.  It is NOT merged - the merge is the decision of Dennis and Herman.
+
+## Review round 1 (Dennis, head 77647925)
+
+**The verdict of Dennis was FAIL with nine must-fixes.** All nine are fixed in ONE new migration -
+`supabase/migrations/20261122100400_pr3_review_r1.sql` - and the tests of the round are in
+`tests/20_pr3_review_r1.sql` (51 assertions), `tests/concurrency.sh` (three closure races) and
+`tests/upgrade.sh` (the upgrade test, 8 assertions).  The nine old migrations of PR1 and PR2 are NOT touched.
+
+**The commits of this round**
+
+| commit | what |
+|---|---|
+| `c4d87cd` | the failing tests of the round: the nine must-fixes, the should-fixes S1, S2, S3 and S5, the three closure races and the upgrade test (the run against the old schema is RED: `planned=800 passed=755 failed=45`) |
+| `c36e755` | the fixes: the new migration, the README and the run against the fixes (`planned=800 passed=800 failed=0`) |
+
+**Before and after (15r)**
+
+```
+before the fixes (the new tests against the old schema):
+SUMMARY: planned=800 passed=755 failed=45
+
+after the fixes:
+SUMMARY: planned=800 passed=800 failed=0
+RESULT: PASS
+```
+
+All 738 assertions of the old suite pass in BOTH runs - the 45 red assertions of the "before" run are the new
+ones of this round (and the 17 of the new ones that already held).
+
+**The nine must-fixes**
+
+| # | Finding | Root cause | Fix | Test(s) | Result |
+|---|---|---|---|---|---|
+| 1 | the leg lock trusts the client settable GUC `tms.delivering` | the flag was read by the lock of the leg, so any SQL session could switch the lock off | the flag is used NOWHERE: the close moves the legs from open to delivered (which the lock allows) and the lock refuses everything else on its own | `P3R1-1a` .. `P3R1-1d` | green |
+| 2 | a stale `edit_reason` counts as the reason of a later edit | `edit_reason` is a stored column, so a value left by an earlier write was still there | the column is stored NULL on EVERY insert and EVERY update of the loads and the legs | `P3R1-2a` .. `P3R1-2e` | green |
+| 3 | the close does not close a leg without a vehicle, the upgrade has no backfill and a NULL snapshot fails open | `loads_close_legs` inner joined the transporter vehicles, there was no backfill for the loads delivered before PR3 and a NULL cover was skipped | the close delivers EVERY open leg (a left join: an EMPTY snapshot when there is no vehicle), the migration backfills the legs of the loads that were delivered before PR3 and a NULL snapshot is NO COVER (the edit is refused unless that leg has its own override) | `P3R1-3a` .. `P3R1-3e`, the upgrade test (8 assertions) | green |
+| 4 | the three `git_snapshot_*` columns are ordinary writable columns and are not re-taken on a swap | the columns were writable and the close wrote them from the OLD truck | the columns belong to the SERVER (a client may never write them - any change is refused) and the server re-takes the snapshot on a Management swap from the NEW truck | `P3R1-4a` .. `P3R1-4i` | green |
+| 5 | a delivery date edit is not checked against the expiry of the snapshot | `p_delivery_date_changed` was never used | the expiry of the snapshot is judged against the DELIVERY DATE (a date beyond the expiry of the snapshot is refused) | `P3R1-5a`, `P3R1-5b` | green |
+| 6 | the check of a delivered leg compares the expiry of the policy with `current_date` | the policy of today was the test of a delivery that already happened | the expiry is judged against the DELIVERY DATE only (a swap onto a truck whose policy covered the delivery date and has expired since is stored and audited) | `P3R1-6a`, `P3R1-6b` | green |
+| 7 | finance can change the new transporter columns | `transporters_guard` listed only the columns that existed when it was written | finance may change NOTHING but the two payment schedule confirmation fields - the whitelist is the whole row, so a column of the future is refused as well | `P3R1-7a` .. `P3R1-7e` | green |
+| 8 | a driver or a truck may be moved to another transporter while a compliance document references it | the move was not checked against the compliance documents | the move is REFUSED while a document references the driver or the truck (the documents are the evidence of one transporter); a move without documents is still allowed | `P3R1-8a` .. `P3R1-8f` | green |
+| 9 | the blank payment schedule rule only trims the spaces | the rule used `btrim()`, which strips the spaces only | the rule uses the same VISIBLE characters test as the reasons: the whitespace (a tab, a newline, U+0085, NBSP, ...) and the invisible characters (U+200B, U+FEFF, U+2060, U+180E, U+200C, U+200D, U+00AD) do not count and a letter or a digit has to be left.  The NULL schedule keeps the behaviour of PR1 | `P3R1-9a` .. `P3R1-9d` | green |
+
+**The should-fixes of this round**
+
+| # | Finding | Root cause | Fix | Test(s) | Result |
+|---|---|---|---|---|---|
+| S1 | the `bucket_id` of a compliance document may be changed | the ownership trigger froze the object, the transporter, the vehicle and the driver - not the bucket | the bucket is frozen as well | `P3R1-S1a`, `P3R1-S1b` | green |
+| S2 | a one letter reason is a reason | the reason of a management edit was checked with `[[:alnum:]]` only | the reason uses the override reason rule: at least ten visible characters and a letter or a digit | `P3R1-S2a`, `P3R1-S2b` | green |
+| S3 | `app_users.created_at` is backdatable by management | the table had no row trigger for the creation time | the creation time belongs to the server: it is stamped on the insert and frozen after it | `P3R1-S3a` .. `P3R1-S3c` | green |
+| S4 | the bucket insert left a pre-existing public bucket public | `on conflict (id) do nothing` kept the old row | the insert sets `public = false` on a bucket that is already there | the upgrade test (assertion 7) | green |
+| S5 | `customers.name` has no nonblank check | the table had no check on the name | the name has to hold a letter or a digit | `P3R1-S5a`, `P3R1-S5b` | green |
+| S6 | the plan says "upload first", but the policy needs the document row first | the text of the plan was wrong | the app inserts the `compliance_documents` row FIRST and uploads afterwards.  The snapshot is taken at the CLOSE of the load from the policy of that moment - fine as long as the loads close promptly; the policy history (`git_policy_start`) comes later | the text of this description | done |
+
+**The closure races (Dennis 15p) - `tests/concurrency.sh`**
+
+| race | what it races | result |
+|---|---|---|
+| `P3R1-C1` | the close of a load against an operations edit of its leg | **OPEN - a DEADLOCK** (see below) |
+| `P3R1-C2` | the close of a load against a raise of the cargo value | green (the raise is refused, the load ends delivered with the old value) |
+| `P3R1-C3` | the close of a load against a cut of the cover of the truck | green (the cut changes no row, the load ends delivered with the old cover) |
+
+**`P3R1-C1` is a NEW finding of this round and it is OPEN.** The close of a load and an operations edit of one
+of its legs can DEADLOCK: the lock order is inverted.  The close takes the LOAD row (FOR UPDATE) and then the
+leg row (the AFTER trigger of the load delivers the legs); the edit takes the LEG row (the UPDATE of the leg)
+and then the LOAD row (`private.git_lock_leg` inside `private.legs_guard`).  PostgreSQL aborts one of the two
+sessions with `deadlock detected`; when the close is the victim, the load stays `active` and the leg stays
+`planned` - the stored state is consistent (nothing is half delivered) but the CLOSE IS LOST.  The race is
+intermittent: over 12 independent trials 7 ended green and 5 ended with a deadlock, so the suite is green in
+most runs and red in some - the run of the proof above happened to be one of the green ones.  The assertion was
+NOT weakened: it still asks for the delivered load AND the delivered leg.  The fix belongs to the lock order
+(the load before the leg, in BOTH paths) and is flagged for the round 2 - Tommy did not change the lock order
+in this round, because the change touches the lock of the legs of PR1 and the races of PR2 and it needs its own
+review.
+
+**The upgrade test (Dennis 15p) - `tests/upgrade.sh`.** A separate scratch database (`tms_upgrade_r1`, dropped
+at the end, the database of the runner is never touched): the nine migrations of PR1 and PR2, the seed, a load
+that was delivered before PR3 with two legs (one of them without a vehicle) and a PUBLIC bucket of the same name
+- and only then the migrations of PR3.  The eight assertions: the migrations apply, the backfill delivers the
+legs of the load that was delivered before PR3, the backfill takes the snapshot of the vehicle, the leg without a
+vehicle keeps an EMPTY snapshot, the backfilled leg is LOCKED for operations, the load is still delivered, the
+pre-existing public bucket is private and the upgrade leaves the load and its legs consistent.
+
+**Skipped in this round (with the reason)**
+
+* the scope of an override after a swap - Herman has to confirm whether an override of a leg carries a later
+  swap onto a truck without a policy;
+* Hermes reads the new customer columns (VAT, address, registration) - Herman has to confirm;
+* the refusal of a NULL payment schedule - confirming a NULL schedule approves nothing, so Tommy would refuse
+  it as well, but Herman decides;
+* the lock of a cancelled load (`private.locked_statuses()` is `delivered` only) - Herman;
+* `git_policy_start` and the policy history - a later PR (a policy that started after the delivery date is
+  accepted today, because there is no start date);
+* the real Supabase Storage checks (the owner of `storage.objects` and `storage.buckets`, the effect of the
+  REVOKEs on the real project, the policies of the platform, an upload, a read, an update and a delete per role)
+  - after the merge, read only, with Herman's OK.
+
+**The text of D7 that this round changed** - the delivered lock section above: no session flag (the close moves
+the legs from open to delivered and the lock allows that on its own), the reason is needed for EVERY edit and is
+stored NULL on every write (a reason of an earlier write can never be the reason of a later edit), the snapshot
+is owned by the server and is re-taken on a truck swap, a leg without a snapshot is NO COVER (the check fails
+closed) and the expiry is judged against the DELIVERY DATE and never against today, and a driver or a truck
+that a compliance document references may not be moved to another transporter.
+
+**The counts** - the suite has 800 assertions now: the 738 of the old suite, the 51 of
+`tests/20_pr3_review_r1.sql`, the 8 of `tests/upgrade.sh` and the 3 closure races of `tests/concurrency.sh`.
+
+**The proof (15r), after the last code commit**
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+c36e755784f1d6a1b113c0b653e2564e231a8a0f
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+
+SUMMARY: planned=800 passed=800 failed=0
+RESULT: PASS
+```

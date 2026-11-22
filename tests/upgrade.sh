@@ -119,6 +119,10 @@ R7_LEGACY_LOAD2_ID='10000000-0000-4000-8000-0000000000f2'
 R7_LEGACY_LEG2_ID='20000000-0000-4000-8000-0000000000f2'
 R7_BLANK_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f1'
 
+# the fixture of the REVIEW ROUND 8 (P3R8-U*): a main-era truck whose policy
+# number is a HANGUL FILLER (U+3164)
+R8_FILLER_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f2'
+
 # the fixture of the CANCELLED lock (Herman, 22 Nov 12:56 SAST): a load that
 # was cancelled BEFORE PR3 with an open leg that has no vehicle
 CANCELLED_VEHICLE_ID='f0000000-0000-4000-8000-0000000000e2'
@@ -234,7 +238,8 @@ NAMES=(
   'the plain cancel of a main-era load with a delivered truckless leg works after the upgrade',
   'the notes edit of a main-era load with a delivered truckless leg works after the upgrade',
   'the raise of a main-era load with a delivered truckless leg is refused after the upgrade',
-  'the blank policy number of a main-era truck is stored as missing after the upgrade'
+  'the blank policy number of a main-era truck is stored as missing after the upgrade',
+  'the filler policy number of a main-era truck is stored as missing after the upgrade'
 )
 
 # the number of the result lines this file prints
@@ -564,6 +569,16 @@ insert into public.transporter_vehicles
   (id, transporter_id, registration, git_policy_number, git_insurer,
    git_cover_limit_zar, git_expiry, driver_licence_expiry)
 values ('${R7_BLANK_VEHICLE_ID}', '${TRANSPORTER_ID}', 'TEST-UPG-12', '   ',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+-- the fixture of the REVIEW ROUND 8 (P3R8-U*): a main-era truck whose policy
+-- number is a HANGUL FILLER (U+3164) - a character that is not whitespace
+-- and not invisible, so it survived the cleanup of the round 7
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${R8_FILLER_VEHICLE_ID}', '${TRANSPORTER_ID}', 'TEST-UPG-13', U&'\3164',
         'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
 on conflict (id) do nothing;
 
@@ -1582,6 +1597,23 @@ if [ "$r7_blank" = "1" ]; then
   result_ok 36
 else
   result_not_ok 36 "the blank policy number of the main-era truck is still stored as it was (${r7_blank:-0}/1 stored as NULL)"
+fi
+
+# ---------------------------------------------------------------------------
+# 37 - THE UPGRADE OF THE REVIEW ROUND 8 (P3R8-U*)
+#
+# A main-era truck whose policy number is a HANGUL FILLER (U+3164): a
+# character that is neither whitespace nor invisible, so it survived the
+# cleanup of the round 7.  A policy number that holds no ASCII letter and no
+# ASCII digit is no policy number at all: it is stored as MISSING.
+# ---------------------------------------------------------------------------
+r8_filler="$(query "select count(*) from public.transporter_vehicles
+                       where id = '${R8_FILLER_VEHICLE_ID}'
+                         and git_policy_number is null;")"
+if [ "$r8_filler" = "1" ]; then
+  result_ok 37
+else
+  result_not_ok 37 "the filler policy number of the main-era truck is still stored as it was (${r8_filler:-0}/1 stored as NULL)"
 fi
 
 # ---------------------------------------------------------------------------

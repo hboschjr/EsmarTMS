@@ -322,3 +322,24 @@ begin
   return 'logged out';
 end
 $$;
+
+-- ---------------------------------------------------------------------------
+-- the EXECUTE of the toolkit
+--
+-- The migration of item 8 (`supabase/migrations/20261122090200_security_hardening.sql`)
+-- revokes the GLOBAL default EXECUTE-to-PUBLIC for the functions that are
+-- created LATER by the migration role (postgres): a schema wide default
+-- privilege MERGES with the built in default of the object type, so only the
+-- global entry can take the PUBLIC EXECUTE of a new function away.
+--
+-- The functions of this toolkit are created later than that migration, so they
+-- get NO PUBLIC EXECUTE - and the roles of the application call them.  The
+-- toolkit therefore grants the EXECUTE to itself explicitly, HERE, in the LOCAL
+-- test helpers - a migration has no business creating the schema of the test
+-- toolkit or making its functions executable by anon.
+--
+-- This grant covers the functions that exist at this moment.  A test file that
+-- creates a function in the schema tap AFTER this file has to repeat the
+-- grant right after the creation.
+-- ---------------------------------------------------------------------------
+grant execute on all functions in schema tap to anon, authenticated, public;

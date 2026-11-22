@@ -1,4 +1,4 @@
--- plan: 9
+-- plan: 14
 -- tests/10_single_use_guard.sql
 --
 -- PR1 REVIEW ROUND 4 (Dennis, must-fix K-MF3) - the single-use guard of the
@@ -77,6 +77,12 @@ begin
   return v_err;
 end
 $$;
+
+-- The migration of item 8 revokes the GLOBAL default EXECUTE-to-PUBLIC for the
+-- functions that are created LATER by postgres, so the function above has no
+-- PUBLIC EXECUTE - the toolkit grants it to itself explicitly (see the end of
+-- tests/helpers.sql).
+grant execute on all functions in schema tap to anon, authenticated, public;
 
 -- ---------------------------------------------------------------------------
 -- setup (R4): management user 1 raises the two requests
@@ -446,5 +452,108 @@ select tap.throws($sql$
   end $$;$sql$,
   'the single-use guard held',
   'R4-A4c: no role may DELETE on private.approval_consumption_writes');
+
+-- ---------------------------------------------------------------------------
+-- PR2 (the plan of Kimi K3.1 Pro, rule 15o) - item 2: the coverage of the
+-- CLEARING of the consumption
+--
+-- R4-A2 proves that no role may SET the consumption fields of an approved
+-- request - but it never proves that the consumption may not be CLEARED once
+-- the final step has consumed the request.  A consumed request that is
+-- cleared is a request that may carry a second approval: the single use
+-- guard has to refuse that as well.
+--
+-- This is the MISSING COVERAGE of the guard, not a finding: the guard already
+-- works, so P2-02a and P2-02b PASS on the schema of `55eeca6`.
+--
+-- The rows of this section:
+--   d5000000-...-000000000001  the transporter of the approval
+--   d5000000-...-000000000002  the approval request of that transporter
+-- ---------------------------------------------------------------------------
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management 1
+
+select tap.lives($sql$
+  insert into public.transporters (id, name)
+  values ('d5000000-0000-4000-8000-000000000001', 'P2-02 Transporter');
+  insert into public.approval_requests (id, operation, target_id)
+  values ('d5000000-0000-4000-8000-000000000002', 'transporter_approval',
+          'd5000000-0000-4000-8000-000000000001');$sql$,
+  'setup (P2-02): management user 1 raised the transporter and the approval request');
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000005'); end $$;  -- management 2
+
+select tap.is_count($sql$
+  update public.approval_requests
+     set status = 'approved'
+   where id = 'd5000000-0000-4000-8000-000000000002';
+
+  select count(*)
+    from public.approval_requests
+   where id = 'd5000000-0000-4000-8000-000000000002'
+     and status = 'approved';$sql$,
+  1,
+  'setup (P2-02): management user 2 approved the approval request');
+
+-- the final step: management user 2 approves the transporter and the request
+-- is consumed in the same transaction
+select tap.is_count($sql$
+  update public.transporters
+     set status = 'approved'
+   where id = 'd5000000-0000-4000-8000-000000000001';
+
+  select count(*)
+    from public.transporters
+   where id = 'd5000000-0000-4000-8000-000000000001'
+     and status = 'approved'
+     and approved_by = 'a0000000-0000-4000-8000-000000000005';$sql$,
+  1,
+  'setup (P2-02): management user 2 approved the transporter');
+
+-- ---------------------------------------------------------------------------
+-- P2-02a: the final step consumed the request
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  select (select consumed_at from public.approval_requests
+           where id = 'd5000000-0000-4000-8000-000000000002') is not null
+     and (select consumed_by from public.approval_requests
+           where id = 'd5000000-0000-4000-8000-000000000002') = 'a0000000-0000-4000-8000-000000000005';$sql$,
+  'P2-02a: the final step consumes the approval request');
+
+-- ---------------------------------------------------------------------------
+-- P2-02b: the consumption may not be cleared - the request has to stay
+--          consumed, so that it may never carry a second approval
+-- ---------------------------------------------------------------------------
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_cat timestamptz;
+    v_cby uuid;
+  begin
+    -- the decider of the request tries to clear the consumption
+    v_err := tap.r4_run('a0000000-0000-4000-8000-000000000005',
+      'update public.approval_requests set consumed_at = null, consumed_by = null where id = ''d5000000-0000-4000-8000-000000000002''');
+
+    -- the row is read back as postgres: the RLS of the caller may not hide it
+    -- from the assertion
+    perform set_config('role', 'postgres', true);
+    select consumed_at, consumed_by into v_cat, v_cby
+      from public.approval_requests
+     where id = 'd5000000-0000-4000-8000-000000000002';
+
+    if v_err is null then
+      raise exception 'the consumption was cleared without an error';
+    end if;
+
+    if v_cat is null or v_cby is null then
+      raise exception 'the consumption was cleared anyway (consumed_at=%, consumed_by=%)',
+        coalesce(v_cat::text, 'null'), coalesce(v_cby::text, 'null');
+    end if;
+
+    raise exception 'the single-use guard held: %', v_err;
+  end $$;$sql$,
+  'the single-use guard held',
+  'P2-02b: the consumption of an approval request may not be cleared');
 
 rollback;

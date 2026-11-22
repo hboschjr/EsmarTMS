@@ -1,4 +1,4 @@
--- plan: 45
+-- plan: 51
 -- tests/08_git.sql
 --
 -- The GIT (goods in transit) hard block: the database fails closed.
@@ -1161,5 +1161,103 @@ select tap.throws($sql$
   end $$;$sql$,
   'the reason was refused',
   'R4-B2: a GIT override reason of 10 x U+0085 (NEXT LINE) alone is refused - it holds no letter and no digit, so the alnum rule of round 3 refuses it already');
+
+-- ---------------------------------------------------------------------------
+-- PR2 (the plan of Kimi K3.1 Pro, rule 15o) - item 1: the invisible characters
+-- do not count toward the length of the reason of a GIT override
+--
+-- The check of the length strips the whitespace characters of an explicit
+-- list, but the INVISIBLE characters that are no whitespace at all are not on
+-- that list: U+00AD (SOFT HYPHEN), U+180E (MONGOLIAN VOWEL SEPARATOR),
+-- U+200C (ZERO WIDTH NON-JOINER), U+200D (ZERO WIDTH JOINER) and U+2060
+-- (WORD JOINER).  Ten of them plus one letter were 11 characters for the
+-- check, so the reason passed although only ONE character of it is a reason.
+--
+-- Every P2-01* assertion below is RED on the schema of `55eeca6`.
+-- P2-01f is the positive control: a reason of ten REAL characters stays
+-- accepted - it PASSES today.
+-- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- tap.p2_01_refused(p_char text, p_name text) - one invisible character
+--
+-- The helper tries the reason (ten of the character plus one letter) as the
+-- management user that is logged in, and it looks at the STORED value: the
+-- reason has to be refused and it may not be there anyway.
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.logout(); end $$;   -- the helper is created as postgres
+
+create or replace function tap.p2_01_refused(p_char text, p_name text) returns text
+language plpgsql
+as $$
+declare
+  v_err   text;
+  v_count bigint;
+begin
+  begin
+    insert into public.git_overrides (leg_id, reason)
+    values ('e9000000-0000-4000-8000-000000000032',
+            repeat(p_char, 10) || 'a');
+  exception when others then
+    -- only the rule of the reason may refuse the write
+    if sqlerrm ilike '%reason%' or sqlerrm ilike '%check constraint%' then
+      v_err := sqlerrm;
+    else
+      return 'not ok - ' || p_name || ' [the reason was refused with another error: ' || sqlerrm || ']';
+    end if;
+  end;
+
+  -- the override must not be there
+  select count(*) into v_count
+    from public.git_overrides
+   where leg_id = 'e9000000-0000-4000-8000-000000000032'
+     and reason = repeat(p_char, 10) || 'a';
+
+  if v_count <> 0 then
+    return 'not ok - ' || p_name || ' [the reason was accepted: ' || v_count || ' row(s)]';
+  end if;
+
+  return 'ok - ' || p_name;
+end
+$$;
+
+-- The migration of item 8 revokes the GLOBAL default EXECUTE-to-PUBLIC for the
+-- functions that are created LATER by postgres, so the function above has no
+-- PUBLIC EXECUTE - the toolkit grants it to itself explicitly (see the end of
+-- tests/helpers.sql).
+grant execute on all functions in schema tap to anon, authenticated, public;
+
+do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000004'); end $$;  -- management
+
+select tap.p2_01_refused(U&'\00AD',
+  'P2-01a: a GIT override reason of 10 x U+00AD (SOFT HYPHEN) plus one letter is refused');
+
+select tap.p2_01_refused(U&'\180E',
+  'P2-01b: a GIT override reason of 10 x U+180E (MONGOLIAN VOWEL SEPARATOR) plus one letter is refused');
+
+select tap.p2_01_refused(U&'\200C',
+  'P2-01c: a GIT override reason of 10 x U+200C (ZERO WIDTH NON-JOINER) plus one letter is refused');
+
+select tap.p2_01_refused(U&'\200D',
+  'P2-01d: a GIT override reason of 10 x U+200D (ZERO WIDTH JOINER) plus one letter is refused');
+
+select tap.p2_01_refused(U&'\2060',
+  'P2-01e: a GIT override reason of 10 x U+2060 (WORD JOINER) plus one letter is refused');
+
+-- ---------------------------------------------------------------------------
+-- P2-01f: the positive control - a reason of ten REAL characters is accepted.
+--          It PASSES today: it is the coverage of the rule that the fix has
+--          to keep.
+-- ---------------------------------------------------------------------------
+select tap.is_count($sql$
+  insert into public.git_overrides (leg_id, reason)
+  values ('e9000000-0000-4000-8000-000000000032', 'abcdefghij');
+
+  select count(*)
+    from public.git_overrides
+   where leg_id = 'e9000000-0000-4000-8000-000000000032'
+     and reason = 'abcdefghij';$sql$,
+  1,
+  'P2-01f: a GIT override reason of ten real characters is accepted (positive control)');
 
 rollback;

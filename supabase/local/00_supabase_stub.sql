@@ -32,11 +32,16 @@ $$;
 
 do $$
 begin
-  if not exists (select 1 from pg_auth_members m
-                   join pg_roles r on r.oid = m.roleid
-                   join pg_roles g on g.oid = m.member
-                  where r.rolname = 'anon' and g.rolname = 'authenticated') then
-    execute 'grant anon to authenticated';
+  -- `authenticated` is NOT a member of `anon`: a real Supabase project does
+  -- not do that, and the membership makes every privilege of anon a privilege
+  -- of authenticated - a test that proves "anon has nothing" would prove
+  -- nothing about the grants of authenticated.  The membership is revoked
+  -- when it is there, because the cluster roles survive between two runs.
+  if exists (select 1 from pg_auth_members m
+               join pg_roles r on r.oid = m.roleid
+               join pg_roles g on g.oid = m.member
+              where r.rolname = 'anon' and g.rolname = 'authenticated') then
+    execute 'revoke anon from authenticated';
   end if;
   if not exists (select 1 from pg_auth_members m
                    join pg_roles r on r.oid = m.roleid

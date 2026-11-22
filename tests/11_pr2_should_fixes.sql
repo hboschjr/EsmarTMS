@@ -9,6 +9,11 @@
 -- are marked in the comment of the assertion - they are the missing COVERAGE
 -- of a rule that already works (P2-05c, P2-08c, P2-11c, P2-15c/d/e/f).
 --
+-- REVIEW ROUND 1 (Dennis, head 911a9c3): the four assertions of P2-03 are
+-- REVERSED - the item-3 decision of PR2 is undone (the skip of a finished
+-- load is back) and the assertions of P2-03 assert the skip instead of the
+-- strict rule.  See the comment of the section.
+--
 -- The items of the plan that live in another file (because the plan says so):
 --   item  1  P2-01a ... P2-01f   tests/08_git.sql
 --   item  2  P2-02a, P2-02b       tests/10_single_use_guard.sql
@@ -77,11 +82,17 @@ grant execute on all functions in schema tap to anon, authenticated, public;
 -- ===========================================================================
 -- P2-03: the GIT re-check on a DELIVERED and on a CANCELLED load
 --
--- The GIT re-check of the load value and the GIT re-check of the vehicle both
--- skip a load whose status is `delivered` or `cancelled` - so a delivered or a
--- cancelled load may carry a value above the cover of its vehicle, and the
--- cover of its vehicle may be lowered under the value of the load.  The plan
--- says: FIX (remove the skip), not document it.
+-- PR2 removed the skip of PR1 (item 3) and the GIT of the legs of a delivered
+-- and of a cancelled load was checked as well.  Dennis's review of the head
+-- 911a9c3 called that a MUST-FIX (M1): a delivered or a cancelled load is
+-- HISTORY - it is not checked against the policy of today, and the policy of
+-- today may be renewed and may expire.  The skip of PR1 is back (the fix of
+-- the review round 1), so the four assertions below assert the opposite of
+-- what they asserted before: a finished load is NOT re-checked, and the
+-- change of the value and the change of the cover are STORED.
+--
+-- This REVERSES the item-3 decision of PR2, on the instruction of Dennis
+-- (review round 1, M1).
 --
 -- The rows of this section (created by the setup below):
 --   f1000000-...-000000000001  the vehicle of the delivered load
@@ -115,113 +126,102 @@ select tap.lives($sql$
   'setup (P2-03): created the delivered and the cancelled load with their vehicles');
 
 -- ---------------------------------------------------------------------------
--- P2-03a: raising the value of a DELIVERED load above the cover is refused
+-- P2-03a: the value of a DELIVERED load is NOT re-checked - the raise is stored
+--
+--          REVERSED in the review round 1 (Dennis, M1): the assertion used to
+--          be that the raise of the value of a delivered load above the cover
+--          of its vehicle is refused.  A delivered load is history and the
+--          policy of today does not speak about it.
 -- ---------------------------------------------------------------------------
-select tap.throws($sql$
+select tap.is_true($sql$
   do $$
   declare
     v_err text;
-    v_val numeric;
   begin
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set load_value_zar = 600000.00 where id = ''10000000-0000-4000-8000-000000000031''');
 
-    select load_value_zar into v_val
-      from public.loads
-     where id = '10000000-0000-4000-8000-000000000031';
+    if v_err is not null then
+      raise exception 'the raise of the value of the delivered load was refused: %', v_err;
+    end if;
+  end $$;
 
-    if v_err is null then
-      raise exception 'FAILED: the value of the delivered load was raised to % without an error', v_val;
-    end if;
-    if v_val is distinct from 1000.00 then
-      raise exception 'FAILED: the value of the delivered load is % now', v_val;
-    end if;
-    raise exception 'refused: %', v_err;
-  end $$;$sql$,
-  'refused',
-  'P2-03a: raising the value of a delivered load above the GIT cover is refused');
+  select (select load_value_zar
+            from public.loads
+           where id = '10000000-0000-4000-8000-000000000031') = 600000.00;$sql$,
+  'P2-03a: the value of a delivered load is not re-checked (the raise above the cover is stored)');
 
 -- ---------------------------------------------------------------------------
--- P2-03b: lowering the cover of the vehicle of a DELIVERED load is refused
---          (only administration and management may change a vehicle)
+-- P2-03b: the cover of the vehicle of a DELIVERED load is NOT re-checked -
+--          the new cover is stored
+--
+--          REVERSED in the review round 1 (Dennis, M1) - see P2-03a.
+--          Only administration and management may change a vehicle.
 -- ---------------------------------------------------------------------------
-select tap.throws($sql$
+select tap.is_true($sql$
   do $$
   declare
     v_err text;
-    v_cover numeric;
   begin
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000004',
       'update public.transporter_vehicles set git_cover_limit_zar = 100.00 where id = ''f1000000-0000-4000-8000-000000000001''');
 
-    select git_cover_limit_zar into v_cover
-      from public.transporter_vehicles
-     where id = 'f1000000-0000-4000-8000-000000000001';
+    if v_err is not null then
+      raise exception 'the change of the cover was refused: %', v_err;
+    end if;
+  end $$;
 
-    if v_err is null then
-      raise exception 'FAILED: the cover of the vehicle of the delivered load was lowered to % without an error', v_cover;
-    end if;
-    if v_cover is distinct from 500000.00 then
-      raise exception 'FAILED: the cover of the vehicle of the delivered load is % now', v_cover;
-    end if;
-    raise exception 'refused: %', v_err;
-  end $$;$sql$,
-  'refused',
-  'P2-03b: lowering the GIT cover of the vehicle of a delivered load is refused');
+  select (select git_cover_limit_zar
+            from public.transporter_vehicles
+           where id = 'f1000000-0000-4000-8000-000000000001') = 100.00;$sql$,
+  'P2-03b: the cover of the vehicle of a delivered load is not re-checked (the new cover is stored)');
 
 -- ---------------------------------------------------------------------------
--- P2-03c: raising the value of a CANCELLED load above the cover is refused
+-- P2-03c: the value of a CANCELLED load is NOT re-checked - the raise is stored
+--
+--          REVERSED in the review round 1 (Dennis, M1) - see P2-03a.
 -- ---------------------------------------------------------------------------
-select tap.throws($sql$
+select tap.is_true($sql$
   do $$
   declare
     v_err text;
-    v_val numeric;
   begin
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
       'update public.loads set load_value_zar = 600000.00 where id = ''10000000-0000-4000-8000-000000000032''');
 
-    select load_value_zar into v_val
-      from public.loads
-     where id = '10000000-0000-4000-8000-000000000032';
+    if v_err is not null then
+      raise exception 'the raise of the value of the cancelled load was refused: %', v_err;
+    end if;
+  end $$;
 
-    if v_err is null then
-      raise exception 'FAILED: the value of the cancelled load was raised to % without an error', v_val;
-    end if;
-    if v_val is distinct from 1000.00 then
-      raise exception 'FAILED: the value of the cancelled load is % now', v_val;
-    end if;
-    raise exception 'refused: %', v_err;
-  end $$;$sql$,
-  'refused',
-  'P2-03c: raising the value of a cancelled load above the GIT cover is refused');
+  select (select load_value_zar
+            from public.loads
+           where id = '10000000-0000-4000-8000-000000000032') = 600000.00;$sql$,
+  'P2-03c: the value of a cancelled load is not re-checked (the raise above the cover is stored)');
 
 -- ---------------------------------------------------------------------------
--- P2-03d: lowering the cover of the vehicle of a CANCELLED load is refused
+-- P2-03d: the cover of the vehicle of a CANCELLED load is NOT re-checked -
+--          the new cover is stored
+--
+--          REVERSED in the review round 1 (Dennis, M1) - see P2-03a.
 -- ---------------------------------------------------------------------------
-select tap.throws($sql$
+select tap.is_true($sql$
   do $$
   declare
     v_err text;
-    v_cover numeric;
   begin
     v_err := tap.p2_run('a0000000-0000-4000-8000-000000000004',
       'update public.transporter_vehicles set git_cover_limit_zar = 100.00 where id = ''f1000000-0000-4000-8000-000000000002''');
 
-    select git_cover_limit_zar into v_cover
-      from public.transporter_vehicles
-     where id = 'f1000000-0000-4000-8000-000000000002';
+    if v_err is not null then
+      raise exception 'the change of the cover was refused: %', v_err;
+    end if;
+  end $$;
 
-    if v_err is null then
-      raise exception 'FAILED: the cover of the vehicle of the cancelled load was lowered to % without an error', v_cover;
-    end if;
-    if v_cover is distinct from 500000.00 then
-      raise exception 'FAILED: the cover of the vehicle of the cancelled load is % now', v_cover;
-    end if;
-    raise exception 'refused: %', v_err;
-  end $$;$sql$,
-  'refused',
-  'P2-03d: lowering the GIT cover of the vehicle of a cancelled load is refused');
+  select (select git_cover_limit_zar
+            from public.transporter_vehicles
+           where id = 'f1000000-0000-4000-8000-000000000002') = 100.00;$sql$,
+  'P2-03d: the cover of the vehicle of a cancelled load is not re-checked (the new cover is stored)');
 
 -- ===========================================================================
 -- P2-04: a reset clears the stale decision of an approval request

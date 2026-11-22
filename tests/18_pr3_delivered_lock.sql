@@ -1,4 +1,4 @@
--- plan: 25
+-- plan: 26
 -- tests/18_pr3_delivered_lock.sql
 --
 -- P3-06: the DELIVERED LOCK - Tommy's decision D7 (Herman, 22 Nov 10:22 SAST,
@@ -31,7 +31,9 @@
 --      that changes the vehicle of a delivered leg, above the cover that
 --      applied ON THE DELIVERY DATE is refused when there is no override;
 --   g) the same edit with a public.git_overrides row for that leg succeeds and
---      is logged;
+--      is logged - and the override names the leg it belongs to: an override
+--      of a leg of ANOTHER load of the same transporter does NOT let the edit
+--      of a load through (the edit is refused and the value stays as it was);
 --   h) the check uses the cover of the DELIVERY DATE and not the cover of
 --      today: a downward correction after the policy has expired succeeds for
 --      management with a reason (the snapshot of the delivery date is valid);
@@ -39,7 +41,10 @@
 --      `management_can_edit_delivered` (true by default).  With the switch off
 --      management is refused too - and with the switch on again it may edit
 --      (the switch is restored inside the transaction of this file);
---   j) hermes is ALWAYS refused, with the switch on and with the switch off;
+--   j) hermes reaches NO delivered load and NO delivered leg - with the switch
+--      on and with the switch off.  The RLS gives hermes no UPDATE reach, so
+--      hermes sees NO error and changes no row: the refusal is the row that
+--      does not change;
 --   k) the RENEWAL of the policy of a vehicle whose legs are closed succeeds -
 --      a closed leg is not re-checked;
 --   l) the leg_financials of a delivered leg stay editable by the roles that
@@ -95,6 +100,7 @@ begin;
 --   10000000-...-000000000704  the delivered load of the expiry test (value 400000)
 --   10000000-...-000000000705  the delivered load of the override test (value 400000)
 --   10000000-...-000000000706  the delivered load of the leg_financials test
+--   10000000-...-000000000707  the delivered load of the override of ANOTHER load
 --
 --   20000000-...-000000000701  a delivered leg of the ACTIVE load
 --   20000000-...-000000000710  the second delivered leg of the ACTIVE load
@@ -104,6 +110,8 @@ begin;
 --   20000000-...-000000000705  the leg of the expiry test
 --   20000000-...-000000000706  the leg of the override test
 --   20000000-...-000000000707  a leg of the leg_financials test
+--   20000000-...-000000000711  the leg of the load of the override of ANOTHER
+--                              load (P3-06y)
 -- ---------------------------------------------------------------------------
 do $$
 begin
@@ -150,7 +158,9 @@ begin
            ('10000000-0000-4000-8000-000000000705', 'LC', 'c0000000-0000-4000-8000-000000000001',
             400000.00, 't18 p3-06 override load'),
            ('10000000-0000-4000-8000-000000000706', 'LC', 'c0000000-0000-4000-8000-000000000001',
-            1000.00, 't18 p3-06 financials load')
+            1000.00, 't18 p3-06 financials load'),
+           ('10000000-0000-4000-8000-000000000707', 'LC', 'c0000000-0000-4000-8000-000000000001',
+            400000.00, 't18 p3-06 override of another load')
     on conflict (id) do nothing;$s$);
 
   perform tap.p3_try($s$
@@ -178,6 +188,10 @@ begin
             current_date + 10, 'planned'),
            ('20000000-0000-4000-8000-000000000707', '10000000-0000-4000-8000-000000000706', 1,
             'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000702',
+            current_date + 10, 'planned'),
+           -- the leg of the load of the override of ANOTHER load (P3-06y)
+           ('20000000-0000-4000-8000-000000000711', '10000000-0000-4000-8000-000000000707', 1,
+            'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000705',
             current_date + 10, 'planned')
     on conflict (id) do nothing;$s$);
 
@@ -205,7 +219,8 @@ begin
      where id in ('10000000-0000-4000-8000-000000000703',
                   '10000000-0000-4000-8000-000000000704',
                   '10000000-0000-4000-8000-000000000705',
-                  '10000000-0000-4000-8000-000000000706');$s$);
+                  '10000000-0000-4000-8000-000000000706',
+                  '10000000-0000-4000-8000-000000000707');$s$);
 
   -- the financial row of a delivered leg
   perform tap.p3_try($s$
@@ -730,6 +745,10 @@ select tap.is_true($sql$
 -- ===========================================================================
 -- P3-06p: the same edit with a public.git_overrides row for that leg succeeds
 --          and is logged
+--
+-- The override NAMES the leg it belongs to (private.git_check_leg): the load
+-- of this assertion has ONE leg, the leg 20000000-...-0706, and the override
+-- is created for THAT leg.
 -- ===========================================================================
 select tap.is_true($sql$
   do $$
@@ -741,7 +760,7 @@ select tap.is_true($sql$
     -- the override of management for the leg of the load
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
       'insert into public.git_overrides (leg_id, reason)
-       values (''20000000-0000-4000-8000-000000000704'',
+       values (''20000000-0000-4000-8000-000000000706'',
                ''Management accepts the cargo value above the cover for this delivery'')');
 
     if v_err is not null then
@@ -778,6 +797,61 @@ select tap.is_true($sql$
 
   select true;$sql$,
   'P3-06p: the same edit with a git_overrides row for the leg succeeds and is logged');
+
+-- ===========================================================================
+-- P3-06y: an override of a leg of ANOTHER load of the SAME transporter does
+--          NOT let the edit of a load through
+--
+-- The override names the leg it belongs to, so it bypasses THAT leg only: the
+-- cargo value edit of a load is judged LEG BY LEG, and the leg of the load
+-- that is edited has to carry the override itself.  An override of a leg of
+-- another load of the same transporter carries nothing - the edit is refused
+-- and the value stays as it was.
+-- ===========================================================================
+select tap.is_true($sql$
+  do $$
+  declare
+    v_err text;
+    v_val numeric;
+    v_before numeric;
+  begin
+    select load_value_zar into v_before
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000707';
+
+    -- the override of management for a leg of ANOTHER load of the SAME
+    -- transporter (the leg 20000000-...-0702 of the delivered ML load)
+    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
+      'insert into public.git_overrides (leg_id, reason)
+       values (''20000000-0000-4000-8000-000000000702'',
+               ''Management accepts the cargo value above the cover for this delivery'')');
+
+    if v_err is not null then
+      raise exception 'the override of management was refused: %', v_err;
+    end if;
+
+    -- the edit of the load of the leg 20000000-...-0711 - it carries NO
+    -- override of its own
+    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
+      'update public.loads
+          set load_value_zar = 600000.00,
+              edit_reason = ''Raised the cargo value after the delivery''
+        where id = ''10000000-0000-4000-8000-000000000707''');
+
+    select load_value_zar into v_val
+      from public.loads
+     where id = '10000000-0000-4000-8000-000000000707';
+
+    if v_val is distinct from v_before then
+      raise exception 'the raise above the cover was stored with the override of another load (the value is % now)', v_val;
+    end if;
+    if v_err is null or not tap.p3_refused(v_err) then
+      raise exception 'the raise above the cover was not refused: %', coalesce(v_err, 'no error');
+    end if;
+  end $$;
+
+  select true;$sql$,
+  'P3-06y: an override of a leg of another load of the same transporter does not let the edit through (the value is unchanged)');
 
 -- ===========================================================================
 -- P3-06q: the check uses the cover of the DELIVERY DATE and not the cover of
@@ -892,26 +966,109 @@ select tap.is_true($sql$
   'P3-06r: with the switch off management is refused and with the switch on again it may edit');
 
 -- ===========================================================================
--- P3-06s: HERMES is always refused - with the switch on and with the switch
---          off
+-- P3-06s: HERMES reaches NO delivered load and NO delivered leg - with the
+--          switch on and with the switch off
+--
+-- WHY HERMES SEES NO ERROR: the row level security of the platform gives
+-- hermes no UPDATE reach on the loads and on the legs - the policy
+-- loads_update and the policy legs_update name operations and management only,
+-- and PR3 adds NO policy for hermes: the reach of hermes is NOT widened, not
+-- even for a refusal that a trigger could carry.  An UPDATE of hermes
+-- therefore changes no row and raises no error - THE REFUSAL IS THE ROW THAT
+-- DOES NOT CHANGE.
+--
+-- The assertion counts the rows that hermes changed: it has to be 0 - with the
+-- switch on and with the switch off - and the stored rows have to be as they
+-- were.
 -- ===========================================================================
 select tap.is_true($sql$
   do $$
   declare
-    v_err text;
-    v_val numeric;
+    v_res    text;
+    v_val    numeric;
+    v_date   date;
     v_before numeric;
   begin
     select load_value_zar into v_before
       from public.loads
      where id = '10000000-0000-4000-8000-000000000703';
 
-    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000006',
-      'update public.loads
-          set load_value_zar = 397000.00,
-              edit_reason = ''Hermes tried to edit a delivered load''
-        where id = ''10000000-0000-4000-8000-000000000703''');
+    -- the switch is on (P3-06r left it on)
+    v_res := tap.p3_count('a0000000-0000-4000-8000-000000000006'::uuid, $q$
+      with u as (
+        update public.loads
+           set load_value_zar = 397000.00,
+               edit_reason = 'Hermes tried to edit a delivered load'
+         where id = '10000000-0000-4000-8000-000000000703'
+        returning 1)
+      select count(*) from u$q$);
 
+    if v_res is null or v_res not like 'ok:%' then
+      raise exception 'hermes saw an error on the delivered load: %', coalesce(v_res, 'nothing');
+    end if;
+    if v_res <> 'ok:0' then
+      raise exception 'hermes changed % rows of the delivered load (it has to be 0)', substr(v_res, 4);
+    end if;
+
+    v_res := tap.p3_count('a0000000-0000-4000-8000-000000000006'::uuid, $q$
+      with u as (
+        update public.legs
+           set delivery_date = current_date + 21
+         where id = '20000000-0000-4000-8000-000000000701'
+        returning 1)
+      select count(*) from u$q$);
+
+    if v_res is null or v_res not like 'ok:%' then
+      raise exception 'hermes saw an error on the delivered leg: %', coalesce(v_res, 'nothing');
+    end if;
+    if v_res <> 'ok:0' then
+      raise exception 'hermes changed % rows of the delivered leg (it has to be 0)', substr(v_res, 4);
+    end if;
+
+    -- and with the switch off as well
+    perform tap.p3_try('update private.app_settings set value = false
+                         where key = ''management_can_edit_delivered''');
+
+    v_res := tap.p3_count('a0000000-0000-4000-8000-000000000006'::uuid, $q$
+      with u as (
+        update public.loads
+           set load_value_zar = 396000.00,
+               edit_reason = 'Hermes tried to edit a delivered load'
+         where id = '10000000-0000-4000-8000-000000000703'
+        returning 1)
+      select count(*) from u$q$);
+
+    if v_res is null or v_res not like 'ok:%' then
+      raise exception 'hermes saw an error on the delivered load with the switch off: %',
+        coalesce(v_res, 'nothing');
+    end if;
+    if v_res <> 'ok:0' then
+      raise exception 'hermes changed % rows of the delivered load with the switch off (it has to be 0)',
+        substr(v_res, 4);
+    end if;
+
+    v_res := tap.p3_count('a0000000-0000-4000-8000-000000000006'::uuid, $q$
+      with u as (
+        update public.legs
+           set delivery_date = current_date + 22
+         where id = '20000000-0000-4000-8000-000000000701'
+        returning 1)
+      select count(*) from u$q$);
+
+    if v_res is null or v_res not like 'ok:%' then
+      raise exception 'hermes saw an error on the delivered leg with the switch off: %',
+        coalesce(v_res, 'nothing');
+    end if;
+    if v_res <> 'ok:0' then
+      raise exception 'hermes changed % rows of the delivered leg with the switch off (it has to be 0)',
+        substr(v_res, 4);
+    end if;
+
+    -- the switch on again for the assertions that follow
+    perform tap.p3_try('update private.app_settings set value = true
+                         where key = ''management_can_edit_delivered''');
+
+    -- the stored rows are as they were
     select load_value_zar into v_val
       from public.loads
      where id = '10000000-0000-4000-8000-000000000703';
@@ -919,35 +1076,18 @@ select tap.is_true($sql$
     if v_val is distinct from v_before then
       raise exception 'hermes changed a delivered load (the value is % now)', v_val;
     end if;
-    if v_err is null or not tap.p3_refused(v_err) then
-      raise exception 'hermes was not refused: %', coalesce(v_err, 'no error');
+
+    select delivery_date into v_date
+      from public.legs
+     where id = '20000000-0000-4000-8000-000000000701';
+
+    if v_date is distinct from current_date + 10 then
+      raise exception 'hermes changed a delivered leg (the date is % now)', v_date;
     end if;
-
-    -- and with the switch off as well
-    perform tap.p3_try('update private.app_settings set value = false
-                         where key = ''management_can_edit_delivered''');
-
-    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000006',
-      'update public.loads
-          set load_value_zar = 396000.00,
-              edit_reason = ''Hermes tried to edit a delivered load''
-        where id = ''10000000-0000-4000-8000-000000000703''');
-
-    select load_value_zar into v_val
-      from public.loads
-     where id = '10000000-0000-4000-8000-000000000703';
-
-    if v_val is distinct from v_before then
-      raise exception 'hermes changed a delivered load with the switch off (the value is % now)', v_val;
-    end if;
-
-    -- the switch on again for the assertions that follow
-    perform tap.p3_try('update private.app_settings set value = true
-                         where key = ''management_can_edit_delivered''');
   end $$;
 
   select true;$sql$,
-  'P3-06s: hermes is refused with the switch on and with the switch off');
+  'P3-06s: hermes changes no row of a delivered load or of a delivered leg with the switch on and with the switch off');
 
 -- ===========================================================================
 -- P3-06t: the RENEWAL of the policy of a vehicle whose legs are closed
@@ -1086,6 +1226,13 @@ select tap.is_true($sql$
 --            * a vehicle whose policy is valid on the delivery date and whose
 --              cover is enough is STORED and AUDITED (the action
 --              delivered_edit carries the actor, the role and the reason).
+--
+-- THE LEG OF THIS FIXTURE: the leg 20000000-...-0711 (of the load
+-- 10000000-...-0707).  The leg 20000000-...-0706 can not be used here: it
+-- carries the override of P3-06p, and an override bypasses the GIT check of
+-- ITS OWN leg (private.git_check_leg) - the swap of a leg with an override
+-- would be stored even to a vehicle without a valid policy.  The leg 0711
+-- carries no override, so the rule of the swap is proved here.
 -- ===========================================================================
 select tap.is_true($sql$
   do $$
@@ -1100,11 +1247,11 @@ select tap.is_true($sql$
       'update public.legs
           set vehicle_id = ''f0000000-0000-4000-8000-000000000709'',
               edit_reason = ''The vehicle of the leg was replaced''
-        where id = ''20000000-0000-4000-8000-000000000706''');
+        where id = ''20000000-0000-4000-8000-000000000711''');
 
     select vehicle_id into v_veh
       from public.legs
-     where id = '20000000-0000-4000-8000-000000000706';
+     where id = '20000000-0000-4000-8000-000000000711';
 
     if v_veh is distinct from 'f0000000-0000-4000-8000-000000000705'::uuid then
       raise exception 'the swap to the vehicle with the expired policy was stored (the vehicle is % now)', v_veh;
@@ -1119,11 +1266,11 @@ select tap.is_true($sql$
       'update public.legs
           set vehicle_id = ''f0000000-0000-4000-8000-000000000710'',
               edit_reason = ''The vehicle of the leg was replaced''
-        where id = ''20000000-0000-4000-8000-000000000706''');
+        where id = ''20000000-0000-4000-8000-000000000711''');
 
     select vehicle_id into v_veh
       from public.legs
-     where id = '20000000-0000-4000-8000-000000000706';
+     where id = '20000000-0000-4000-8000-000000000711';
 
     if v_veh is distinct from 'f0000000-0000-4000-8000-000000000705'::uuid then
       raise exception 'the swap to the vehicle with the too small cover was stored (the vehicle is % now)', v_veh;
@@ -1138,11 +1285,11 @@ select tap.is_true($sql$
       'update public.legs
           set vehicle_id = ''f0000000-0000-4000-8000-000000000708'',
               edit_reason = ''The vehicle of the leg was replaced''
-        where id = ''20000000-0000-4000-8000-000000000706''');
+        where id = ''20000000-0000-4000-8000-000000000711''');
 
     select vehicle_id into v_veh
       from public.legs
-     where id = '20000000-0000-4000-8000-000000000706';
+     where id = '20000000-0000-4000-8000-000000000711';
 
     if v_veh is distinct from 'f0000000-0000-4000-8000-000000000708'::uuid then
       raise exception 'the swap to the vehicle that fits was not stored (the vehicle is % now)', v_veh;
@@ -1155,7 +1302,7 @@ select tap.is_true($sql$
       from public.audit_log
      where action = 'delivered_edit'
        and table_name = 'legs'
-       and record_id = '20000000-0000-4000-8000-000000000706';
+       and record_id = '20000000-0000-4000-8000-000000000711';
 
     if v_n <> 1 then
       raise exception 'there are % audit rows with the action delivered_edit for the leg (there has to be 1)', v_n;
@@ -1165,7 +1312,7 @@ select tap.is_true($sql$
       from public.audit_log
      where action = 'delivered_edit'
        and table_name = 'legs'
-       and record_id = '20000000-0000-4000-8000-000000000706'
+       and record_id = '20000000-0000-4000-8000-000000000711'
      limit 1;
 
     if v_reason is null or btrim(v_reason) = '' then

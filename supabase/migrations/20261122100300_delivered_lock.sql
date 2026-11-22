@@ -27,7 +27,15 @@
 --   * the GIT check of a management edit runs against the cover of the
 --     DELIVERY DATE (the snapshot): a raise above that cover is refused, a
 --     vehicle swap is judged by the CURRENT policy of the NEW vehicle at the
---     delivery date, and a public.git_overrides row lets it through as today;
+--     delivery date, and a public.git_overrides row lets it through as today.
+--     The override names the leg it belongs to (private.git_check_leg): a cargo
+--     value edit of a load is judged LEG BY LEG and the override of a leg
+--     bypasses THAT leg only - it does not carry the other legs of the load
+--     and it does not carry a leg of another load of the same transporter;
+--   * HERMES reaches NO delivered load: PR3 adds NO policy for hermes - the
+--     reach of hermes is not widened, not even for a refusal that a trigger
+--     could carry.  An UPDATE of hermes changes no row and raises no error:
+--     the refusal is the row that does not change;
 --   * the RENEWAL of the policy of a vehicle whose legs are closed succeeds -
 --     a closed leg is not re-checked.
 --
@@ -304,8 +312,8 @@ as $$
 declare
   v_role   text := private.current_app_role()::text;
   v_reason text;
-  v_cover  numeric;
   v_value  numeric;
+  r        record;
 begin
   if tg_op = 'DELETE' then
     if old.status = any (private.locked_statuses()) then
@@ -344,25 +352,32 @@ begin
   if new.load_value_zar is distinct from old.load_value_zar then
     v_value := new.load_value_zar;
 
-    select min(l.git_snapshot_cover_limit_zar) into v_cover
-      from public.legs l
-     where l.load_id = new.id
-       and l.git_snapshot_cover_limit_zar is not null;
-
-    if v_cover is not null and v_value is not null and v_value > v_cover then
-      -- a management override lets the edit through: the override of
-      -- management for a leg of the load or for a leg of the transporter of
-      -- the load
-      if not exists (select 1
-                       from public.legs l
-                       join public.git_overrides o on o.leg_id = l.id
-                      where l.load_id = new.id
-                         or l.transporter_id in (select l2.transporter_id
-                                                  from public.legs l2
-                                                 where l2.load_id = new.id)) then
-        raise exception 'GIT: the cargo value exceeds the cover of the delivery date';
+    -- EVERY LEG of the load is checked on its own: the cover of the delivery
+    -- date of THAT leg (the snapshot) and the override of THAT leg.  An
+    -- override of one leg does not carry the other legs of the load, and an
+    -- override of a leg of ANOTHER load - even of the same transporter - carries
+    -- nothing at all: the override of public.git_overrides names the leg it
+    -- belongs to (private.git_check_leg), and the edit of a load is judged leg
+    -- by leg.
+    for r in
+      select l.id as leg_id, l.git_snapshot_cover_limit_zar as cover
+        from public.legs l
+       where l.load_id = new.id
+    loop
+      if r.cover is null then
+        -- a leg without a snapshot carries no cover of the delivery date
+        continue;
       end if;
-    end if;
+
+      if v_value is null or v_value > r.cover then
+        -- the override of THIS leg lets the edit through
+        if not exists (select 1
+                         from public.git_overrides o
+                        where o.leg_id = r.leg_id) then
+          raise exception 'GIT: the cargo value exceeds the cover of the delivery date';
+        end if;
+      end if;
+    end loop;
   end if;
 
   -- the audit trail of the edit
@@ -381,19 +396,14 @@ create trigger loads_trg_delivered_lock
   for each row execute function private.loads_delivered_lock();
 
 -- ---------------------------------------------------------------------------
--- 5a - HERMES reaches the lock of a delivered load
+-- 5a - HERMES reaches NO delivered load at all
 --
--- The row level security of the platform hands hermes no UPDATE on the loads
--- at all - an UPDATE of hermes changes no row and raises no error.  The lock
--- has to be a REFUSAL that hermes can see, so hermes reaches the rows of the
--- delivered loads and the lock refuses them.  (The rows of the loads that are
--- not delivered stay out of the reach of hermes.)
+-- The row level security of the platform gives hermes no UPDATE on the loads:
+-- the policy loads_update names operations and management only, and PR3 adds
+-- NO policy for hermes - the reach of hermes is NOT widened, not even for a
+-- refusal that a trigger could carry.  An UPDATE of hermes therefore changes
+-- no row and raises no error: THE REFUSAL IS THE ROW THAT DOES NOT CHANGE.
 -- ---------------------------------------------------------------------------
-create policy loads_update_delivered_hermes on public.loads for update
-  using (private.current_app_role() = 'hermes'
-         and status = any (private.locked_statuses()))
-  with check (private.current_app_role() = 'hermes'
-              and status = any (private.locked_statuses()));
 
 -- ---------------------------------------------------------------------------
 -- 6 - CLOSING A LOAD delivers all of its legs in the same statement

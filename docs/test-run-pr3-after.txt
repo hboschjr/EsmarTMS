@@ -370,7 +370,7 @@ ok - P3-01: public.compliance_documents has the expected NOT NULL and DEFAULT ru
 ok - P3-01: public.customers has the new PR3 columns
 ok - P3-01: public.transporters has the new PR3 columns
 ok - P3-01: public.transporter_vehicles has the new PR3 columns
-not ok - P3-01: public.loads carries no new column (decision D2) [expected true, got false]
+ok - P3-01: public.loads carries no new column but the edit_reason of D7 (decision D2)
 ok - P3-01: there is no untrusted column anywhere in the schema public (decision D3)
 ok - P3-01: customer_contacts.customer_id references customers(id)
 ok - P3-01: pod_checklist_items.customer_id references customers(id)
@@ -410,7 +410,7 @@ ok - P3-01: the two seeded transporters are still there
 ok - P3-01: the eight seeded vehicles are still there
 ok - P3-01: the seeded ZAR amount of the load is still stored
 ok - P3-01: the seeded USD amount of the leg is still stored
---   ok=58 notok=1 missing=0
+--   ok=59 notok=0 missing=0
 
 -- test file: tests/14_pr3_segregation.sql (plan 259)
 ok - P3-02: finance may read the customer contact
@@ -695,8 +695,8 @@ ok - P3-03-17: an update may not change the uploader of a compliance document
 ok - P3-03-18: an update may not change the upload time of a compliance document
 ok - P3-03-19: the insert of a customer contact writes an audit row
 ok - P3-03-20: the update of a customer contact writes an audit row
-not ok - P3-03-21: the insert of a pod checklist item writes an audit row [error: the insert of the pod checklist item wrote no audit row]
-not ok - P3-03-22: the update of a pod checklist item writes an audit row [error: the update of the pod checklist item wrote no audit row]
+ok - P3-03-21: the insert of a pod checklist item writes an audit row
+ok - P3-03-22: the update of a pod checklist item writes an audit row
 ok - P3-03-23: the insert of a transporter driver writes an audit row
 ok - P3-03-24: the update of a transporter driver writes an audit row
 ok - P3-03-25: the insert of a compliance document writes an audit row
@@ -706,7 +706,7 @@ ok - P3-03-28: the transporter of a compliance document may never be changed
 ok - P3-03-29: the vehicle of a compliance document may never be changed
 ok - P3-03-30: the driver of a compliance document may never be changed
 ok - P3-03-31: the audit trigger of an existing table writes an audit row (the positive control)
---   ok=29 notok=2 missing=0
+--   ok=31 notok=0 missing=0
 
 -- test file: tests/16_pr3_approvals.sql (plan 17)
 ok - P3-04a: the preparation of a transporter_approval request approves nothing (the transporter stays draft)
@@ -724,9 +724,9 @@ ok - P3-04l: the positive control - a different management user decides and conf
 ok - P3-04m: hermes may not decide a payment_schedule_confirmation request
 ok - P3-04n: a blank payment schedule can not be confirmed (the confirmation is refused and nothing is stored)
 ok - P3-04o: the upload of a compliance document does not approve a transporter (the document is stored and the transporter stays draft)
-not ok - P3-04p: the upload of a compliance document does not confirm a payment schedule [error: the upload of the document confirmed the payment schedule (confirmer a0000000-0000-4000-8000-000000000005)]
+ok - P3-04p: the upload of a compliance document does not confirm a payment schedule
 ok - P3-04q: an approval request of another transporter does not approve this one
---   ok=16 notok=1 missing=0
+--   ok=17 notok=0 missing=0
 
 -- test file: tests/17_pr3_storage.sql (plan 49)
 ok - P3-05a: the setup fixtures are stored in the bucket
@@ -767,8 +767,8 @@ ok - P3-05ai: there is no DELETE policy on storage.objects
 ok - P3-05aj: no application role carries a write privilege on storage.objects
 ok - P3-05ak: the UPDATE of management leaves the stored object unchanged
 ok - P3-05al: the DELETE of management leaves the stored object unchanged
-ok - P3-05am: the UPDATE as postgres leaves the stored object unchanged
-ok - P3-05an: the DELETE as postgres leaves the stored object unchanged
+ok - P3-05am: no role of the application may UPDATE an onboarding object (the stored object is unchanged)
+ok - P3-05an: no role of the application may DELETE an onboarding object (the stored object is unchanged)
 ok - P3-05ao: anon sees no bucket
 ok - P3-05ap: the customer sees no bucket
 ok - P3-05aq: the transporter sees no bucket
@@ -780,7 +780,7 @@ ok - P3-05av: the first object is untouched by the replacement
 ok - P3-05aw: the insert of the compliance_documents row wrote an audit_log row
 --   ok=49 notok=0 missing=0
 
--- test file: tests/18_pr3_delivered_lock.sql (plan 25)
+-- test file: tests/18_pr3_delivered_lock.sql (plan 26)
 ok - P3-06a: a delivered leg is not updated by finance, administration, operations or hermes
 ok - P3-06b: the status of a delivered leg may not be changed (the leg stays delivered)
 ok - P3-06c: a delivered leg is not deleted by any role (the leg is still there)
@@ -797,16 +797,17 @@ ok - P3-06m: the audit row of a management edit carries the actor, the role, the
 ok - P3-06n: an edit of management without a real reason is refused and the row stays as it was
 ok - P3-06o: a management edit above the cover of the delivery date is refused (no override)
 ok - P3-06p: the same edit with a git_overrides row for the leg succeeds and is logged
+ok - P3-06y: an override of a leg of another load of the same transporter does not let the edit through (the value is unchanged)
 ok - P3-06q: a downward correction after the policy expired succeeds for management with a reason
 ok - P3-06r: with the switch off management is refused and with the switch on again it may edit
-ok - P3-06s: hermes is refused with the switch on and with the switch off
+ok - P3-06s: hermes changes no row of a delivered load or of a delivered leg with the switch on and with the switch off
 ok - P3-06t: the renewal of the policy of a vehicle with closed legs succeeds (the closed legs are not re-checked)
 ok - P3-06u: the leg_financials of a delivered leg stay editable by finance, management and operations
 ok - P3-06v: private.locked_statuses() is {delivered}
 ok - P3-06v2:  the row management_can_edit_delivered exists and is true by default
 ok - P3-06w: no app role can read or change private.app_settings
 ok - P3-06x: management may change the vehicle of a delivered leg only to a vehicle whose current policy is valid on the delivery date and whose cover is enough (the swap is stored and audited)
---   ok=25 notok=0 missing=0
+--   ok=26 notok=0 missing=0
 
 -- test file: tests/19_pr3_carried_over.sql (plan 6)
 ok - P3-C01a: the corrected query of the README shows the global FUNCTION default privilege
@@ -824,5 +825,5 @@ ok - R1-8: exactly one race statement is refused with a GIT error and the other 
 ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)
 ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed
 
-SUMMARY: planned=737 passed=733 failed=4
-RESULT: FAIL
+SUMMARY: planned=738 passed=738 failed=0
+RESULT: PASS

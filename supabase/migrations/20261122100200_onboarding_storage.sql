@@ -12,9 +12,13 @@
 --   * the UPLOAD of administration and management only, with the exact
 --     folder shape 'transporters/<transporter_uuid>/compliance/<document_uuid>'
 --     and with a transporter that exists;
---   * NOBODY may UPDATE or DELETE an object - a correction is a NEW object
---     and a NEW compliance_documents row (the rule is a trigger, so it holds
---     for the owner of the table as well);
+--   * NOBODY of the application may UPDATE or DELETE an object - a correction
+--     is a NEW object and a NEW compliance_documents row.  The rule is made
+--     of the GRANTS and of the POLICIES (no UPDATE grant, no DELETE grant, no
+--     UPDATE policy, no DELETE policy) and NOT of a trigger: storage.objects
+--     belongs to the platform, which updates and deletes the objects through
+--     its own roles (the controlled cleanup of the orphans - the risk that
+--     Kimi noted in the plan of PR3);
 --   * the privileges of the platform in their WORST CASE are taken away
 --     again: anon and PUBLIC carry nothing at all on the storage tables and
 --     no usage on the schema storage, and no application role carries a
@@ -31,10 +35,7 @@
 --     helpers of the platform (storage.foldername, storage.filename) - the
 --     platform owns them;
 --   * it writes the bucket row and the policies and it takes the privileges
---     away again;
---   * the trigger on storage.objects needs the same rights as the policies:
---     on a real Supabase project the role that runs the migrations owns the
---     table (or is a member of the role that owns it).
+--     away again.
 -- ---------------------------------------------------------------------------
 begin;
 
@@ -123,40 +124,28 @@ create policy onboarding_objects_insert on storage.objects for insert
 -- changes an object - a correction is a NEW object and a NEW row.
 
 -- ---------------------------------------------------------------------------
--- 4 - the object is immutable, even for the owner of the table
+-- 4 - the object is immutable FOR THE APPLICATION
 --
--- The row level security never binds the owner of the table, so the rule
--- has to be a trigger - the way the rule of D7 is a trigger.
+-- The immutability of the onboarding objects is a matter of GRANTS and
+-- POLICIES, not of a trigger:
+--   * `authenticated` carries NO UPDATE grant and NO DELETE grant on
+--     storage.objects (see section 2), and there is NO UPDATE policy and NO
+--     DELETE policy on the table (see section 3) - so no role of the
+--     application can change or remove an object;
+--   * a correction is a NEW object and a NEW compliance_documents row.
+--
+-- WHY THERE IS NO TRIGGER on storage.objects:
+--   storage.objects belongs to the PLATFORM on a real Supabase project, and
+--   the Storage server itself updates and deletes objects through its own
+--   roles (the controlled cleanup of the orphans of the bucket, the move of an
+--   object, the bookkeeping of the metadata).  A trigger that refuses EVERY
+--   role would break the uploads and the controlled cleanup of the platform -
+--   the risk that Kimi noted in the plan of PR3.
+--
+--   The consequence is deliberate and it is the price of not touching the
+--   platform: the roles of the platform THEMSELVES may still update and delete
+--   an object of the bucket.  The rule of the application - nobody of the
+--   office may change an object - is proved by P3-05ak to P3-05an.
 -- ---------------------------------------------------------------------------
-create or replace function private.onboarding_object_immutable() returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  raise exception 'the onboarding object may not be changed: % is not allowed', tg_op;
-end
-$$;
-
-create trigger onboarding_objects_trg_immutable
-  before update or delete on storage.objects
-  for each row execute function private.onboarding_object_immutable();
-
--- no trigger function may be run by anon or by PUBLIC
-do $$
-declare
-  r record;
-begin
-  for r in
-    select p.oid::regprocedure as sig
-      from pg_proc p
-      join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'private'
-       and p.proname = 'onboarding_object_immutable'
-  loop
-    execute format('revoke all on function %s from public, anon', r.sig);
-  end loop;
-end
-$$;
 
 commit;

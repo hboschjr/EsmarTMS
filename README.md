@@ -4,32 +4,50 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 737 tests - the 288
-tests of PR1 and PR2 and 449 new ones (the onboarding records, the Storage
+**PR3 (the onboarding records) is built**: the suite has 738 tests - the 288
+tests of PR1 and PR2 and 450 new ones (the onboarding records, the Storage
 objects, the delivered lock and the carried-over fixes).  The migrations of
 PR3 are the four new files of `supabase/migrations/` (the records, the rules,
-the Storage objects and the delivered lock) and the run against them is green
-except for four assertions that contradict themselves or another rule:
-`SUMMARY: planned=737 passed=733 failed=4` (see
+the Storage objects and the delivered lock) and the run against them is GREEN:
+`SUMMARY: planned=738 passed=738 failed=0` (see
 `docs/test-run-pr3-after.txt`).
 
-The four red assertions:
-* `P3-01: public.loads carries no new column (decision D2)` - D2 says "no new
-  columns on loads (customer_reference / request details / commercial
-  requirements)", but the assertion compares the columns of `public.loads`
-  with an EXACT list, and D7 needs `public.loads.edit_reason` (the reason of
-  a management edit of a delivered load, `P3-06k`).  The two rules contradict
-  each other; the lock of D7 (Herman, 22 Nov 10:22 SAST) is implemented and
-  the assertion of D2 stays red.
+**The owner review of Tommy (rule 15s, 22 Nov 2026) has been applied** - the
+four red assertions of the first run were three FIXTURES and one WRONG
+assertion, and the owner ruled:
+* `P3-01: public.loads carries no new column (decision D2)` - the assertion
+  was wrong: D2 bars the CUSTOMER-REFERENCE fields of the loads (no
+  customer_reference, no request details, no commercial requirements) and D7
+  needs `public.loads.edit_reason` (the reason of a management edit of a
+  delivered load, `P3-06k`).  The list of the columns of the loads allows
+  exactly that one column and nothing else.
 * `P3-03-21` and `P3-03-22` (the audit row of a checklist item) - the fixture
-  of the file writes a SECOND checklist item with the document type
-  'pod_photo' for the same customer, and `P3-01` requires the uniqueness of
-  (customer_id, document_type): the insert is refused by the uniqueness, so
-  the audit row can not be written.
-* `P3-04p` (the upload of a document confirms nothing) - the positive control
-  `P3-04l` of the same file confirms the payment schedule of the transporter
-  `e1000000-...-004` BEFORE, so the assertion finds a confirmed schedule that
-  the upload of the document did not cause.
+  of the file wrote the new checklist items with the document type
+  'pod_photo', which the item 102 of the same file already took (the
+  uniqueness of (customer_id, document_type)): the items of the two
+  assertions now use the document types 'waybill' and 'delivery_note'.
+* `P3-04p` (the upload of a document confirms nothing) - the fixture used the
+  transporter `e1000000-...-004`, whose payment schedule the positive control
+  `P3-04l` had already confirmed: the upload now happens on the transporter
+  `e1000000-...-005`, whose schedule was never confirmed.
+* the GIT override of a delivered load counts ONLY for the leg it names (the
+  existing rule of `private.git_check_leg`): the "leg of the same
+  transporter" lookup is gone from the migration, the override of `P3-06p` is
+  created for the leg of the load that is edited, and the new `P3-06y` proves
+  that an override of a leg of ANOTHER load of the same transporter does NOT
+  let the edit through (the edit is refused and the value stays as it was).
+* hermes reaches NO delivered load: the policy
+  `loads_update_delivered_hermes` is gone - the reach of hermes is not
+  widened, not even for a refusal that a trigger could carry.  An UPDATE of
+  hermes changes no row and raises no error: the refusal is the row that does
+  not change (`P3-06s`).
+* there is NO trigger on `storage.objects` any more: the table belongs to the
+  platform on a real Supabase project and the Storage server itself updates
+  and deletes the objects through its own roles (the controlled cleanup of the
+  orphans - the risk that Kimi noted in the plan of PR3).  The immutability of
+  the object for the APPLICATION comes from the GRANTS and the POLICIES: no
+  UPDATE grant, no DELETE grant, no UPDATE policy, no DELETE policy
+  (`P3-05ak` to `P3-05an`).
 
 **The schema is in place and the suite of the review rounds 1, 2, 3 and 4 is green**:
 the suite has 288 tests.  The 226 tests of the rounds 1 to 4 all pass; the 47 new

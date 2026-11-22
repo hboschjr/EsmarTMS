@@ -17,8 +17,10 @@
 --     app_users row gets NOTHING, the customer and the transporter get NOTHING;
 --   * a wrong role, a wrong transporter, a wrong folder, a wrong file name and
 --     a spoofed metadata buy NOTHING;
---   * NOBODY may UPDATE or DELETE an object - a correction is a NEW object and
---     a NEW compliance_documents row;
+--   * NO role of the application may UPDATE or DELETE an object (no grant, no
+--     policy) - a correction is a NEW object and a NEW compliance_documents
+--     row.  There is NO trigger on storage.objects: the table belongs to the
+--     platform, which updates and deletes the objects through its own roles;
 --   * the insert of a compliance_documents row is written to the audit trail.
 --
 -- WHY THE ASSERTIONS OF THE MISSING RULES FAIL TODAY
@@ -49,10 +51,13 @@
 --   * the usage of the SCHEMA storage: the stub hands it to anon, so the
 --     migration has to take that away as well - "anon gets nothing at all"
 --     (P3-05h).  The privileges of the tables alone are not enough.
---   * the immutability of the object for the OWNER of the table: the row level
---     security never binds a superuser, so "no policy and no privilege" is not
---     enough for the UPDATE and the DELETE of postgres (P3-05am, P3-05an) -
---     the rule has to be a trigger, the way the rule of D7 is a trigger.
+--   * the immutability of the object for the APPLICATION: the row level
+--     security never binds a superuser, so "no policy and no privilege" is
+--     enough for the roles of the APPLICATION (P3-05ak to P3-05an) - and it
+--     is deliberately NOT a trigger on storage.objects: that table belongs to
+--     the platform on a real Supabase project and the Storage server itself
+--     updates and deletes the objects through its own roles (the controlled
+--     cleanup of the orphans - the risk that Kimi noted in the plan of PR3).
 --
 -- THE SEED (tests/seed.sql)
 --   a0000000-...-001 finance         ...-004 management
@@ -757,41 +762,94 @@ select tap.is_true($sql$
   select true;$sql$,
   'P3-05al: the DELETE of management leaves the stored object unchanged');
 
+-- ===========================================================================
+-- P3-05am: NO role of the application may UPDATE an onboarding object
+--
+-- The immutability of the onboarding object for the APPLICATION is a matter
+-- of GRANTS and POLICIES: `authenticated` carries NO UPDATE grant and NO
+-- DELETE grant on storage.objects and there is NO UPDATE policy and NO DELETE
+-- policy on the table - so no role of the application can change or remove an
+-- object.
+--
+-- WHY THERE IS NO TRIGGER ON storage.objects: on a real Supabase project that
+-- table belongs to the PLATFORM, and the Storage server itself updates and
+-- deletes the objects through its own roles - the controlled cleanup of the
+-- orphans of the bucket, the move of an object, the bookkeeping of the
+-- metadata (the risk that Kimi noted in the plan of PR3).  A trigger that
+-- refuses EVERY role would break the uploads and the cleanup of the platform.
+--
+-- The consequence is deliberate: the roles of the platform THEMSELVES may
+-- still update and delete an object of the bucket.  What this assertion proves
+-- is the rule of the APPLICATION: nobody of the office changes an object.
+-- ===========================================================================
 select tap.is_true($sql$
   do $$
-  declare v_n bigint;
+  declare
+    v_uids  uuid[] := array[
+      'a0000000-0000-4000-8000-000000000001'::uuid,   -- finance
+      'a0000000-0000-4000-8000-000000000002'::uuid,   -- administration
+      'a0000000-0000-4000-8000-000000000003'::uuid,   -- operations
+      'a0000000-0000-4000-8000-000000000004'::uuid,   -- management
+      'a0000000-0000-4000-8000-000000000006'::uuid,   -- hermes
+      null::uuid];                                     -- anon
+    v_names text[] := array['finance','administration','operations','management','hermes','anon'];
+    v_n     bigint;
+    i       int;
   begin
-    perform tap.p3_try($q$
-      update storage.objects
-         set metadata = '{"mimetype": "text/plain", "original_filename": "Tampered.pdf"}'::jsonb,
-             updated_at = now()
-       where id = 'e0000000-0000-4000-8000-000000000003'::uuid$q$);
-    select count(*) into v_n from storage.objects
-     where id = 'e0000000-0000-4000-8000-000000000003'::uuid
-       and metadata = '{"mimetype": "application/pdf", "original_filename": "Test Immutable.pdf"}'::jsonb;
-    if v_n <> 1 then
-      raise exception 'the stored object was changed as postgres';
-    end if;
-  end $$;
-  select true;$sql$,
-  'P3-05am: the UPDATE as postgres leaves the stored object unchanged');
+    for i in 1 .. 6 loop
+      perform tap.p3_run(v_uids[i], $q$
+        update storage.objects
+           set metadata = '{"mimetype": "text/plain", "original_filename": "Tampered.pdf"}'::jsonb,
+               updated_at = now()
+         where id = 'e0000000-0000-4000-8000-000000000003'::uuid$q$);
 
-select tap.is_true($sql$
-  do $$
-  declare v_n bigint;
-  begin
-    perform tap.p3_try($q$
-      delete from storage.objects
-       where id = 'e0000000-0000-4000-8000-000000000003'::uuid$q$);
-    select count(*) into v_n from storage.objects
-     where id = 'e0000000-0000-4000-8000-000000000003'::uuid
-       and metadata = '{"mimetype": "application/pdf", "original_filename": "Test Immutable.pdf"}'::jsonb;
-    if v_n <> 1 then
-      raise exception 'the stored object was deleted as postgres';
-    end if;
+      select count(*) into v_n from storage.objects
+       where id = 'e0000000-0000-4000-8000-000000000003'::uuid
+         and metadata = '{"mimetype": "application/pdf", "original_filename": "Test Immutable.pdf"}'::jsonb;
+      if v_n <> 1 then
+        raise exception 'the role % changed the stored object', v_names[i];
+      end if;
+    end loop;
   end $$;
   select true;$sql$,
-  'P3-05an: the DELETE as postgres leaves the stored object unchanged');
+  'P3-05am: no role of the application may UPDATE an onboarding object (the stored object is unchanged)');
+
+-- ===========================================================================
+-- P3-05an: NO role of the application may DELETE an onboarding object
+--
+-- The same rule as P3-05am, for the DELETE: there is no DELETE grant for
+-- authenticated and no DELETE policy on storage.objects - a correction is a
+-- NEW object and a NEW compliance_documents row.
+-- ===========================================================================
+select tap.is_true($sql$
+  do $$
+  declare
+    v_uids  uuid[] := array[
+      'a0000000-0000-4000-8000-000000000001'::uuid,   -- finance
+      'a0000000-0000-4000-8000-000000000002'::uuid,   -- administration
+      'a0000000-0000-4000-8000-000000000003'::uuid,   -- operations
+      'a0000000-0000-4000-8000-000000000004'::uuid,   -- management
+      'a0000000-0000-4000-8000-000000000006'::uuid,   -- hermes
+      null::uuid];                                     -- anon
+    v_names text[] := array['finance','administration','operations','management','hermes','anon'];
+    v_n     bigint;
+    i       int;
+  begin
+    for i in 1 .. 6 loop
+      perform tap.p3_run(v_uids[i], $q$
+        delete from storage.objects
+         where id = 'e0000000-0000-4000-8000-000000000003'::uuid$q$);
+
+      select count(*) into v_n from storage.objects
+       where id = 'e0000000-0000-4000-8000-000000000003'::uuid
+         and metadata = '{"mimetype": "application/pdf", "original_filename": "Test Immutable.pdf"}'::jsonb;
+      if v_n <> 1 then
+        raise exception 'the role % deleted the stored object', v_names[i];
+      end if;
+    end loop;
+  end $$;
+  select true;$sql$,
+  'P3-05an: no role of the application may DELETE an onboarding object (the stored object is unchanged)');
 
 -- ===========================================================================
 -- 12 - anon, the customer and the transporter get nothing

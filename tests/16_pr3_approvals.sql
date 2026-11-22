@@ -49,8 +49,15 @@ begin;
 --   e1000000-...-000000000001  the transporter of the approval (T1)
 --   e1000000-...-000000000002  the transporter of the payment schedule (T2)
 --   e1000000-...-000000000003  the transporter with a BLANK schedule (T3)
---   e1000000-...-000000000004  the transporter of the document upload (T4)
--- ---------------------------------------------------------------------------
+--   e1000000-...-000000000004  the transporter of the payment schedule (T4)
+--   e1000000-...-000000000005  the transporter of the document upload (T5)
+--
+-- T5 is the FIXTURE of P3-04o and P3-04p: the upload of a document confirms
+-- NOTHING, so the transporter of the upload has to be one whose payment
+-- schedule was NEVER confirmed - T2 is confirmed by finance (P3-04j), T4 is
+-- confirmed by management (P3-04l) and T3 can not be confirmed at all (its
+-- schedule is blank).  With T4 the assertion of P3-04p found the confirmation
+-- of P3-04l and not the effect of the upload.
 do $$
 begin
   perform tap.p3_try($s$
@@ -62,7 +69,9 @@ begin
            ('e1000000-0000-4000-8000-000000000003', 'Test Transporter P3 C', 'TR-P3-C',
             'Test Transporter P3 C', 'draft', '   '),
            ('e1000000-0000-4000-8000-000000000004', 'Test Transporter P3 D', 'TR-P3-D',
-            'Test Transporter P3 D', 'draft', '30 days after the invoice')
+            'Test Transporter P3 D', 'draft', '30 days after the invoice'),
+           ('e1000000-0000-4000-8000-000000000005', 'Test Transporter P3 E', 'TR-P3-E',
+            'Test Transporter P3 E', 'draft', '30 days after the invoice')
     on conflict (id) do nothing;$s$);
 end
 $$;
@@ -643,9 +652,9 @@ select tap.is_true($sql$
       'insert into public.compliance_documents
          (id, transporter_id, document_type, object_name, original_filename)
        values (''e1000000-0000-4000-8000-000000000201'',
-               ''e1000000-0000-4000-8000-000000000004'',
+               ''e1000000-0000-4000-8000-000000000005'',
                ''GIT_POLICY'',
-               ''transporters/e1000000-0000-4000-8000-000000000004/compliance/e1000000-0000-4000-8000-000000000201'',
+               ''transporters/e1000000-0000-4000-8000-000000000005/compliance/e1000000-0000-4000-8000-000000000201'',
                ''policy.pdf'')');
 
     select count(*) into v_n
@@ -658,7 +667,7 @@ select tap.is_true($sql$
 
     select status, approved_by into v_stat, v_by
       from public.transporters
-     where id = 'e1000000-0000-4000-8000-000000000004';
+     where id = 'e1000000-0000-4000-8000-000000000005';
 
     if v_stat is distinct from 'draft' or v_by is not null then
       raise exception 'the upload of the document approved the transporter (status %, approver %)', v_stat, v_by;
@@ -670,6 +679,11 @@ select tap.is_true($sql$
 
 -- ===========================================================================
 -- P3-04p: a DOCUMENT UPLOAD confirms nothing either
+--
+-- The transporter of the upload is T5 (see the fixtures of this file): its
+-- payment schedule was NEVER confirmed, so the assertion proves that the
+-- upload confirmed nothing.  With T4 the assertion found the confirmation of
+-- the positive control P3-04l and not the effect of the upload.
 -- ===========================================================================
 select tap.is_true($sql$
   do $$
@@ -688,7 +702,7 @@ select tap.is_true($sql$
 
     select payment_schedule_confirmed_by, payment_schedule_confirmed_at into v_cby, v_cat
       from public.transporters
-     where id = 'e1000000-0000-4000-8000-000000000004';
+     where id = 'e1000000-0000-4000-8000-000000000005';
 
     if v_cby is not null or v_cat is not null then
       raise exception 'the upload of the document confirmed the payment schedule (confirmer %)', v_cby;

@@ -374,15 +374,26 @@ select tap.is_true($sql$
                        and c.data_type    = e.data_type));$sql$,
   'P3-01: public.transporter_vehicles has the new PR3 columns');
 
--- Tommy's decision D2: PR3 adds NO column to the loads
+-- Tommy's decision D2: PR3 adds NO customer-reference column to the loads (no
+-- customer_reference, no request details, no commercial requirements).
+--
+-- The ONE column that PR3 adds to the loads is public.loads.edit_reason, and it
+-- is the column of D7 (the written reason of a management edit of a delivered
+-- load - P3-06k).  The owner has ruled (rule 15s, 22 Nov 2026): D2 bars the
+-- CUSTOMER-REFERENCE fields, D7 needs edit_reason, so the list of the columns
+-- of the loads allows EXACTLY that one column and nothing else.
+--
+-- The columns of D7 on the LEGS (public.legs.edit_reason and the three frozen
+-- GIT snapshot columns) are not in this list - this assertion is about the
+-- loads only.
 select tap.is_true($sql$
   select (select array_agg(c.column_name::text order by c.column_name)
             from information_schema.columns c
            where c.table_schema = 'public'
              and c.table_name   = 'loads')
-       = array['created_at','created_by','customer_id','id','kind',
+       = array['created_at','created_by','customer_id','edit_reason','id','kind',
                'load_value_zar','loadcon','notes','related_load_id','status'];$sql$,
-  'P3-01: public.loads carries no new column (decision D2)');
+  'P3-01: public.loads carries no new column but the edit_reason of D7 (decision D2)');
 
 -- Tommy's decision D3: there is no "untrusted" column anywhere
 select tap.is_true($sql$

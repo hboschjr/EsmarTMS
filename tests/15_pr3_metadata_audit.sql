@@ -823,6 +823,14 @@ select tap.is_true($sql$
 
 -- ---------------------------------------------------------------------------
 -- 21. the insert of a pod checklist item writes an audit row
+--
+-- The FIXTURE: the checklist of a customer holds ONE item per document type
+-- and one item per place in the list (the two unique indexes of the
+-- migration).  The items 101 ('proof_of_delivery', place 0) and 102
+-- ('pod_photo', place 1 -> 7) of this file have taken those two document
+-- types, so the item of this assertion uses a document type of its own
+-- ('waybill', place 2) - with 'pod_photo' the insert would be refused by the
+-- uniqueness and the audit row could never be written.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -833,7 +841,7 @@ select tap.is_true($sql$
       'insert into public.pod_checklist_items (id, customer_id, document_type, display_order)
        values (''ec000000-0000-4000-8000-000000000103'',
                ''c0000000-0000-4000-8000-000000000001'',
-               ''pod_photo'', 2)');
+               ''waybill'', 2)');
 
     select exists (
             select 1
@@ -854,6 +862,11 @@ select tap.is_true($sql$
 
 -- ---------------------------------------------------------------------------
 -- 22. the update of a pod checklist item writes an audit row
+--
+-- The FIXTURE: the item of this assertion uses a document type of its own
+-- ('delivery_note', place 3) - the checklist of the customer holds one item
+-- per document type, so 'pod_photo' (the item 102 of this file) and 'waybill'
+-- (the item 103 of this file) can not be used again.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -864,7 +877,7 @@ select tap.is_true($sql$
       'insert into public.pod_checklist_items (id, customer_id, document_type, display_order)
        values (''ec000000-0000-4000-8000-000000000104'',
                ''c0000000-0000-4000-8000-000000000001'',
-               ''pod_photo'', 3)');
+               ''delivery_note'', 3)');
 
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'update public.pod_checklist_items

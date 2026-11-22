@@ -1,4 +1,4 @@
-# plan: 11
+# plan: 17
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -15,13 +15,30 @@
 #     was CANCELLED before PR3 (they become `cancelled`, the leg without a
 #     vehicle keeps an empty snapshot) and those legs are locked as well;
 #   * a bucket that was public before the migration is private after it
-#     (the should-fix S4 of the review round 1).
+#     (the should-fix S4 of the review round 1);
+#   * a LEGACY blank payment schedule (a row that was written BEFORE PR3
+#     stored the blank as it was - the migration of the blank schedule
+#     normalises the NEW writes only) is stored as MISSING after the upgrade
+#     and it confirms like any other schedule: the confirmation of FINANCE and
+#     the confirmation of MANAGEMENT both succeed and both consume their own
+#     request (the must-fix N6);
+#   * the value edit of a delivered load whose policy lapsed BEFORE the
+#     delivery date is REFUSED (the must-fix N3).
 #
-# The script touches ONE database of its own (tms_upgrade_r1), drops it at the
-# end (also when the test fails) and never touches any other database - not
-# tms_test and not the database of the runner.
+# The migrations of PR3 are NOT a list in this file: the script globs
+# supabase/migrations/*.sql in filename order and applies every migration
+# that is not one of the nine of PR1 and PR2 - the migration of the next
+# round is therefore applied without a change of this file.  While the glob
+# finds NO migration at all the upgrade is INCOMPLETE and every assertion of
+# this file is red (never a silent pass).
+#
+# The script touches ONE database of its own (tms_upgrade_r1 by default - the
+# name is overridden with SCRATCH_DB), drops it at the end (also when the
+# test fails) and never touches any other database - not tms_test and not the
+# database of the runner.
 #
 # Usage:  bash tests/upgrade.sh
+#         SCRATCH_DB=tms_upgrade_r2_work bash tests/upgrade.sh
 # ---------------------------------------------------------------------------
 set -u
 
@@ -37,8 +54,9 @@ PGUSER="${PGUSER:-postgres}"
 # never connects to it: every statement below names its own database.
 unset PGDATABASE
 
-# the ONLY database this script creates and drops
-SCRATCH_DB='tms_upgrade_r1'
+# the ONLY database this script creates and drops - the name may be
+# overridden, the default stays the same
+SCRATCH_DB="${SCRATCH_DB:-tms_upgrade_r1}"
 
 MIGRATIONS_DIR='supabase/migrations'
 
@@ -58,11 +76,36 @@ CANCELLED_LOAD_ID='10000000-0000-4000-8000-0000000000e3'
 CANCELLED_LEG_WITH_VEHICLE='20000000-0000-4000-8000-0000000000e3'
 CANCELLED_LEG_WITHOUT_VEHICLE='20000000-0000-4000-8000-0000000000e4'
 
-# the migration of the review round 1
-REVIEW_MIGRATION='20261122100400_pr3_review_r1.sql'
+# the fixture of the LEGACY payment schedules (the must-fix N6): the rows that
+# were written BEFORE PR3 - a blank schedule was stored as it was, there is no
+# backfill for these rows
+BLANK_EMPTY_ID='b0000000-0000-4000-8000-0000000000f1'
+BLANK_SPACES_ID='b0000000-0000-4000-8000-0000000000f2'
+BLANK_TAB_ID='b0000000-0000-4000-8000-0000000000f3'
+BLANK_NBSP_ID='b0000000-0000-4000-8000-0000000000f4'
+BLANK_ZWSP_ID='b0000000-0000-4000-8000-0000000000f5'
+BLANK_MIX_ID='b0000000-0000-4000-8000-0000000000f6'
+REAL_SCHEDULE_ID='b0000000-0000-4000-8000-0000000000f7'
 
-# the migration of the cancelled lock (Herman, 22 Nov 12:56 SAST)
-CANCELLED_LOCK_MIGRATION='20261122100500_cancelled_lock.sql'
+# the rows of the fixture above that hold a BLANK (or a mixed blank) schedule
+BLANK_IDS="'${BLANK_EMPTY_ID}','${BLANK_SPACES_ID}','${BLANK_TAB_ID}','${BLANK_NBSP_ID}','${BLANK_ZWSP_ID}','${BLANK_MIX_ID}'"
+
+# the approval requests of the two confirmations (the must-fix N6): they are
+# raised by the administration user, so the confirmer is somebody else
+FINANCE_REQUEST_ID='30000000-0000-4000-8000-0000000000f1'
+MANAGEMENT_REQUEST_ID='30000000-0000-4000-8000-0000000000f2'
+
+# the fixture of the delivered load whose policy lapses BEFORE the delivery
+# date (the must-fix N3)
+EXPIRED_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000f8'
+EXPIRED_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f8'
+EXPIRED_LOAD_ID='10000000-0000-4000-8000-0000000000f8'
+EXPIRED_LEG_ID='20000000-0000-4000-8000-0000000000f8'
+
+# the users (the seed of the suite creates them)
+FINANCE_ID='a0000000-0000-4000-8000-000000000001'
+ADMINISTRATION_ID='a0000000-0000-4000-8000-000000000002'
+MANAGEMENT_ID='a0000000-0000-4000-8000-000000000004'
 
 # the nine migrations of PR1 and PR2, in filename order
 PR12_MIGRATIONS=(
@@ -77,15 +120,7 @@ PR12_MIGRATIONS=(
   '20261122090300_review_r1.sql'
 )
 
-# the migrations of PR3 that exist today
-PR3_MIGRATIONS=(
-  '20261122100000_onboarding_records.sql'
-  '20261122100100_onboarding_rules.sql'
-  '20261122100200_onboarding_storage.sql'
-  '20261122100300_delivered_lock.sql'
-)
-
-# the eight assertions, in the order they are printed
+# the seventeen assertions, in the order they are printed
 NAMES=(
   'the PR3 migrations apply to the upgraded database'
   'the backfill delivers the legs of the load that was delivered before PR3'
@@ -98,12 +133,22 @@ NAMES=(
   'the backfill closes the open legs of the load that was cancelled before PR3'
   'the leg without a vehicle of the cancelled load keeps an empty snapshot'
   'the backfilled leg of the cancelled load is locked for operations'
+  'the legacy blank payment schedules are stored as missing after the upgrade'
+  'no legacy row keeps a blank payment schedule after the upgrade'
+  'the real payment schedule of the legacy rows is unchanged'
+  'finance confirms the payment schedule of a legacy blank row'
+  'management confirms the payment schedule of a legacy blank row'
+  'the value edit of a delivered load with an expired policy is refused'
 )
+
+# the number of the result lines this file prints
+PLAN_COUNT="${#NAMES[@]}"
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -X -q -v ON_ERROR_STOP=1)
 
 ok_count=0
 LAST_ERROR=''
+RUN_OUTPUT=''
 
 # ---------------------------------------------------------------------------
 # the results
@@ -120,7 +165,7 @@ result_not_ok() {
 # every assertion is red: the upgrade could not be built at all
 fail_all() {
   local i
-  for i in 1 2 3 4 5 6 7 8 9 10 11; do
+  for (( i=1; i<=PLAN_COUNT; i++ )); do
     result_not_ok "$i" "$1"
   done
   exit 1
@@ -156,6 +201,50 @@ select set_config('request.jwt.claims',
 select set_config('role','authenticated', true);
 update public.legs set delivery_date = delivery_date + 7 where id = '$1';
 " >/dev/null 2>&1
+}
+
+# run_as <uid> <sql> - the sql in ONE session with the claims of the user (the
+# same pattern as update_as_operations); the output of the server is in
+# RUN_OUTPUT and the exit status is the status of the statement
+run_as() {
+  RUN_OUTPUT="$("${PSQL[@]}" -d "$SCRATCH_DB" -c "
+select set_config('request.jwt.claims',
+                   json_build_object('sub','$1','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+$2
+" 2>&1)"
+  return $?
+}
+
+# server_error <output> - the message of the server of the first ERROR of the
+# output (empty when the output carries no error)
+server_error() {
+  printf '%s\n' "$1" | grep -m1 -i '^ERROR' | sed 's/^[Ee][Rr][Rr][Oo][Rr]:[[:space:]]*//' \
+    | tr -d '\r' | cut -c1-200
+}
+
+# raise_request <request_id> <target_id> <requester_id> - the approval request
+# of the confirmation is raised by the user of the claims of the session (the
+# guard of the requests stamps the requester with the user that is logged in)
+raise_request() {
+  "${PSQL[@]}" -d "$SCRATCH_DB" -c "
+select set_config('request.jwt.claims',
+                   json_build_object('sub','$3','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+insert into public.approval_requests (id, operation, target_id, status)
+values ('$1', 'payment_schedule_confirmation', '$2', 'pending');
+" >/dev/null 2>&1
+}
+
+# confirm_schedule <uid> <request_id> <transporter_id> - the approval of the
+# request and the confirmation of the schedule in ONE session with the claims
+# of the user; the output of the server is in RUN_OUTPUT
+confirm_schedule() {
+  run_as "$1" "update public.approval_requests set status = 'approved' where id = '$2';
+update public.transporters
+   set payment_schedule_confirmed_by = auth.uid(),
+       payment_schedule_confirmed_at = now()
+ where id = '$3';"
 }
 
 # ---------------------------------------------------------------------------
@@ -210,7 +299,17 @@ fi
 #     already exists and is public must be private after the migration);
 #   * a transporter, a vehicle with a valid GIT policy, a load with two legs
 #     (the second one WITHOUT a vehicle) and the load DELIVERED - in PR1 and
-#     PR2 the close of a load does NOT deliver its legs.
+#     PR2 the close of a load does NOT deliver its legs;
+#   * a load that was CANCELLED before PR3 (an open leg without a vehicle);
+#   * the LEGACY payment schedules (the must-fix N6): the rows whose schedule
+#     was stored BLANK before PR3 (the empty string, the spaces, the tab, the
+#     no-break space, the zero width space and a MIX of them) and one row
+#     with a REAL schedule ('Net 30') that must stay exactly as it is;
+#   * the delivered load whose policy lapses BEFORE the delivery date (the
+#     must-fix N3): the truck is written with a valid policy, the leg is
+#     written, the load is activated and DELIVERED and ONLY THEN the policy
+#     of the truck lapses - the re-check of the vehicle skips the legs of a
+#     delivered load, so this state is reachable in PR2.
 # ---------------------------------------------------------------------------
 fixture_sql="-- the fixture of the upgrade path
 insert into storage.buckets (id, name, public)
@@ -270,10 +369,76 @@ values ('${CANCELLED_LEG_WITH_VEHICLE}',    '${CANCELLED_LOAD_ID}', 1, '${TRANSP
 on conflict (id) do nothing;
 
 update public.loads set status = 'cancelled' where id = '${CANCELLED_LOAD_ID}';
+
+-- the LEGACY payment schedules (the must-fix N6): before PR3 a blank schedule
+-- was stored as it was - there is no backfill for these rows
+insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+values ('${BLANK_EMPTY_ID}', 'Legacy Blank Empty', 'TR-B1',
+        'Legacy Blank Empty', 'draft', ''),
+       ('${BLANK_SPACES_ID}', 'Legacy Blank Spaces', 'TR-B2',
+        'Legacy Blank Spaces', 'draft', '   '),
+       ('${BLANK_TAB_ID}', 'Legacy Blank Tab', 'TR-B3',
+        'Legacy Blank Tab', 'draft', E'\t'),
+       ('${BLANK_NBSP_ID}', 'Legacy Blank No Break Space', 'TR-B4',
+        'Legacy Blank No Break Space', 'draft', U&'\00a0'),
+       ('${BLANK_ZWSP_ID}', 'Legacy Blank Zero Width Space', 'TR-B5',
+        'Legacy Blank Zero Width Space', 'draft', U&'\200b'),
+       ('${BLANK_MIX_ID}', 'Legacy Blank Mixed', 'TR-B6',
+        'Legacy Blank Mixed', 'draft', E'\t  ' || U&'\00a0' || '  '),
+       ('${REAL_SCHEDULE_ID}', 'Legacy Real Schedule', 'TR-B7',
+        'Legacy Real Schedule', 'draft', 'Net 30')
+on conflict (id) do nothing;
+
+-- the delivered load whose policy lapses BEFORE the delivery date (the
+-- must-fix N3): the truck is written with a VALID policy
+insert into public.transporters (id, name, sage_code, sage_name, status)
+values ('${EXPIRED_TRANSPORTER_ID}', 'Test Upgrade Expired Transporter', 'TR-UPG-08',
+        'Test Upgrade Expired Transporter', 'draft')
+on conflict (id) do nothing;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${EXPIRED_VEHICLE_ID}', '${EXPIRED_TRANSPORTER_ID}', 'TEST-UPG-08', 'GIT-UPG-008',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+values ('${EXPIRED_LOAD_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'upgrade path fixture expired policy')
+on conflict (id) do nothing;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                         delivery_date, status)
+values ('${EXPIRED_LEG_ID}', '${EXPIRED_LOAD_ID}', 1, '${EXPIRED_TRANSPORTER_ID}',
+        '${EXPIRED_VEHICLE_ID}', current_date + 30, 'planned')
+on conflict (id) do nothing;
+
+-- the load is activated (the GIT check of the activation passes: the policy
+-- of the truck is valid) and then it is DELIVERED
+update public.loads set status = 'active' where id = '${EXPIRED_LOAD_ID}';
+update public.loads set status = 'delivered' where id = '${EXPIRED_LOAD_ID}';
+
+-- ONLY NOW the policy of the truck lapses early: the re-check of the vehicle
+-- skips the legs of a delivered load, so the update is accepted - this is how
+-- the state is reachable in PR2
+update public.transporter_vehicles
+   set git_expiry = current_date + 5
+ where id = '${EXPIRED_VEHICLE_ID}';
 "
 
 if ! "${PSQL[@]}" -d "$SCRATCH_DB" -c "$fixture_sql" >/dev/null 2>&1; then
   fail_all "the fixture of the upgrade path could not be written"
+fi
+
+# the two approval requests of the confirmations (the must-fix N6) - they are
+# raised by the administration user, so the confirmer is somebody else
+if ! raise_request "$FINANCE_REQUEST_ID" "$BLANK_EMPTY_ID" "$ADMINISTRATION_ID"; then
+  fail_all "the approval request of the confirmation of finance could not be raised"
+fi
+
+if ! raise_request "$MANAGEMENT_REQUEST_ID" "$BLANK_SPACES_ID" "$ADMINISTRATION_ID"; then
+  fail_all "the approval request of the confirmation of management could not be raised"
 fi
 
 # the fixture really exists - the load and BOTH of its legs
@@ -285,70 +450,90 @@ cancelled_rows="$(query "select count(*) from public.loads where id = '${CANCELL
 cancelled_leg_rows="$(query "select count(*) from public.legs where load_id = '${CANCELLED_LOAD_ID}';")"
 cancelled_status="$(query "select status from public.loads where id = '${CANCELLED_LOAD_ID}';")"
 
+# the legacy payment schedules are in place - the blanks are stored as they
+# were (before PR3 there is no normalisation at all) and the real schedule is
+# 'Net 30'
+legacy_rows="$(query "select count(*) from public.transporters
+                        where id in (${BLANK_IDS}, '${REAL_SCHEDULE_ID}');")"
+legacy_null="$(query "select count(*) from public.transporters
+                        where id in (${BLANK_IDS}, '${REAL_SCHEDULE_ID}')
+                          and payment_schedule is null;")"
+legacy_empty="$(query "select count(*) from public.transporters
+                        where id = '${BLANK_EMPTY_ID}'
+                          and payment_schedule = '';")"
+legacy_real="$(query "select count(*) from public.transporters
+                       where id = '${REAL_SCHEDULE_ID}'
+                         and payment_schedule = 'Net 30';")"
+request_rows="$(query "select count(*) from public.approval_requests
+                        where id in ('${FINANCE_REQUEST_ID}', '${MANAGEMENT_REQUEST_ID}')
+                          and operation = 'payment_schedule_confirmation'
+                          and status = 'pending'
+                          and requested_by = '${ADMINISTRATION_ID}';")"
+
+# the delivered load with the policy that lapses early is in place
+expired_load_rows="$(query "select count(*) from public.loads
+                              where id = '${EXPIRED_LOAD_ID}'
+                                and status = 'delivered'
+                                and load_value_zar = 100000.00;")"
+expired_leg_rows="$(query "select count(*) from public.legs
+                             where id = '${EXPIRED_LEG_ID}'
+                               and delivery_date = current_date + 30;")"
+expired_vehicle_rows="$(query "select count(*) from public.transporter_vehicles
+                                 where id = '${EXPIRED_VEHICLE_ID}'
+                                   and git_cover_limit_zar = 500000.00
+                                   and git_expiry = current_date + 5;")"
+
 if [ "$load_rows" != "1" ] || [ "$leg_rows" != "2" ] || [ "$load_status" != "delivered" ] \
    || [ "$bucket_public" != "t" ] \
    || [ "$cancelled_rows" != "1" ] || [ "$cancelled_leg_rows" != "2" ] \
-   || [ "$cancelled_status" != "cancelled" ]; then
-  fail_all "the fixture of the upgrade path is not in place (load=${load_rows:-0} legs=${leg_rows:-0} status=${load_status:-none} bucket_public=${bucket_public:-none} cancelled_load=${cancelled_rows:-0} cancelled_legs=${cancelled_leg_rows:-0} cancelled_status=${cancelled_status:-none})"
+   || [ "$cancelled_status" != "cancelled" ] \
+   || [ "$legacy_rows" != "7" ] || [ "$legacy_null" != "0" ] || [ "$legacy_empty" != "1" ] \
+   || [ "$legacy_real" != "1" ] || [ "$request_rows" != "2" ] \
+   || [ "$expired_load_rows" != "1" ] || [ "$expired_leg_rows" != "1" ] \
+   || [ "$expired_vehicle_rows" != "1" ]; then
+  fail_all "the fixture of the upgrade path is not in place (load=${load_rows:-0} legs=${leg_rows:-0} status=${load_status:-none} bucket_public=${bucket_public:-none} cancelled_load=${cancelled_rows:-0} cancelled_legs=${cancelled_leg_rows:-0} cancelled_status=${cancelled_status:-none} legacy=${legacy_rows:-0} legacy_null=${legacy_null:-none} legacy_empty=${legacy_empty:-0} legacy_real=${legacy_real:-0} requests=${request_rows:-0} expired_load=${expired_load_rows:-0} expired_leg=${expired_leg_rows:-0} expired_vehicle=${expired_vehicle_rows:-0})"
 fi
 
 # ---------------------------------------------------------------------------
-# 7. the migrations of PR3
+# 7. the migrations of PR3 - EVERY migration of the directory that is not one
+# of the nine of PR1 and PR2, in filename order
+#
+# The glob is the list: the migration of the next round is applied without a
+# change of this file.  While the glob finds NO migration at all the upgrade
+# is INCOMPLETE, so every assertion of this file is red (never a silent
+# pass).
 # ---------------------------------------------------------------------------
-for m in "${PR3_MIGRATIONS[@]}"; do
-  if [ ! -f "$MIGRATIONS_DIR/$m" ]; then
-    fail_all "the PR3 migration $m is missing"
-  fi
-  if ! apply_file "$MIGRATIONS_DIR/$m"; then
-    fail_all "the PR3 migration $m failed: $LAST_ERROR"
+PR3_MIGRATIONS=()
+shopt -s nullglob
+for m in "$MIGRATIONS_DIR"/*.sql; do
+  base="${m##*/}"
+  is_pr12=0
+  for old in "${PR12_MIGRATIONS[@]}"; do
+    if [ "$base" = "$old" ]; then
+      is_pr12=1
+      break
+    fi
+  done
+  if [ "$is_pr12" -eq 0 ]; then
+    PR3_MIGRATIONS+=("$base")
   fi
 done
+shopt -u nullglob
 
-# the migration of the review round 1 - while it is missing the upgrade is
-# INCOMPLETE, so every assertion of this file is red (never a silent pass)
-if [ ! -f "$MIGRATIONS_DIR/$REVIEW_MIGRATION" ]; then
-  result_not_ok 1 "the PR3 review round 1 migration $REVIEW_MIGRATION is missing"
-  local_i=2
-  while [ "$local_i" -le 11 ]; do
-    result_not_ok "$local_i" "not evaluated: the PR3 review round 1 migration $REVIEW_MIGRATION is missing"
-    local_i=$((local_i + 1))
-  done
-  exit 1
+if [ "${#PR3_MIGRATIONS[@]}" -eq 0 ]; then
+  fail_all "no migration of PR3 was found in $MIGRATIONS_DIR - the upgrade is INCOMPLETE"
 fi
 
-if ! apply_file "$MIGRATIONS_DIR/$REVIEW_MIGRATION"; then
-  result_not_ok 1 "the PR3 review round 1 migration $REVIEW_MIGRATION failed: $LAST_ERROR"
-  local_i=2
-  while [ "$local_i" -le 11 ]; do
-    result_not_ok "$local_i" "not evaluated: the PR3 review round 1 migration $REVIEW_MIGRATION failed to apply"
-    local_i=$((local_i + 1))
-  done
-  exit 1
-fi
-
-# the migration of the CANCELLED lock (Herman, 22 Nov 12:56 SAST) - while it is
-# missing the upgrade is INCOMPLETE, so every assertion of this file is red
-if [ ! -f "$MIGRATIONS_DIR/$CANCELLED_LOCK_MIGRATION" ]; then
-  result_not_ok 1 "the cancelled lock migration $CANCELLED_LOCK_MIGRATION is missing"
-  local_i=2
-  while [ "$local_i" -le 11 ]; do
-    result_not_ok "$local_i" "not evaluated: the cancelled lock migration $CANCELLED_LOCK_MIGRATION is missing"
-    local_i=$((local_i + 1))
-  done
-  exit 1
-fi
-
-# the migration of the CANCELLED lock comes AFTER the migration of the review
-# round 1 (that is the filename order: 20261122100400 before 20261122100500)
-if ! apply_file "$MIGRATIONS_DIR/$CANCELLED_LOCK_MIGRATION"; then
-  result_not_ok 1 "the cancelled lock migration $CANCELLED_LOCK_MIGRATION failed: $LAST_ERROR"
-  local_i=2
-  while [ "$local_i" -le 11 ]; do
-    result_not_ok "$local_i" "not evaluated: the cancelled lock migration $CANCELLED_LOCK_MIGRATION failed to apply"
-    local_i=$((local_i + 1))
-  done
-  exit 1
-fi
+applied_migrations=''
+for m in "${PR3_MIGRATIONS[@]}"; do
+  if [ ! -f "$MIGRATIONS_DIR/$m" ]; then
+    fail_all "the PR3 migration $MIGRATIONS_DIR/$m is missing (applied so far: ${applied_migrations:-none})"
+  fi
+  if ! apply_file "$MIGRATIONS_DIR/$m"; then
+    fail_all "the PR3 migration $m failed: $LAST_ERROR (applied so far: ${applied_migrations:-none})"
+  fi
+  applied_migrations="${applied_migrations:+$applied_migrations, }$m"
+done
 
 # assertion 1 - every migration of PR3 applied without an error
 result_ok 1
@@ -455,7 +640,7 @@ else
     reason="$reason the leg with the vehicle is not locked"
   fi
   if [ "$lock_without_vehicle" -eq 0 ]; then
-    reason="$reason the leg without the vehicle is not locked"
+    reason="$reason the leg without a vehicle is not locked"
   fi
   result_not_ok 8 "$reason"
 fi
@@ -518,9 +703,155 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# the exit status: 0 only when all the eleven assertions are ok
+# 12 - 16 - the LEGACY blank payment schedules (the must-fix N6)
+#
+# The migration of the blank schedule normalises the NEW writes only (a
+# BEFORE INSERT/UPDATE trigger) and it has NO backfill: a row whose schedule
+# was stored blank BEFORE the upgrade keeps its blank value.  The confirmation
+# of such a row then fails - the blank is normalised to NULL by the trigger,
+# so the schedule changed in the same statement (the rule of S3) and finance
+# may not change the schedule at all.  A blank schedule means a MISSING one
+# (Herman and Dennis, 22 Nov 13:03 SAST) and it confirms like any other.
 # ---------------------------------------------------------------------------
-if [ "$ok_count" -eq 11 ]; then
+
+# assertion 12 - every legacy blank (and mixed) schedule is stored as MISSING
+legacy_null_after="$(query "select count(*) from public.transporters
+                              where id in (${BLANK_IDS})
+                                and payment_schedule is null;")"
+if [ "$legacy_null_after" = "6" ]; then
+  result_ok 12
+else
+  result_not_ok 12 "expected 6 legacy blank schedules stored as NULL, got ${legacy_null_after:-0}"
+fi
+
+# assertion 13 - no legacy row keeps a blank schedule (the blank is the
+# visible characters test: nothing is left after the whitespace and the
+# invisible characters are stripped)
+legacy_blank_after="$(query "select count(*) from public.transporters
+                               where id in (${BLANK_IDS})
+                                 and payment_schedule is not null
+                                 and private.visible_text(payment_schedule) = '';")"
+if [ "$legacy_blank_after" = "0" ]; then
+  result_ok 13
+else
+  result_not_ok 13 "expected 0 legacy rows that still hold a blank schedule, got ${legacy_blank_after:-0}"
+fi
+
+# assertion 14 - the REAL schedule of the legacy rows is unchanged
+real_schedule_after="$(query "select count(*) from public.transporters
+                                where id = '${REAL_SCHEDULE_ID}'
+                                  and payment_schedule = 'Net 30';")"
+if [ "$real_schedule_after" = "1" ]; then
+  result_ok 14
+else
+  result_not_ok 14 "the real payment schedule of the fixture is not 'Net 30' any more (${real_schedule_after:-0} matching rows)"
+fi
+
+# assertion 15 - FINANCE confirms the payment schedule of a legacy blank row:
+# the request of the confirmation is approved by finance, the confirmation is
+# stored and the request is CONSUMED
+confirm_schedule "$FINANCE_ID" "$FINANCE_REQUEST_ID" "$BLANK_EMPTY_ID"
+finance_status=$?
+finance_error="$(server_error "$RUN_OUTPUT")"
+finance_confirmation="$(query "select count(*) from public.transporters
+                                where id = '${BLANK_EMPTY_ID}'
+                                  and payment_schedule_confirmed_by = '${FINANCE_ID}'
+                                  and payment_schedule_confirmed_at is not null;")"
+finance_consumed="$(query "select count(*) from public.approval_requests
+                            where id = '${FINANCE_REQUEST_ID}'
+                              and consumed_at is not null
+                              and consumed_by = '${FINANCE_ID}';")"
+
+if [ "$finance_status" -eq 0 ] && [ "$finance_confirmation" = "1" ] \
+   && [ "$finance_consumed" = "1" ]; then
+  result_ok 15
+else
+  reason="the confirmation of finance is not stored (${finance_confirmation:-0}/1) and the request is not consumed (${finance_consumed:-0}/1)"
+  if [ "$finance_status" -ne 0 ]; then
+    reason="$reason: the confirmation of finance was refused: ${finance_error:-no message of the server}"
+  fi
+  result_not_ok 15 "$reason"
+fi
+
+# assertion 16 - MANAGEMENT confirms the payment schedule of ANOTHER legacy
+# blank row: its own request, its own approval, its own confirmation and the
+# request is consumed
+confirm_schedule "$MANAGEMENT_ID" "$MANAGEMENT_REQUEST_ID" "$BLANK_SPACES_ID"
+management_status=$?
+management_error="$(server_error "$RUN_OUTPUT")"
+management_confirmation="$(query "select count(*) from public.transporters
+                                  where id = '${BLANK_SPACES_ID}'
+                                    and payment_schedule_confirmed_by = '${MANAGEMENT_ID}'
+                                    and payment_schedule_confirmed_at is not null;")"
+management_consumed="$(query "select count(*) from public.approval_requests
+                              where id = '${MANAGEMENT_REQUEST_ID}'
+                                and consumed_at is not null
+                                and consumed_by = '${MANAGEMENT_ID}';")"
+
+if [ "$management_status" -eq 0 ] && [ "$management_confirmation" = "1" ] \
+   && [ "$management_consumed" = "1" ]; then
+  result_ok 16
+else
+  reason="the confirmation of management is not stored (${management_confirmation:-0}/1) and the request is not consumed (${management_consumed:-0}/1)"
+  if [ "$management_status" -ne 0 ]; then
+    reason="$reason: the confirmation of management was refused: ${management_error:-no message of the server}"
+  fi
+  result_not_ok 16 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 17 - the delivered load whose policy lapsed BEFORE the delivery date (the
+# must-fix N3)
+#
+# The value edit of a delivered load is judged leg by leg: the cover of the
+# delivery date (the snapshot of the leg) AND the expiry of the snapshot
+# against the delivery date.  The new value (400000) is BELOW the cover of
+# the snapshot (500000), so only the expiry of the policy can refuse the edit.
+# ---------------------------------------------------------------------------
+expired_value_before="$(query "select load_value_zar from public.loads where id = '${EXPIRED_LOAD_ID}';")"
+run_as "$MANAGEMENT_ID" "update public.loads
+                           set load_value_zar = 400000.00,
+                               edit_reason = 'A reason long enough for the override rule'
+                         where id = '${EXPIRED_LOAD_ID}';"
+expired_edit_status=$?
+expired_error="$(server_error "$RUN_OUTPUT")"
+expired_value_after="$(query "select load_value_zar from public.loads where id = '${EXPIRED_LOAD_ID}';")"
+
+expired_lower="$(printf '%s' "$expired_error" | tr '[:upper:]' '[:lower:]')"
+expiry_rule=0
+case "$expired_lower" in
+  *expir*) expiry_rule=1 ;;
+esac
+role_problem=0
+case "$expired_lower" in
+  *"row-level security"*|*"row level security"*|*"permission denied"*|*"may not be changed by"*)
+    role_problem=1 ;;
+esac
+
+if [ "$expired_edit_status" -ne 0 ] && [ "$expiry_rule" -eq 1 ] \
+   && [ "$role_problem" -eq 0 ] && [ -n "$expired_value_before" ] \
+   && [ "$expired_value_before" = "$expired_value_after" ]; then
+  result_ok 17
+else
+  if [ "$expired_edit_status" -eq 0 ]; then
+    reason="the value edit of the delivered load was NOT refused - the expiry of the policy is not checked"
+  elif [ "$expiry_rule" -eq 0 ]; then
+    reason="the refusal is not the expiry rule of the policy: ${expired_error:-no message of the server}"
+  elif [ "$role_problem" -eq 1 ]; then
+    reason="the refusal is a role or an RLS problem and not the expiry rule: ${expired_error:-no message of the server}"
+  else
+    reason="the value edit of the delivered load was refused: ${expired_error:-no message of the server}"
+  fi
+  if [ "$expired_value_before" != "$expired_value_after" ]; then
+    reason="$reason and the value of the load changed (${expired_value_before:-none} -> ${expired_value_after:-none})"
+  fi
+  result_not_ok 17 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# the exit status: 0 only when all the assertions are ok
+# ---------------------------------------------------------------------------
+if [ "$ok_count" -eq "$PLAN_COUNT" ]; then
   exit 0
 fi
 exit 1

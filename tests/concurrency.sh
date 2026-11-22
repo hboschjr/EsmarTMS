@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 8
+# plan: 10
 # ---------------------------------------------------------------------------
 # tests/concurrency.sh
 #
@@ -16,7 +16,7 @@
 # The second test is the concurrent GIT race of the PR1 review (Dennis, must-fix
 # 8) - see the R1-8 section at the bottom of this file.
 #
-# Prints exactly eight result lines:
+# Prints exactly ten result lines:
 #   ok - concurrent creation issues 100 unique loadcons
 #   not ok - concurrent creation issues 100 unique loadcons (...)
 #   ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
@@ -33,6 +33,10 @@
 #   not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (...)
 #   ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state
 #   not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (...)
+#   ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state
+#   not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (...)
+#   ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state
+#   not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (...)
 # ---------------------------------------------------------------------------
 set -u
 
@@ -338,15 +342,24 @@ fi
 # seed is not there.
 # ---------------------------------------------------------------------------
 RACE_OPS_ID='a0000000-0000-4000-8000-000000000003'
+RACE_ADMIN1_ID='a0000000-0000-4000-8000-0000000000f5'
+RACE_ADMIN2_ID='a0000000-0000-4000-8000-0000000000f6'
 
 "${PSQL[@]}" -c "
   insert into auth.users (id, email) values
-    ('${RACE_OPS_ID}', 'race-operations@test.local')
+    ('${RACE_OPS_ID}', 'race-operations@test.local'),
+    ('${RACE_ADMIN1_ID}', 'race-admin1@test.local'),
+    ('${RACE_ADMIN2_ID}', 'race-admin2@test.local')
   on conflict (id) do nothing;
 
   insert into public.app_users (user_id, role, active)
   values ('${RACE_OPS_ID}', 'operations', true)
-  on conflict (user_id) do update set role = 'operations', active = true;" >/dev/null 2>&1
+  on conflict (user_id) do update set role = 'operations', active = true;
+
+  insert into public.app_users (user_id, role, active)
+  values ('${RACE_ADMIN1_ID}', 'administration', true),
+         ('${RACE_ADMIN2_ID}', 'administration', true)
+  on conflict (user_id) do update set role = 'administration', active = true;" >/dev/null 2>&1
 
 # ---------------------------------------------------------------------------
 # closure_race_setup - the setup of a closure race
@@ -437,8 +450,8 @@ closure_race_setup() {
 #     its commit before the close of A takes its first lock.  The order is
 #     PROVED by the output of the two sessions: A reads the leg without a
 #     lock before its close (A_PRE is 'new' only when the commit of B has
-#     already happened) and the clocks of the two sessions (B_TS of the end
-#     of the edit of B and A_TS of the start of the close of A).
+#     already happened).  The CLOCKS of the sessions are NOT part of the proof
+#     (S2 of the review round 2 - the owner accepts the deadlock).
 #
 # ALL THREE outcomes leave a CONSISTENT database: the transaction that lost
 # the deadlock changed NOTHING (it was rolled back in full) and it is
@@ -466,8 +479,10 @@ closure_race_setup "${C1_TRANSPORTER_ID}" "${C1_VEHICLE_ID}" "${C1_LOAD_ID}" \
 # The session RECORDS the order of the two sessions: the state of the leg
 # before the close of A starts (A_PRE) and the clock at the start of the close
 # (A_TS).  The leg is read without a lock, so A sees the NEW delivery date
-# only when the commit of B has already happened - that is the proof of the
-# third outcome (B first, A second).
+# only when the commit of B has already happened - that is the marker of the
+# third outcome (B first, A second).  The CLOCKS are NOT part of the decision
+# any more (S2 of the review round 2) - they are printed in the message of a
+# failure only.
 cat >"$work/race_c1_a.sql" <<SQL
 begin;
 select 'A_PRE=' || coalesce((select case when delivery_date = current_date + 40 then 'new' else 'orig' end
@@ -483,8 +498,8 @@ SQL
 # transaction of A is still open
 #
 # The session records the clock at the end of its edit (B_TS): the commit of B
-# follows immediately, so a B_TS that is EARLIER than the A_TS of the close
-# proves that B was committed BEFORE the close of A started.
+# follows immediately.  The clock is NOT part of the decision any more (S2 of
+# the review round 2) - it is printed in the message of a failure only.
 cat >"$work/race_c1_b.sql" <<SQL
 begin;
 select set_config('request.jwt.claims', json_build_object('sub','${RACE_OPS_ID}','role','authenticated')::text, true);
@@ -548,22 +563,18 @@ fi
 # (B first, A second) and not a bug: the close of A then closes the leg that
 # already carries the new delivery date of B.
 #
-# The proof of the order:
-#   * A_PRE - the state of the leg that A read WITHOUT a lock before its
-#     close: it is 'new' only when the commit of B has already happened;
-#   * B_TS - the clock at the end of the edit of B (its commit follows
-#     immediately) and A_TS - the clock at the start of the close of A: a
-#     B_TS that is earlier than the A_TS proves the same order.
+# S2 of the review round 2 (Dennis): the CLOCKS (B_TS and A_TS) are NOT part
+# of the decision any more.  The outcome 3 ("the leg is delivered and it
+# carries the new delivery date of operations") is a consistent serial
+# outcome BY CONSTRUCTION - the two sessions are serialised by the locks of
+# the database, so the leg can only carry the new date when the commit of B
+# was the first one - and the owner accepts the deadlock of this race.
+#
+# The markers of the two sessions (A_PRE, B_TS and A_TS) are still read: they
+# are printed in the message of a failure, for the reader.
 a_pre="$(sed -n 's/^A_PRE=//p' "$work/race_c1_a.out" | head -n 1)"
 b_ts="$(sed -n 's/^B_TS=//p' "$work/race_c1_b.out" | head -n 1)"
 a_ts="$(sed -n 's/^A_TS=//p' "$work/race_c1_a.out" | head -n 1)"
-
-b_first='no'
-if [ "$a_pre" = "new" ]; then
-  b_first='yes'
-elif [ -n "$b_ts" ] && [ -n "$a_ts" ] && [ "$b_ts" \< "$a_ts" ]; then
-  b_first='yes'
-fi
 
 if [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
    && [ "$leg_date" = "orig" ] && [ "$a_kind" = "none" ] \
@@ -580,7 +591,7 @@ elif [ "$load_status" = "active" ] && [ "$leg_status" = "planned" ] \
   echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)"
 elif [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
      && [ "$leg_date" = "new" ] && [ "$a_kind" = "none" ] \
-     && [ "$b_kind" = "none" ] && [ "$b_first" = "yes" ]; then
+     && [ "$b_kind" = "none" ]; then
   # outcome 3: the edit of operations was committed FIRST and the close of the
   # load ran after it - a legitimate serial order and not a bug
   echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 3: the edit of operations was committed BEFORE the close of the load started - the load is delivered, the leg is delivered with the new delivery date of operations and both sessions committed)"
@@ -666,21 +677,30 @@ fi
 # P3R1-C3: a cover cut on the truck and the close of the load end in one
 # consistent state
 #
-# Session A closes the load (status 'delivered'), session B (operations)
+# Session A closes the load (status 'delivered'), session B (administration)
 # cuts the cover of the truck of that load to 1 000 - far below the value of
 # the load (100 000).
 #
-# The end state has to be consistent: a load that is NOT delivered keeps a
-# cover that still covers its value.  When the load is still open, the cut
-# is refused (the GIT re-check of the vehicle re-checks the leg of the open
-# load); when the load is already delivered, the cut may have gone through
-# (the guard of the vehicle does not re-check a closed leg) - that is
-# consistent as well.
+# THE END STATE has to be consistent:
+#   * the load is 'delivered' - the leg of that load carries the GIT snapshot
+#     of the truck: the cover of the snapshot is NOT NULL and it covers the
+#     value of the load (100 000).  A NULL snapshot is a FAILURE: the close of
+#     a load has to take the snapshot of the truck of its leg;
+#   * the load is NOT delivered - the cut was refused (the GIT re-check of the
+#     vehicle re-checks the leg of the open load) and the cover of the truck
+#     is still the cover of the setup (500 000).
 #
-# NOTE: the operations user may not change a truck at all - the RLS of
-# public.transporter_vehicles names administration and management only - so
-# the cut of session B changes no row and the cover that is stored is the
-# cover of the setup.
+# N5 OF THE REVIEW ROUND 2 (Dennis): the cover cut ran as the OPERATIONS user
+# and the RLS of public.transporter_vehicles names administration and
+# management only - so the cut changed NO row and raised NO error: the race
+# never ran and the assertion was VACUOUS.  Session B runs as an
+# ADMINISTRATION user now and it REPORTS the number of the rows it changed:
+#   B_ROWS=1 - the cut went through;
+#   B_ROWS=0 without an error - the vacuous case (the RLS no-op) and a
+#              FAILURE;
+#   an error that mentions GIT (or the cover or the expiry) - the cut was
+#              refused by the GIT or by the lock of the rows and that is a
+#              consistent outcome.
 # ---------------------------------------------------------------------------
 C3_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000f4'
 C3_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f4'
@@ -700,43 +720,394 @@ commit;
 SQL
 "${PSQL[@]}" -f "$work/race_c3_a.sql" >"$work/race_c3_a.out" 2>&1 &
 
-# session B: the cut of the cover, as the operations user, while the
+# session B: the cut of the cover, as the ADMINISTRATION user, while the
 # transaction of A is still open
+#
+# The number of the rows that the UPDATE really changed is written out: a cut
+# that changed NOTHING (and that raised no error) is the RLS no-op of the
+# review round 1 and it is NOT ok.
 cat >"$work/race_c3_b.sql" <<SQL
 begin;
-select set_config('request.jwt.claims', json_build_object('sub','${RACE_OPS_ID}','role','authenticated')::text, true);
+select set_config('request.jwt.claims', json_build_object('sub','${RACE_ADMIN1_ID}','role','authenticated')::text, true);
 select set_config('role','authenticated', true);
-update public.transporter_vehicles set git_cover_limit_zar = 1000.00 where id = '${C3_VEHICLE_ID}';
+with u as (
+  update public.transporter_vehicles set git_cover_limit_zar = 1000.00
+   where id = '${C3_VEHICLE_ID}'
+  returning 1)
+select 'B_ROWS=' || count(*) from u;
 commit;
 SQL
 "${PSQL[@]}" -f "$work/race_c3_b.sql" >"$work/race_c3_b.out" 2>&1 &
 
 wait
 
-# the state of the race: the status of the load and the cover that is stored
+# the state of the race: the status of the load, the cover that is stored and
+# the cover of the snapshot of the leg
 race_state="$("${PSQL[@]}" -c "
   select coalesce((select status from public.loads
                     where id = '${C3_LOAD_ID}'), 'missing') || '|' ||
          coalesce((select git_cover_limit_zar from public.transporter_vehicles
-                    where id = '${C3_VEHICLE_ID}')::text, 'missing');
+                    where id = '${C3_VEHICLE_ID}')::text, 'missing') || '|' ||
+         coalesce((select git_snapshot_cover_limit_zar from public.legs
+                    where id = '${C3_LEG_ID}')::text, 'NULL');
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
 load_status="${race_state%%|*}"
-cover="${race_state##*|}"
+race_rest="${race_state#*|}"
+cover="${race_rest%%|*}"
+snapshot="${race_rest##*|}"
 
-# a load that is not delivered keeps a cover that covers its value
+# the statement of session B has to have DONE something: it changed exactly
+# one row, or it was refused by the GIT or by the lock of the rows.  A change
+# of NO row without an error is the vacuous case of the review round 1 (the
+# RLS of the operations user) and it is a FAILURE.
+b_rows="$(sed -n 's/^B_ROWS=//p' "$work/race_c3_b.out" | head -n 1 | tr -d '[:space:]')"
+b3_errors="$(grep -i 'error' "$work/race_c3_b.out" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+
+b_effect='none'
+if [ "${b_rows:-0}" = "1" ]; then
+  b_effect='changed'
+elif [ -n "${b3_errors:-}" ]; then
+  case "$b3_errors" in
+    *GIT*|*cover*|*expir*) b_effect='refused' ;;
+    *)                     b_effect='other' ;;
+  esac
+fi
+
+# the state that is STORED: a delivered load keeps the snapshot of the truck
+# of its leg (and that snapshot covers the value of the load), an open load
+# keeps a cover that still covers its value (the cut was refused)
 consistent="$("${PSQL[@]}" -c "
   select case
            when (select status from public.loads where id = '${C3_LOAD_ID}') = 'delivered'
-             or (select git_cover_limit_zar from public.transporter_vehicles
+             then case
+                    when (select git_snapshot_cover_limit_zar from public.legs
+                           where id = '${C3_LEG_ID}') is not null
+                     and (select git_snapshot_cover_limit_zar from public.legs
+                           where id = '${C3_LEG_ID}') >= 100000
+                    then 'yes' else 'no' end
+           when (select git_cover_limit_zar from public.transporter_vehicles
                   where id = '${C3_VEHICLE_ID}') = 500000
-           then 'yes'
+             then 'yes'
            else 'no'
          end;
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
-if [ "${consistent:-no}" = "yes" ]; then
+if [ "${b_effect:-none}" != "changed" ] && [ "${b_effect:-none}" != "refused" ]; then
+  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed NO row and raised NO error - the RLS no-op of the review round 1: rows=[${b_rows:-none}] errors=[${b3_errors:-no error}])"
+elif [ "${consistent:-no}" = "yes" ]; then
   echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state"
 else
-  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (status=${load_status:-unknown} cover=${cover:-unknown})"
+  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (status=${load_status:-unknown} cover=${cover:-unknown} snapshot=${snapshot:-unknown} B=[${b3_errors:-no error}])"
+fi
+
+# ---------------------------------------------------------------------------
+# P3R2-C4 and P3R2-C5: the race of a compliance document against the move of
+# its truck (C4) or of its driver (C5) to another transporter
+#
+# THE BUG (must-fix N4 of the review round 2): the guard of a compliance
+# document (private.compliance_document_guard) reads the transporter of the
+# vehicle (or of the driver) WITHOUT a row lock, and the guard of the vehicle
+# (or of the driver) refuses a move only when a document is ALREADY
+# COMMITTED.  Under READ COMMITTED a concurrent move and a concurrent insert
+# of a document therefore BOTH commit: the document ends up on the FIRST
+# transporter while the truck (or the driver) is already on the SECOND one.
+# A document is the EVIDENCE of one transporter - that state is NOT consistent.
+#
+# Every test races BOTH orders of the two sessions:
+#   race 1 - the move comes first: session A moves the truck (or the driver)
+#     and holds its transaction open, session B inserts the document;
+#   race 2 - the document comes first: session B inserts the document and
+#     holds its transaction open, session A moves the truck (or the driver).
+#
+# THE START ORDER IS PROVEN AND NEVER SLEPT ON: every session has an
+# application name of its own and the script polls the catalogue until the
+# row lock of the moved row is held by session A (the xid of the row is the
+# xid of the open transaction of A) or until session B has written its row
+# and has not committed.  When the order can not be proven the test FAILS
+# LOUDLY and the second session is NOT started on a guess.
+#
+# THE ASSERTION is on the state that is STORED: it may NEVER be true that a
+# compliance document of the first transporter exists AND the truck (or the
+# driver) is on the second transporter.  A refusal of one of the two sessions
+# (the document was refused, or the move was refused) leaves a consistent
+# database and it is accepted.
+# ---------------------------------------------------------------------------
+C4_T1_ID='ea000000-0000-4000-8000-000000000001'
+C4_T2_ID='ea000000-0000-4000-8000-000000000002'
+C4_VEHICLE_ID='ea000000-0000-4000-8000-000000000003'
+C4_DOCUMENT_ID='ea000000-0000-4000-8000-000000000004'
+C5_T1_ID='e5000000-0000-4000-8000-000000000001'
+C5_T2_ID='e5000000-0000-4000-8000-000000000002'
+C5_DRIVER_ID='e5000000-0000-4000-8000-000000000003'
+C5_DOCUMENT_ID='e5000000-0000-4000-8000-000000000004'
+
+# the setup of the two races: two transporters for every test, a truck on the
+# first one and a driver on the first one.  The setup runs as postgres (the
+# rules under test are the rules of the concurrency, not the RLS of the setup).
+"${PSQL[@]}" -c "
+  insert into public.transporters (id, name, sage_code, sage_name, status)
+  values ('${C4_T1_ID}', 'Test Race Transporter C4', 'TR-RACE-C4-1',
+          'Test Race Transporter C4', 'draft'),
+         ('${C4_T2_ID}', 'Test Race Transporter C4 B', 'TR-RACE-C4-2',
+          'Test Race Transporter C4 B', 'draft'),
+         ('${C5_T1_ID}', 'Test Race Transporter C5', 'TR-RACE-C5-1',
+          'Test Race Transporter C5', 'draft'),
+         ('${C5_T2_ID}', 'Test Race Transporter C5 B', 'TR-RACE-C5-2',
+          'Test Race Transporter C5 B', 'draft')
+  on conflict (id) do nothing;
+
+  insert into public.transporter_vehicles
+    (id, transporter_id, registration, git_policy_number, git_insurer,
+     git_cover_limit_zar, git_expiry, driver_licence_expiry)
+  values ('${C4_VEHICLE_ID}', '${C4_T1_ID}', 'TEST-RACE-C4-01', 'GIT-RACE-C4-01',
+          'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+  on conflict (id) do nothing;
+
+  insert into public.transporter_drivers
+    (id, transporter_id, full_name, licence_number, licence_expiry)
+  values ('${C5_DRIVER_ID}', '${C5_T1_ID}', 'Test Race Driver C5',
+          'LIC-RACE-C5-01', current_date + 900)
+  on conflict (id) do nothing;" >/dev/null 2>&1
+
+# ---------------------------------------------------------------------------
+# compliance_move_race - the two races of one compliance document against the
+# move of its row to another transporter
+#
+# The globals of the caller (the function reads them):
+#   RACE_TAG     - the suffix of the application names and of the files
+#   RACE_TABLE   - the table of the moved row
+#   RACE_ROW_ID  - the moved row
+#   RACE_DOC_ID  - the document of the race
+#   RACE_T1_ID   - the transporter of the row and of the document
+#   RACE_T2_ID   - the transporter the row is moved to
+#   RACE_DOC_COL - the column of the document that names the row
+#   RACE_USER_A  - the administration user of session A
+#   RACE_USER_B  - the administration user of session B
+#
+# The function sets:
+#   RACE_FAILURE - the reason of the failure (empty when the two races are
+#                  consistent)
+#   RACE_DETAIL  - the state and the errors of the sessions
+# ---------------------------------------------------------------------------
+compliance_move_race() {
+  RACE_FAILURE=''
+  RACE_DETAIL=''
+
+  # ---- race 1: the move of the row comes first ----------------------------
+  cat >"$work/race_${RACE_TAG}_a1.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${RACE_USER_A}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.${RACE_TABLE} set transporter_id = '${RACE_T2_ID}' where id = '${RACE_ROW_ID}';
+select pg_sleep(5);
+commit;
+SQL
+  PGAPPNAME="race_${RACE_TAG}_a" "${PSQL[@]}" -f "$work/race_${RACE_TAG}_a1.sql" \
+    >"$work/race_${RACE_TAG}_a1.out" 2>&1 &
+  a1_pid=$!
+
+  # the ORDER is PROVEN: the xid of the moved row is the xid of the OPEN
+  # transaction of session A - A holds the row lock of the row
+  proven='no'
+  for _ in $(seq 1 100); do
+    held="$("${PSQL[@]}" -c "
+      select count(*)
+        from public.${RACE_TABLE} r, pg_stat_activity a
+       where r.id = '${RACE_ROW_ID}'
+         and a.application_name = 'race_${RACE_TAG}_a'
+         and a.backend_xid is not null
+         and r.xmax::text::bigint = a.backend_xid::text::bigint;" 2>/dev/null \
+      | head -n 1 | tr -d '[:space:]')"
+    if [ "${held:-0}" = "1" ]; then
+      proven='yes'
+      break
+    fi
+    sleep 0.2
+  done
+
+  if [ "$proven" = "yes" ]; then
+    # session B inserts the document while A holds the lock of the row
+    cat >"$work/race_${RACE_TAG}_b1.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${RACE_USER_B}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+insert into public.compliance_documents
+  (id, transporter_id, ${RACE_DOC_COL}, document_type, object_name)
+values ('${RACE_DOC_ID}', '${RACE_T1_ID}', '${RACE_ROW_ID}', 'git_policy',
+        'transporters/${RACE_T1_ID}/compliance/${RACE_DOC_ID}');
+commit;
+SQL
+    PGAPPNAME="race_${RACE_TAG}_b" "${PSQL[@]}" -f "$work/race_${RACE_TAG}_b1.sql" \
+      >"$work/race_${RACE_TAG}_b1.out" 2>&1 &
+    b1_pid=$!
+    wait "$b1_pid"
+    wait "$a1_pid"
+  else
+    # the order was NOT proven: the second session is NOT started on a guess
+    wait "$a1_pid" 2>/dev/null
+    RACE_FAILURE="race 1 (the move first): the row lock of session A was never taken - the order of the race was NOT proven"
+    RACE_DETAIL="race 1: A=[$(grep -i 'error' "$work/race_${RACE_TAG}_a1.out" | head -n 2 | tr '\n' ' ')]"
+    return
+  fi
+
+  # the state of race 1: the transporter of the row, the number of the
+  # documents that name it and the transporters of those documents
+  state1="$("${PSQL[@]}" -c "
+    select coalesce((select transporter_id from public.${RACE_TABLE}
+                      where id = '${RACE_ROW_ID}')::text, 'missing') || '|' ||
+           coalesce((select count(*) from public.compliance_documents
+                      where ${RACE_DOC_COL} = '${RACE_ROW_ID}')::text, '0') || '|' ||
+           coalesce((select string_agg(distinct transporter_id::text, ',')
+                       from public.compliance_documents
+                      where ${RACE_DOC_COL} = '${RACE_ROW_ID}'), 'none');
+" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+
+  # the INCONSISTENT state: a document of the FIRST transporter while the row
+  # is already on the SECOND one
+  consistent1="$("${PSQL[@]}" -c "
+    select case
+             when (select transporter_id from public.${RACE_TABLE}
+                    where id = '${RACE_ROW_ID}') = '${RACE_T2_ID}'
+              and exists (select 1 from public.compliance_documents
+                           where ${RACE_DOC_COL} = '${RACE_ROW_ID}'
+                             and transporter_id = '${RACE_T1_ID}')
+             then 'no' else 'yes' end;
+" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+
+  if [ "${consistent1:-no}" != "yes" ]; then
+    RACE_FAILURE="race 1 (the move first): a compliance document of the first transporter exists while the row is already on the second transporter (row=[${state1%%|*}] documents=[${state1#*|}])"
+  fi
+  RACE_DETAIL="race 1: row=[${state1%%|*}] documents=[${state1#*|}] A=[$(grep -i 'error' "$work/race_${RACE_TAG}_a1.out" | head -n 2 | tr '\n' ' ')] B=[$(grep -i 'error' "$work/race_${RACE_TAG}_b1.out" | head -n 2 | tr '\n' ' ')]"
+
+  # ---- race 2: the document comes first -----------------------------------
+  # the fixture of race 2 is put back: the document of race 1 is removed and
+  # the row is moved back to the first transporter
+  "${PSQL[@]}" -c "
+    delete from public.compliance_documents where id = '${RACE_DOC_ID}';
+    update public.${RACE_TABLE}
+       set transporter_id = '${RACE_T1_ID}'
+     where id = '${RACE_ROW_ID}';" >/dev/null 2>&1
+
+  cat >"$work/race_${RACE_TAG}_b2.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${RACE_USER_B}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+insert into public.compliance_documents
+  (id, transporter_id, ${RACE_DOC_COL}, document_type, object_name)
+values ('${RACE_DOC_ID}', '${RACE_T1_ID}', '${RACE_ROW_ID}', 'git_policy',
+        'transporters/${RACE_T1_ID}/compliance/${RACE_DOC_ID}');
+select pg_sleep(5);
+commit;
+SQL
+  PGAPPNAME="race_${RACE_TAG}_b" "${PSQL[@]}" -f "$work/race_${RACE_TAG}_b2.sql" \
+    >"$work/race_${RACE_TAG}_b2.out" 2>&1 &
+  b2_pid=''
+  a2_pid=''
+  b2_pid=$!
+
+  # the ORDER is PROVEN: session B has written its row and has not committed
+  proven='no'
+  for _ in $(seq 1 100); do
+    written="$("${PSQL[@]}" -c "
+      select count(*) from pg_stat_activity
+       where application_name = 'race_${RACE_TAG}_b'
+         and backend_xid is not null;" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    if [ "${written:-0}" = "1" ]; then
+      proven='yes'
+      break
+    fi
+    sleep 0.2
+  done
+
+  if [ "$proven" = "yes" ]; then
+    # session A moves the row while B holds the document
+    cat >"$work/race_${RACE_TAG}_a2.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${RACE_USER_A}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.${RACE_TABLE} set transporter_id = '${RACE_T2_ID}' where id = '${RACE_ROW_ID}';
+commit;
+SQL
+    PGAPPNAME="race_${RACE_TAG}_a" "${PSQL[@]}" -f "$work/race_${RACE_TAG}_a2.sql" \
+      >"$work/race_${RACE_TAG}_a2.out" 2>&1 &
+    a2_pid=$!
+    if [ -n "$a2_pid" ]; then wait "$a2_pid"; fi
+    if [ -n "$b2_pid" ]; then wait "$b2_pid"; fi
+  else
+    # the order was NOT proven: the second session is NOT started on a guess
+    if [ -n "$b2_pid" ]; then wait "$b2_pid" 2>/dev/null; fi
+    RACE_FAILURE="${RACE_FAILURE:+$RACE_FAILURE }race 2 (the document first): session B never wrote its row - the order of the race was NOT proven"
+    RACE_DETAIL="${RACE_DETAIL:+$RACE_DETAIL }race 2: B=[$(grep -i 'error' "$work/race_${RACE_TAG}_b2.out" | head -n 2 | tr '\n' ' ')]"
+    return
+  fi
+
+  # the state of race 2: the transporter of the row, the number of the
+  # documents that name it and the transporters of those documents
+  state2="$("${PSQL[@]}" -c "
+    select coalesce((select transporter_id from public.${RACE_TABLE}
+                      where id = '${RACE_ROW_ID}')::text, 'missing') || '|' ||
+           coalesce((select count(*) from public.compliance_documents
+                      where ${RACE_DOC_COL} = '${RACE_ROW_ID}')::text, '0') || '|' ||
+           coalesce((select string_agg(distinct transporter_id::text, ',')
+                       from public.compliance_documents
+                      where ${RACE_DOC_COL} = '${RACE_ROW_ID}'), 'none');
+" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+
+  consistent2="$("${PSQL[@]}" -c "
+    select case
+             when (select transporter_id from public.${RACE_TABLE}
+                    where id = '${RACE_ROW_ID}') = '${RACE_T2_ID}'
+              and exists (select 1 from public.compliance_documents
+                           where ${RACE_DOC_COL} = '${RACE_ROW_ID}'
+                             and transporter_id = '${RACE_T1_ID}')
+             then 'no' else 'yes' end;
+" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+
+  if [ "${consistent2:-no}" != "yes" ]; then
+    RACE_FAILURE="${RACE_FAILURE:+$RACE_FAILURE }race 2 (the document first): a compliance document of the first transporter exists while the row is already on the second transporter (row=[${state2%%|*}] documents=[${state2#*|}])"
+  fi
+  RACE_DETAIL="${RACE_DETAIL:+$RACE_DETAIL }race 2: row=[${state2%%|*}] documents=[${state2#*|}] A=[$(grep -i 'error' "$work/race_${RACE_TAG}_a2.out" | head -n 2 | tr '\n' ' ')] B=[$(grep -i 'error' "$work/race_${RACE_TAG}_b2.out" | head -n 2 | tr '\n' ' ')]"
+}
+
+# ---------------------------------------------------------------------------
+# P3R2-C4: the race of a compliance document and the move of its truck
+# ---------------------------------------------------------------------------
+RACE_TAG='c4'
+RACE_TABLE='transporter_vehicles'
+RACE_ROW_ID="${C4_VEHICLE_ID}"
+RACE_DOC_ID="${C4_DOCUMENT_ID}"
+RACE_T1_ID="${C4_T1_ID}"
+RACE_T2_ID="${C4_T2_ID}"
+RACE_DOC_COL='vehicle_id'
+RACE_USER_A="${RACE_ADMIN1_ID}"
+RACE_USER_B="${RACE_ADMIN2_ID}"
+
+compliance_move_race
+
+if [ -z "${RACE_FAILURE:-}" ]; then
+  echo "ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state"
+else
+  echo "not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
+fi
+
+# ---------------------------------------------------------------------------
+# P3R2-C5: the race of a compliance document and the move of its driver
+# ---------------------------------------------------------------------------
+RACE_TAG='c5'
+RACE_TABLE='transporter_drivers'
+RACE_ROW_ID="${C5_DRIVER_ID}"
+RACE_DOC_ID="${C5_DOCUMENT_ID}"
+RACE_T1_ID="${C5_T1_ID}"
+RACE_T2_ID="${C5_T2_ID}"
+RACE_DOC_COL='driver_id'
+RACE_USER_A="${RACE_ADMIN1_ID}"
+RACE_USER_B="${RACE_ADMIN2_ID}"
+
+compliance_move_race
+
+if [ -z "${RACE_FAILURE:-}" ]; then
+  echo "ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state"
+else
+  echo "not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
 fi

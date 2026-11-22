@@ -1,4 +1,4 @@
--- plan: 87
+-- plan: 90
 -- tests/20_pr3_review_r1.sql
 --
 -- PR3 - REVIEW ROUND 1 (Dennis, head 77647925): the nine MUST-FIXES and the
@@ -220,9 +220,25 @@ $$;
 -- The fix: the flag is used nowhere; the close moves the legs from open to
 -- delivered, which the lock allows anyway.
 -- ===========================================================================
-select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000003', 'update public.legs set status = ''planned'' where id = ''20000000-0000-4000-8000-000000000822''')), 'P3R1-1a: the operations leg edit with the flag set is refused');
+--
+-- The FIX of the review round 2 (Dennis, N5): the flag was NEVER set, so the
+-- test was green on the vulnerable code and it proved NOTHING.  The flag is
+-- now set IN THE STATEMENT THAT DOES THE EDIT (set_config with the third
+-- argument true: the setting lives as long as the transaction) and the
+-- assertion reads current_setting back, so that the precondition of the test
+-- is proved and not assumed.
+select tap.ok(
+  (select case when set_config('tms.delivering','1',true) = '1'
+                  and current_setting('tms.delivering', true) = '1'
+              then true else false end),
+  'P3R1-1a: the flag tms.delivering is really set in the session of the edit');
 
-select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000004', 'update public.legs set delivery_date = current_date + 40 where id = ''20000000-0000-4000-8000-000000000822''')), 'P3R1-1b: the management leg edit without a reason and with the flag set is refused');
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000003', $sql$update public.legs set status = 'planned' where id = '20000000-0000-4000-8000-000000000822' and (select set_config('tms.delivering','1',true)) = '1'$sql$)), 'P3R1-1b: the operations leg edit with the flag set is refused');
+
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$update public.legs set delivery_date = current_date + 40 where id = '20000000-0000-4000-8000-000000000822' and (select set_config('tms.delivering','1',true)) = '1'$sql$)), 'P3R1-1c: the management leg edit without a reason and with the flag set is refused');
+
+-- the flag is switched off again: the rest of this file may not run with it
+select set_config('tms.delivering','0',true) is not null;
 
 select tap.is_count($sql$
   select count(*) from public.legs
@@ -230,7 +246,7 @@ select tap.is_count($sql$
      and status = 'delivered'
      and delivery_date = current_date + 10;$sql$,
   1,
-  'P3R1-1c: the delivered leg of item 1 is unchanged (the flag changed nothing)');
+  'P3R1-1d: the delivered leg of item 1 is unchanged (the flag changed nothing)');
 
 select tap.is_count($sql$
   select count(*) from public.audit_log
@@ -238,7 +254,7 @@ select tap.is_count($sql$
      and table_name = 'legs'
      and record_id = '20000000-0000-4000-8000-000000000822';$sql$,
   0,
-  'P3R1-1d: the edits of item 1 wrote no audit row');
+  'P3R1-1e: the edits of item 1 wrote no audit row');
 
 -- ===========================================================================
 -- P3R1-2: a stale `edit_reason` counts as the reason of a later edit
@@ -449,12 +465,29 @@ select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000001', 
 
 select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000001', 'update public.transporters set registration_number = ''X-R1'' where id = ''b0000000-0000-4000-8000-0000000000e2''')), 'P3R1-7c: finance may not change the registration number of a transporter');
 
+--
+-- S3 of the review round 2 (Dennis): the assertion with the OR proved less
+-- than it looked like it proved - one assertion per column.
 select tap.is_count($sql$
   select count(*) from public.transporters
    where id = 'b0000000-0000-4000-8000-0000000000e2'
-     and (vat_number is null or address is null or registration_number is null);$sql$,
+     and vat_number is null;$sql$,
   1,
-  'P3R1-7d: the columns of the transporter of item 7 are unchanged');
+  'P3R1-7d: the VAT number of the transporter of item 7 is unchanged');
+
+select tap.is_count($sql$
+  select count(*) from public.transporters
+   where id = 'b0000000-0000-4000-8000-0000000000e2'
+     and address is null;$sql$,
+  1,
+  'P3R1-7e: the address of the transporter of item 7 is unchanged');
+
+select tap.is_count($sql$
+  select count(*) from public.transporters
+   where id = 'b0000000-0000-4000-8000-0000000000e2'
+     and registration_number is null;$sql$,
+  1,
+  'P3R1-7f: the registration number of the transporter of item 7 is unchanged');
 
 -- the positive control of item 7: finance confirms the payment schedule (the
 -- request is raised by administration and decided by finance)
@@ -470,7 +503,7 @@ select tap.is_count($sql$
    where id = 'b0000000-0000-4000-8000-0000000000e2'
      and payment_schedule_confirmed_by = 'a0000000-0000-4000-8000-000000000001';$sql$,
   1,
-  'P3R1-7e: finance still confirms the payment schedule');
+  'P3R1-7g: finance still confirms the payment schedule');
 
 -- ===========================================================================
 -- P3R1-8: a driver or a truck may not be moved to another transporter while a

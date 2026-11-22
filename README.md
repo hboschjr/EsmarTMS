@@ -4,12 +4,13 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 862 tests - the 287
-tests of PR1 and PR2 (the files 01 to 12), 556 tests of PR3 (the onboarding
+**PR3 (the onboarding records) is built**: the suite has 907 tests - the 287
+tests of PR1 and PR2 (the files 01 to 12), 593 tests of PR3 (the onboarding
 records, the Storage objects, the delivered lock, the carried-over fixes and
 the review round 1 of Dennis - the nine must-fixes, the small should-fixes,
-the three closure races and the decisions of Herman), the 8 tests of the
-concurrency test and the 11 tests of the upgrade test.  The migrations of
+the three closure races and the decisions of Herman - and the review round 2
+of Dennis in the file 22, the six must-fixes N1 to N6), the 10 tests of the
+concurrency test and the 17 tests of the upgrade test.  The migrations of
 PR3 are the seven new files of `supabase/migrations/` (the records, the rules,
 the Storage objects, the delivered lock, the review round 1, the cancelled
 lock and the blank payment schedule).

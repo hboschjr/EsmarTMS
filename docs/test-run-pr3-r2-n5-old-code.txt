@@ -1,0 +1,51 @@
+PROOF OF RED ON THE PRE-FIX CODE (must-fix N5 of the review round 2)
+====================================================================
+
+The pre-fix code is the state of the migrations at c4d87cd (PR3 review
+round 1, the tests only - the fixes of the round 1 came after it).
+The scratch database tms_old_r2 was built from that state:
+  git worktree add /tmp/pr3-old-r2 c4d87cd
+  supabase/local/00_supabase_stub.sql + 01_storage_stub.sql
+  supabase/migrations/*.sql of that worktree (up to 20261122100300)
+The FIXED tests are then run against it.
+
+--- P3R1-1 (the GUC tms.delivering): the FIXED tests/20_pr3_review_r1.sql
+--- against the pre-fix database.  RED is the proof.
+ok - P3R1-1a: the flag tms.delivering is really set in the session of the edit
+not ok - P3R1-1b: the operations leg edit with the flag set is refused
+not ok - P3R1-1c: the management leg edit without a reason and with the flag set is refused
+not ok - P3R1-1d: the delivered leg of item 1 is unchanged (the flag changed nothing) [expected 1, got 0]
+ok - P3R1-1e: the edits of item 1 wrote no audit row
+
+RESULT: P3R1-1b, P3R1-1c and P3R1-1d are RED on the pre-fix code (the
+flag opens the lock of the leg) and GREEN on the head ebd19d8+ (the flag
+is used nowhere).  P3R1-1a (the flag really is set) is GREEN on both - it
+is the precondition of the test, not the finding.
+
+--- the rest of the file on the pre-fix code: 70 red lines (the round 1
+must-fixes that the pre-fix code does not have yet).
+not ok lines of the whole file: 70
+
+--- P3R1-C3 (the cover cut of the truck): the FIXED tests/concurrency.sh
+--- against the pre-fix database.  The defect of the review round 1 was in the
+--- TEST and not in the code: the cover cut ran as the OPERATIONS user, the
+--- RLS of public.transporter_vehicles names administration and management
+--- only, so the cut changed NO row and raised NO error - the race never ran
+--- and the assertion was VACUOUS.
+---
+--- (a) the FIXED test with session B as the OPERATIONS user (the setup of the
+--- review round 1) against the pre-fix database: RED - the vacuous case is
+--- caught now:
+not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed NO row and raised NO error - the RLS no-op of the review round 1: rows=[0] errors=[no error])
+---
+--- (b) the FIXED test with session B as the ADMINISTRATION user (the fix)
+--- against the pre-fix database: GREEN - the code of the pre-fix state refuses
+--- the cut with the GIT re-check and the state that is stored is consistent:
+ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state
+---
+--- RESULT: the fix of P3R1-C3 is a fix of the TEST.  The code of the pre-fix
+--- state was never wrong about the cover cut (it refuses it with the GIT
+--- re-check), so the fixed test can not be red on the pre-fix code with the
+--- fixed setup.  The red proof of the fix is (a): the fixed assertion fails
+--- on the setup of the review round 1 - the assertion is not vacuous any
+--- more.

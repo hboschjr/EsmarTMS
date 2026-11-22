@@ -947,7 +947,7 @@ not ok - P3R2-1b: the leg that was born delivered was not stored [expected 0, go
 not ok - P3R2-1c: a leg may not be born cancelled (management)
 not ok - P3R2-1d: the leg that was born cancelled was not stored [expected 0, got 1]
 not ok - P3R2-1e: the insert of a leg with a forged snapshot is refused
-ok - P3R2-1f: the leg with the forged snapshot was not stored (the server owns the snapshot)
+not ok - P3R2-1f: the leg with the forged snapshot carries NO snapshot (the server owns the three columns) [expected 0, got 1]
 not ok - P3R2-1g: no leg was born delivered with a forged snapshot of 99 999 999 [expected 0, got 1]
 not ok - P3R2-1h: the value of the load of the chain is unchanged (the forged snapshot did not raise the cover) [expected 1, got 0]
 ok - P3R2-1i: management may not add a leg to a delivered load
@@ -976,7 +976,7 @@ not ok - P3R2-3c: the value of the load of item 3 is unchanged [expected 1, got 
 ok - P3R2-3d: the positive control of item 3 is allowed (the expiry is after the delivery date)
 ok - P3R2-3e: the raise of a load with a leg without a snapshot is refused (a NULL snapshot is no cover)
 ok - P3R2-3f: the value of the load with the leg without a snapshot is unchanged
---   ok=10 notok=24 missing=0
+--   ok=9 notok=25 missing=0
 
 -- running tests/concurrency.sh (planned 10)
 ok - concurrent creation issues 100 unique loadcons
@@ -984,10 +984,10 @@ ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
 ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds
 ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)
 ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed
-ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)
+ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)
 ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
-ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state
-not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (race 1 (the move first): a compliance document of the first transporter exists while the row is already on the second transporter (row=[ea000000-0000-4000-8000-000000000002] documents=[1|ea000000-0000-4000-8000-000000000001]) race 1: row=[ea000000-0000-4000-8000-000000000002] documents=[1|ea000000-0000-4000-8000-000000000001] A=[] B=[] race 2: row=[ea000000-0000-4000-8000-000000000001] documents=[1|ea000000-0000-4000-8000-000000000001] A=[psql:/tmp/tmp.KjKQqsV3W8/race_c4_a2.sql:4: ERROR:  refused: a vehicle that a compliance document references may not be moved to another transporter ] B=[])
+ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)
+not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (race 1 (the move first): a compliance document of the first transporter exists while the row is already on the second transporter (row=[ea000000-0000-4000-8000-000000000002] documents=[1|ea000000-0000-4000-8000-000000000001]) race 1: row=[ea000000-0000-4000-8000-000000000002] documents=[1|ea000000-0000-4000-8000-000000000001] A=[] B=[] race 2: row=[ea000000-0000-4000-8000-000000000001] documents=[1|ea000000-0000-4000-8000-000000000001] A=[psql:/tmp/tmp.dVmvqoPBv4/race_c4_a2.sql:4: ERROR:  refused: a vehicle that a compliance document references may not be moved to another transporter ] B=[])
 not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (race 1 (the move first): a compliance document of the first transporter exists while the row is already on the second transporter (row=[e5000000-0000-4000-8000-000000000002] documents=[1|e5000000-0000-4000-8000-000000000001]) race 2 (the document first): a compliance document of the first transporter exists while the row is already on the second transporter (row=[e5000000-0000-4000-8000-000000000002] documents=[1|e5000000-0000-4000-8000-000000000001]) race 1: row=[e5000000-0000-4000-8000-000000000002] documents=[1|e5000000-0000-4000-8000-000000000001] A=[] B=[] race 2: row=[e5000000-0000-4000-8000-000000000002] documents=[1|e5000000-0000-4000-8000-000000000001] A=[] B=[])
 
 -- running tests/upgrade.sh (planned 17)
@@ -1009,5 +1009,5 @@ not ok - finance confirms the payment schedule of a legacy blank row (the confir
 not ok - management confirms the payment schedule of a legacy blank row (the confirmation of management is not stored (0/1) and the request is not consumed (0/1): the confirmation of management was refused: approval refused: the payment schedule and its confirmation may not be changed in the same statement)
 not ok - the value edit of a delivered load with an expired policy is refused (the value edit of the delivered load was NOT refused - the expiry of the policy is not checked and the value of the load changed (100000.00 -> 400000.00))
 
-SUMMARY: planned=907 passed=876 failed=31
+SUMMARY: planned=907 passed=875 failed=32
 RESULT: FAIL

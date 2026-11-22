@@ -212,11 +212,11 @@ select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000003', 
 select tap.is_count($sql$
   select count(*) from public.legs
    where id = '20000000-0000-4000-8000-000000000013'
-     and git_snapshot_policy_number is null
-     and git_snapshot_cover_limit_zar is null
-     and git_snapshot_expiry is null;$sql$,
+     and (git_snapshot_policy_number is not null
+          or git_snapshot_cover_limit_zar is not null
+          or git_snapshot_expiry is not null);$sql$,
   0,
-  'P3R2-1f: the leg with the forged snapshot was not stored (the server owns the snapshot)');
+  'P3R2-1f: the leg with the forged snapshot carries NO snapshot (the server owns the three columns)');
 
 -- ---------------------------------------------------------------------------
 -- the chain of Dennis (p3r1a A1): a leg born 'delivered' with a forged

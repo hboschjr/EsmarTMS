@@ -770,6 +770,12 @@ if [ "${b_rows:-0}" = "1" ]; then
 elif [ -n "${b3_errors:-}" ]; then
   case "$b3_errors" in
     *GIT*|*cover*|*expir*) b_effect='refused' ;;
+    # the DEADLOCK of this race is the same class as the one of P3R1-C1: the
+    # close of the load takes the load and then the leg, the cut of the cover
+    # takes the vehicle and then the load - the transaction that loses the
+    # deadlock changed NOTHING and it is RETRYABLE, so it is a consistent
+    # outcome and not a failure (the owner accepts the deadlock)
+    *"deadlock detected"*) b_effect='deadlock' ;;
     *)                     b_effect='other' ;;
   esac
 fi
@@ -793,10 +799,20 @@ consistent="$("${PSQL[@]}" -c "
          end;
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
-if [ "${b_effect:-none}" != "changed" ] && [ "${b_effect:-none}" != "refused" ]; then
+if [ "${b_effect:-none}" != "changed" ] && [ "${b_effect:-none}" != "refused" ] \
+   && [ "${b_effect:-none}" != "deadlock" ]; then
   echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed NO row and raised NO error - the RLS no-op of the review round 1: rows=[${b_rows:-none}] errors=[${b3_errors:-no error}])"
 elif [ "${consistent:-no}" = "yes" ]; then
-  echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state"
+  case "${b_effect:-none}" in
+    changed)
+      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed a row - administration may update a truck)" ;;
+    refused)
+      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)" ;;
+    deadlock)
+      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B lost the deadlock of the race - it changed nothing and it is retryable)" ;;
+    *)
+      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state" ;;
+  esac
 else
   echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (status=${load_status:-unknown} cover=${cover:-unknown} snapshot=${snapshot:-unknown} B=[${b3_errors:-no error}])"
 fi

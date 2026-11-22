@@ -393,8 +393,9 @@ select tap.is_true($sql$
 -- ===========================================================================
 -- P2-05: a load with no legs may not be delivered
 --
--- The leg count is checked on the way to `active` only - a draft load with no
--- leg at all may be delivered.
+-- The leg count is checked on the way to `active` AND on the way to
+-- `delivered` (the rule of the review round 3) - a load with no leg at all
+-- may NOT be delivered.
 --
 -- The rows of this section:
 --   10000000-...-000000000051  a draft LC with no leg

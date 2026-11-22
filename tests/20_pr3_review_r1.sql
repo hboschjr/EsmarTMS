@@ -347,7 +347,7 @@ select tap.is_count($sql$
    where load_id = '10000000-0000-4000-8000-000000000801'
      and status = 'delivered';$sql$,
   2,
-  'P3R1-3a2: the legacy close of the load closes every open leg (the leg without a vehicle too)');
+  'P3R1-3a2: the FIXTURE of the legacy close wrote the delivered legs (a fixture check, not a rule)');
 
 select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000003', 'update public.legs set delivery_date = current_date + 40 where id = ''20000000-0000-4000-8000-000000000821''')), 'P3R1-3b: the leg without a vehicle is locked for operations after the close');
 

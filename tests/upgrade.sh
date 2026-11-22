@@ -1,4 +1,4 @@
-# plan: 24
+# plan: 32
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -58,7 +58,48 @@ unset PGDATABASE
 # overridden, the default stays the same
 SCRATCH_DB="${SCRATCH_DB:-tms_upgrade_r1}"
 
+# the SECOND database of this script - the staged upgrade from the state of
+# the review round 3 (the review round 5, the checks P3R5-U*)
+SCRATCH_DB_R5="${SCRATCH_DB_R5:-tms_upgrade_r5}"
+
 MIGRATIONS_DIR='supabase/migrations'
+
+# the ELEVEN migrations of PR3 that were there at the review round 3 - the
+# state that the second database of this script is upgraded FROM
+R3_MIGRATIONS=(
+  '20261122100000_onboarding_records.sql'
+  '20261122100100_onboarding_rules.sql'
+  '20261122100200_onboarding_storage.sql'
+  '20261122100300_delivered_lock.sql'
+  '20261122100400_pr3_review_r1.sql'
+  '20261122100500_cancelled_lock.sql'
+  '20261122100600_blank_schedule_null.sql'
+  '20261122100700_pr3_review_r2.sql'
+  '20261122100800_pr3_r2_override_binding.sql'
+  '20261122100900_pr3_r2_override_named_grant.sql'
+  '20261122101000_pr3_review_r3.sql'
+)
+
+# the TWO migrations that the second database of this script is upgraded WITH:
+# the round 4 (the voiding of the overrides) and the round 5 (the delivery of a
+# leg runs the GIT check)
+R4_R5_MIGRATIONS=(
+  '20261122101100_pr3_review_r4.sql'
+  '20261122101200_pr3_review_r5.sql'
+)
+
+# the fixture of the STAGED upgrade (the review round 5): a transporter, a
+# truck with a valid policy (cover 500 000) and TWO ACTIVE loads over the
+# cover (9 000 000) that were activated under a round-3 NAMED grant - the
+# grant is voided by the migration 101100, so the delivery of the first load
+# has to be refused and the plain cancel of the second load has to work
+R5_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000fc'
+R5_VEHICLE_ID='f0000000-0000-4000-8000-0000000000fc'
+R5_LOAD_ID='10000000-0000-4000-8000-0000000000fc'
+R5_LEG_ID='20000000-0000-4000-8000-0000000000fc'
+R5_CANCEL_LOAD_ID='10000000-0000-4000-8000-0000000000fd'
+R5_CANCEL_LEG_ID='20000000-0000-4000-8000-0000000000fd'
+R5_DELIVERY_DATE_SQL='current_date + 21'
 
 # the fixed ids of the fixture
 TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000e1'
@@ -173,6 +214,14 @@ NAMES=(
   'the raise that the PR1-era override used to allow is refused'
   'a fresh grant after the upgrade is stored'
   'the raise of the load of the PR1-era override passes with the fresh grant'
+  'the round-3 grant of the active load over the cover is voided by the upgrade'
+  'the delivery of the active load over the cover is refused after the upgrade'
+  'the load over the cover is still active after the refused delivery'
+  'a fresh grant after the upgrade is stored for the load over the cover'
+  'the delivery of the load over the cover passes with the fresh grant'
+  'the snapshot of the leg of the load over the cover is the cover of its truck'
+  'the plain cancel of the second load over the cover works after the upgrade'
+  'the second load over the cover is cancelled'
 )
 
 # the number of the result lines this file prints
@@ -282,11 +331,24 @@ update public.transporters
 }
 
 # ---------------------------------------------------------------------------
-# 2. the scratch database - and ONLY this one
+# 2. the scratch databases - and ONLY these ones
+#
+#   tms_upgrade_r1  - the upgrade from the nine migrations of PR1 and PR2
+#                     with ALL the migrations of PR3 (the first database);
+#   tms_upgrade_r5  - the upgrade from the state of the REVIEW ROUND 3 (the
+#                     nine migrations of PR1 and PR2 and the eleven migrations
+#                     100000-101000) with a round-3 NAMED grant on an ACTIVE
+#                     load over the cover, and then ONLY the migrations 101100
+#                     and 101200 (the second database).
+#
+# Both are dropped at the end (also when the test fails) and neither of them
+# is ever the database of the runner.
 # ---------------------------------------------------------------------------
 cleanup() {
   dropdb --if-exists --force --maintenance-db postgres \
          -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB" >/dev/null 2>&1
+  dropdb --if-exists --force --maintenance-db postgres \
+         -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_R5" >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -1130,6 +1192,297 @@ else
     reason="$reason: the raise was refused: ${fresh_raise_error:-no message of the server}"
   fi
   result_not_ok 24 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 25 - 32 - THE STAGED UPGRADE OF THE REVIEW ROUND 5 (P3R5-U*)
+#
+# The state of the REVIEW ROUND 3 (the nine migrations of PR1 and PR2 and the
+# eleven migrations 100000-101000) with a round-3 NAMED grant on an ACTIVE
+# load over the cover, and then ONLY the migrations 101100 (the voiding of the
+# overrides) and 101200 (the delivery of a leg runs the GIT check).
+#
+# THE ROOT CAUSE: a close of a load with an UNCHANGED value does not re-run
+# the GIT check, so a load that was activated under an override that was
+# VOIDED by the upgrade could still be delivered over its cover (Dennis, S3,
+# upgrade-from-r3-active).  THE FIX: the delivery of a leg runs the GIT check,
+# so the delivery is refused until the management grants a FRESH override.
+#
+# The second database of this script is built here and it is dropped by the
+# cleanup of the script - the database of the runner is never touched.
+# ---------------------------------------------------------------------------
+PSQL_R5=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -X -q -v ON_ERROR_STOP=1)
+
+# query_r5 <sql> - the single value of the query on the second database
+query_r5() {
+  "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -At -c "$1" 2>/dev/null | head -n 1
+}
+
+# run_as_r5 <uid> <sql> - the sql in ONE session with the claims of the user
+run_as_r5() {
+  RUN_OUTPUT="$("${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -c "
+select set_config('request.jwt.claims',
+                   json_build_object('sub','$1','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+$2
+" 2>&1)"
+  return $?
+}
+
+# fail_r5 <reason> - the eight assertions of the staged upgrade are red
+fail_r5() {
+  local i
+  for (( i=25; i<=32; i++ )); do
+    result_not_ok "$i" "$1"
+  done
+  exit 1
+}
+
+dropdb --if-exists --force --maintenance-db postgres \
+       -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_R5" >/dev/null 2>&1
+
+if ! createdb --maintenance-db postgres \
+              -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_R5" >/dev/null 2>&1; then
+  fail_r5 "the scratch database $SCRATCH_DB_R5 could not be created"
+fi
+
+for stub in 'supabase/local/00_supabase_stub.sql' 'supabase/local/01_storage_stub.sql'; do
+  if ! "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -f "$stub" >/dev/null 2>&1; then
+    fail_r5 "the local stub $stub failed on $SCRATCH_DB_R5"
+  fi
+done
+
+for m in "${PR12_MIGRATIONS[@]}"; do
+  if ! "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -f "$MIGRATIONS_DIR/$m" >/dev/null 2>&1; then
+    fail_r5 "the migration $m failed on $SCRATCH_DB_R5"
+  fi
+done
+
+if ! "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -f 'tests/seed.sql' >/dev/null 2>&1; then
+  fail_r5 "the seed tests/seed.sql failed on $SCRATCH_DB_R5"
+fi
+
+for m in "${R3_MIGRATIONS[@]}"; do
+  if ! "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -f "$MIGRATIONS_DIR/$m" >/dev/null 2>&1; then
+    fail_r5 "the migration $m of the state of the round 3 failed on $SCRATCH_DB_R5"
+  fi
+done
+
+# the fixture of the state of the round 3: a truck with a valid policy and TWO
+# ACTIVE loads over the cover, each of them activated under a round-3 NAMED
+# grant (the grant names the truck, the value and the day)
+r5_fixture_sql="-- the fixture of the staged upgrade
+insert into public.transporters (id, name, sage_code, sage_name, status)
+values ('${R5_TRANSPORTER_ID}', 'Test Upgrade Round 3', 'TR-UPG-11',
+        'Test Upgrade Round 3', 'draft')
+on conflict (id) do nothing;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${R5_VEHICLE_ID}', '${R5_TRANSPORTER_ID}', 'TEST-UPG-11', 'GIT-UPG-011',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+values ('${R5_LOAD_ID}', 'LC', '${CUSTOMER_ID}', 100000.00,
+        'staged upgrade fixture - the delivery'),
+       ('${R5_CANCEL_LOAD_ID}', 'LC', '${CUSTOMER_ID}', 100000.00,
+        'staged upgrade fixture - the cancel')
+on conflict (id) do nothing;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                         delivery_date, status)
+values ('${R5_LEG_ID}', '${R5_LOAD_ID}', 1, '${R5_TRANSPORTER_ID}',
+        '${R5_VEHICLE_ID}', ${R5_DELIVERY_DATE_SQL}, 'planned'),
+       ('${R5_CANCEL_LEG_ID}', '${R5_CANCEL_LOAD_ID}', 1, '${R5_TRANSPORTER_ID}',
+        '${R5_VEHICLE_ID}', ${R5_DELIVERY_DATE_SQL}, 'planned')
+on conflict (id) do nothing;
+
+-- the round-3 NAMED grants: they name the truck, the value and the day
+insert into public.git_overrides
+  (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+values ('${R5_LEG_ID}',
+        'A reason long enough for the override rule',
+        '${R5_VEHICLE_ID}', 9000000.00, ${R5_DELIVERY_DATE_SQL}),
+       ('${R5_CANCEL_LEG_ID}',
+        'A reason long enough for the override rule',
+        '${R5_VEHICLE_ID}', 9000000.00, ${R5_DELIVERY_DATE_SQL})
+on conflict do nothing;
+
+-- both loads are raised over the cover UNDER their grant and ACTIVE (the
+-- value of 9 000 000 is over the cover of the truck - the grant is the only
+-- way in)
+update public.loads set load_value_zar = 9000000.00 where id = '${R5_LOAD_ID}';
+update public.loads set load_value_zar = 9000000.00 where id = '${R5_CANCEL_LOAD_ID}';
+update public.loads set status = 'active' where id = '${R5_LOAD_ID}';
+update public.loads set status = 'active' where id = '${R5_CANCEL_LOAD_ID}';
+"
+
+if ! "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -c "$r5_fixture_sql" >/dev/null 2>&1; then
+  fail_r5 "the fixture of the staged upgrade could not be written"
+fi
+
+# the two loads really are active over the cover, with their grants
+r5_active="$(query_r5 "select count(*) from public.loads
+                        where id in ('${R5_LOAD_ID}', '${R5_CANCEL_LOAD_ID}')
+                          and status = 'active'
+                          and load_value_zar = 9000000.00;")"
+r5_grants="$(query_r5 "select count(*) from public.git_overrides
+                        where leg_id in ('${R5_LEG_ID}', '${R5_CANCEL_LEG_ID}')
+                          and granted_vehicle_id = '${R5_VEHICLE_ID}'
+                          and granted_value_zar = 9000000.00;")"
+if [ "$r5_active" != "2" ] || [ "$r5_grants" != "2" ]; then
+  fail_r5 "the state of the round 3 could not be built (${r5_active:-0}/2 active loads, ${r5_grants:-0}/2 grants)"
+fi
+
+# --- the upgrade WITH the two migrations of the rounds 4 and 5 -------------
+for m in "${R4_R5_MIGRATIONS[@]}"; do
+  if [ ! -f "$MIGRATIONS_DIR/$m" ]; then
+    fail_r5 "the migration $MIGRATIONS_DIR/$m is missing"
+  fi
+  if ! "${PSQL_R5[@]}" -d "$SCRATCH_DB_R5" -f "$MIGRATIONS_DIR/$m" >/dev/null 2>&1; then
+    fail_r5 "the migration $m failed on $SCRATCH_DB_R5"
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# 25 - the round-3 grant of the active load over the cover is VOIDED
+# ---------------------------------------------------------------------------
+r5_voided="$(query_r5 "select count(*) from public.git_overrides
+                        where leg_id = '${R5_LEG_ID}'
+                          and voided_at is not null
+                          and voided_reason is not null;")"
+if [ "$r5_voided" = "1" ]; then
+  result_ok 25
+else
+  result_not_ok 25 "the round-3 grant is not voided (${r5_voided:-0} voided rows)"
+fi
+
+# ---------------------------------------------------------------------------
+# 26 - the delivery of the active load over the cover is REFUSED
+#
+# The value of the load did not change, so the check of the value does not
+# run - the delivery of the leg runs it (the fix of the review round 5).
+# ---------------------------------------------------------------------------
+run_as_r5 "$OPERATIONS_ID" "update public.loads set status = 'delivered' where id = '${R5_LOAD_ID}';"
+r5_deliver_status=$?
+r5_deliver_error="$(server_error "$RUN_OUTPUT")"
+
+if [ "$r5_deliver_status" -ne 0 ]; then
+  result_ok 26
+else
+  result_not_ok 26 "the delivery of the active load over the cover was NOT refused"
+fi
+
+# ---------------------------------------------------------------------------
+# 27 - the load over the cover is STILL ACTIVE
+# ---------------------------------------------------------------------------
+r5_still_active="$(query_r5 "select count(*) from public.loads
+                             where id = '${R5_LOAD_ID}'
+                               and status = 'active';")"
+if [ "$r5_still_active" = "1" ]; then
+  result_ok 27
+else
+  reason="the load over the cover is not active any more (${r5_still_active:-0}/1)"
+  if [ "$r5_deliver_status" -eq 0 ]; then
+    reason="$reason: the delivery was not refused"
+  else
+    reason="$reason: the delivery was refused: ${r5_deliver_error:-no message of the server}"
+  fi
+  result_not_ok 27 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 28 - a FRESH grant after the upgrade is stored
+# ---------------------------------------------------------------------------
+run_as_r5 "$MANAGEMENT_ID" "insert into public.git_overrides
+                             (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+                           values ('${R5_LEG_ID}',
+                                   'A fresh reason long enough for the override rule',
+                                   '${R5_VEHICLE_ID}', 9000000.00, ${R5_DELIVERY_DATE_SQL});"
+r5_fresh_status=$?
+r5_fresh_error="$(server_error "$RUN_OUTPUT")"
+r5_fresh_rows="$(query_r5 "select count(*) from public.git_overrides
+                            where leg_id = '${R5_LEG_ID}'
+                              and voided_at is null
+                              and granted_vehicle_id = '${R5_VEHICLE_ID}'
+                              and granted_value_zar = 9000000.00;")"
+
+if [ "$r5_fresh_status" -eq 0 ] && [ "$r5_fresh_rows" = "1" ]; then
+  result_ok 28
+else
+  reason="the fresh grant after the upgrade is not stored (${r5_fresh_rows:-0} rows)"
+  if [ "$r5_fresh_status" -ne 0 ]; then
+    reason="$reason: the grant was refused: ${r5_fresh_error:-no message of the server}"
+  fi
+  result_not_ok 28 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 29 - the delivery of the load over the cover PASSES with the fresh grant
+# ---------------------------------------------------------------------------
+run_as_r5 "$OPERATIONS_ID" "update public.loads set status = 'delivered' where id = '${R5_LOAD_ID}';"
+r5_deliver2_status=$?
+r5_deliver2_error="$(server_error "$RUN_OUTPUT")"
+r5_delivered="$(query_r5 "select count(*) from public.loads
+                           where id = '${R5_LOAD_ID}' and status = 'delivered';")"
+
+if [ "$r5_deliver2_status" -eq 0 ] && [ "$r5_delivered" = "1" ]; then
+  result_ok 29
+else
+  reason="the delivery with the fresh grant did not pass (the load is ${r5_delivered:-none})"
+  if [ "$r5_deliver2_status" -ne 0 ]; then
+    reason="$reason: the delivery was refused: ${r5_deliver2_error:-no message of the server}"
+  fi
+  result_not_ok 29 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 30 - the snapshot of the leg of the load over the cover is the cover of its
+# truck (the delivery takes the server owned snapshot)
+# ---------------------------------------------------------------------------
+r5_snapshot="$(query_r5 "select count(*) from public.legs
+                          where id = '${R5_LEG_ID}'
+                            and status = 'delivered'
+                            and git_snapshot_policy_number = 'GIT-UPG-011'
+                            and git_snapshot_cover_limit_zar = 500000.00;")"
+if [ "$r5_snapshot" = "1" ]; then
+  result_ok 30
+else
+  result_not_ok 30 "the snapshot of the leg of the load over the cover is not the cover of its truck (${r5_snapshot:-0}/1)"
+fi
+
+# ---------------------------------------------------------------------------
+# 31 - the plain cancel of the SECOND load over the cover WORKS
+#
+# The grant of that load is voided as well, but a cancellation is never
+# blocked.
+# ---------------------------------------------------------------------------
+run_as_r5 "$OPERATIONS_ID" "update public.loads set status = 'cancelled' where id = '${R5_CANCEL_LOAD_ID}';"
+r5_cancel_status=$?
+r5_cancel_error="$(server_error "$RUN_OUTPUT")"
+
+if [ "$r5_cancel_status" -eq 0 ]; then
+  result_ok 31
+else
+  reason="the plain cancel of the second load over the cover was refused: ${r5_cancel_error:-no message of the server}"
+  result_not_ok 31 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 32 - the second load over the cover IS cancelled
+# ---------------------------------------------------------------------------
+r5_cancelled="$(query_r5 "select count(*) from public.loads
+                           where id = '${R5_CANCEL_LOAD_ID}' and status = 'cancelled';")"
+if [ "$r5_cancelled" = "1" ]; then
+  result_ok 32
+else
+  reason="the second load over the cover is not cancelled (${r5_cancelled:-0}/1)"
+  if [ "$r5_cancel_status" -ne 0 ]; then
+    reason="$reason: the cancel was refused: ${r5_cancel_error:-no message of the server}"
+  fi
+  result_not_ok 32 "$reason"
 fi
 
 # ---------------------------------------------------------------------------

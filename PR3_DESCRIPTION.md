@@ -291,3 +291,19 @@ RESULT: FAIL
 Every assertion of the new groups is RED today, because the tables, the columns, the functions and the Storage
 rules of PR3 do not exist yet. The positive controls - the rules that already work - are green, and they stay
 green.
+
+| group | file | assertions | ok | not ok |
+| --- | --- | --- | --- | --- |
+| P3-01 schema/integrity | `tests/13_pr3_schema.sql` | 59 | 7 | 52 |
+| P3-02 segregation | `tests/14_pr3_segregation.sql` | 259 | 110 | 149 |
+| P3-03 metadata/audit (+P3-C04) | `tests/15_pr3_metadata_audit.sql` | 31 | 1 | 30 |
+| P3-04 approvals | `tests/16_pr3_approvals.sql` | 17 | 14 | 3 |
+| P3-05 Storage | `tests/17_pr3_storage.sql` | 49 | 32 | 17 |
+| P3-06 delivered lock | `tests/18_pr3_delivered_lock.sql` | 24 | 4 | 20 |
+| P3-C01 / P3-C03 carried over | `tests/19_pr3_carried_over.sql` | 6 | 6 | 0 |
+| P3-C02 the race | `tests/concurrency.sh` | 2 | 2 | 0 |
+| the rewritten PR2 assertions | `tests/11`, `tests/12` | 5 | 0 | 5 |
+| the rest of PR1 and PR2 | `tests/01` - `tests/10`, `tests/11`, `tests/12`, `tests/concurrency.sh` | 284 | 284 | 0 |
+
+The five rewritten PR2 assertions are `P2-03a`, `P2-03a2`, `R1-M1b`, `R1-M1b2` and `R1-M1c` - they stay RED
+until the delivered lock is built.

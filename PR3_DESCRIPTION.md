@@ -1463,7 +1463,7 @@ The cancelled legs are exempt (a plain cancel always works) and **no existing ch
 
 ### The tests of the round 6
 
-`tests/26_pr3_review_r6.sql` (new, plan 66, the names `P3R6-*`):
+`tests/26_pr3_review_r6.sql` (new, plan 66 in the round 6 and plan 90 after the round 6b, the names `P3R6-*`):
 
 | The group | What it proves |
 |---|---|
@@ -1506,7 +1506,8 @@ covered leg**:
 The migrations of PR3 are now **14** (`100000` .. `101300`) - the new one is `20261122101300_pr3_review_r6.sql` and the
 committed files (`101000`, `101100`, `101200`) are **NOT** edited.  The plan of the suite is **1180** (the tests of the round 6
 added 66 assertions in `tests/26_pr3_review_r6.sql`, 3 assertions in the two older files and the stronger check in
-`tests/upgrade.sh`).
+`tests/upgrade.sh`).  The **round 6b** (the owner check of Tommy, below) adds one migration and 24 assertions: the migrations
+of PR3 are now **15** (`100000` .. `101400`) and the plan of the suite is **1204**.
 
 **Before the fix** (the tests of `70323ba` on the code of `9001b33` - `docs/test-run-pr3-r6-before.txt`):
 
@@ -1523,11 +1524,125 @@ RESULT: PASS
 ```
 
 **The proof of the last code commit** (`git rev-parse HEAD && bash scripts/test.sh | tail -3` on the fix commit
-`daab378aed56fff7af517d1c1ac5d3efe2ccc46d` - the last code commit of this round; the commit of this description changes no
-code and no test):
+`1980c9a68cb3a722b0a40a08fea21098517d1c64` - the last code commit of the branch, the fix of the round 6b; the commit of this
+description changes no code and no test):
 
 ```
-daab378aed56fff7af517d1c1ac5d3efe2ccc46d
-SUMMARY: planned=1180 passed=1180 failed=0
+1980c9a68cb3a722b0a40a08fea21098517d1c64
+SUMMARY: planned=1204 passed=1204 failed=0
 RESULT: PASS
 ```
+
+### Round 6b - the owner check of Tommy (the DELIVERED legs of a CANCELLED load)
+
+**The owner check of the round 6 found ONE gap in the invariant.**  The round 6 is right - one final check, whatever the
+route - but the final check had a hole: it never judged the delivered legs of a **cancelled** load.
+
+#### The root cause
+
+`private.loads_git_invariant()` (the AFTER CONSTRAINT trigger of the loads of the round 6, `101300:271-298`) began with
+this early return:
+
+```sql
+if new.status = 'cancelled' then
+  return null;
+end if;
+```
+
+The REASON of the early return was right - a cancel is never blocked - but its SCOPE was too wide.  A cancelled load may
+still hold a **delivered** leg: the cancel of a load only moves its **open** legs to `cancelled` (`100500:83-104` - a leg
+that was delivered before the cancel stays delivered with its snapshot).  The load whose leg 1 was delivered before the
+cancel therefore keeps a delivered leg with a server owned cover snapshot, and the early return took the invariant out of
+the game for every load UPDATE of that load:
+
+- the **Management edit of a cancelled load that raises its value** - the load goes over the cover of the snapshot of its
+  delivered leg, and
+- a **cancel and a raise in ONE statement** - the load is cancelled AND its value is raised above that cover in the same
+  UPDATE.
+
+The older BEFORE guards refuse those writes today (the lock of the closed load, `private.loads_delivered_lock()`, and the
+M1 re-check of the guard of the load, `private.loads_guard()`), but the invariant is meant to be the **ONE final check
+whatever the route** (Max).  Max's rule exempts a **cancelled leg**, not a cancelled load.
+
+#### The fix
+
+One new migration, `supabase/migrations/20261122101400_pr3_review_r6b.sql` (**no committed migration is edited**):
+`private.loads_git_invariant()` is replaced **without** the early return - it judges **every delivered leg of the load,
+whatever the status of the load is**.  Nothing else changes:
+
+| What | Where | What it does |
+|---|---|---|
+| the trigger of the loads | `private.loads_git_invariant()` (replaced) | the same loop over the delivered legs of the load - **the early return of `101300:282-284` is GONE** |
+| the checker | `private.git_assert_delivered_leg()` | unchanged - it already skips every leg that is not `delivered`, so a **cancelled leg stays exempt** |
+| the strict matcher | `private.git_override_covers()` | unchanged - a matching override may still approve the value and the day of a delivered leg of a cancelled load |
+| the trigger of the legs | `private.legs_git_invariant()` | unchanged - the trigger `loads_git_invariant` itself needs no change (the function it calls is the one that is replaced) |
+| the privileges | the replaced function | `SECURITY DEFINER`, `set search_path = ''`, schema-qualified names, `REVOKE EXECUTE ... FROM public, anon, authenticated` |
+
+A plain cancel still works: the value of a cancelled load is within the cover of the snapshot of its delivered leg (that
+is the state the delivery checked) and the legs that the cancel closes are `cancelled` - exempt.
+
+#### The tests of the round 6b
+
+`tests/26_pr3_review_r6.sql` grows from **66** to **90** assertions (the names `P3R6-8*`):
+
+| The test | What it proves |
+|---|---|
+| `P3R6-8a` .. `P3R6-8f` | the fixture: an ML (draft, value 100 000) with leg 1 on the covered truck T1 (cover 500 000) delivered and leg 2 open - the **plain cancel works**, the delivered leg stays delivered with its snapshot and the open leg becomes `cancelled` |
+| `P3R6-8g`, `P3R6-8h` | the raise of the **cancelled** load to 9 000 000 is **refused by the constraint trigger** with the message `GIT: load value exceeds cover` and the value stays 100 000 - with **only** the older BEFORE trigger `loads_trg_delivered_lock` (the lock of the closed load) disabled |
+| `P3R6-8i` .. `P3R6-8k` | the control: the **same raise with a MATCHING override** (the leg, the NAMED covered truck, the value and the day) passes and the value is 9 000 000 |
+| `P3R6-8l` .. `P3R6-8n` | the **cancel and the raise to 9 000 000 in ONE statement** on a fresh ML is refused with the same message and the load is still a draft with its old value - with **only** the older BEFORE trigger `loads_trg_guard` (the M1 re-check of the guard of the load) disabled |
+| `P3R6-8o` .. `P3R6-8x` | what still works: the plain cancel of an ML with a covered delivered leg, of a draft ML with no delivered leg and of an ACTIVE ML with no delivered leg |
+
+The two older BEFORE triggers are switched off **by name** (as postgres, inside the transaction - the `P3R6-5` pattern),
+never with `disable trigger user`, so that the AFTER CONSTRAINT trigger of the round 6 is the only thing that stands
+between the write and the bad row.  No other trigger of `public.loads` refuses those two writes
+(`loads_trg_guard`, `loads_trg_loadcon`, `loads_trg_no_delete`, `loads_trg_hermes`, `loads_trg_edit_reason_reset` and
+`loads_trg_close_legs` stay on).
+
+#### The migrations and the counts of the round 6b
+
+- The migrations of PR3 are now **15**: `100000`, `100100`, `100200`, `100300`, `100400`, `100500`, `100600`, `100700`,
+  `100800`, `100900`, `101000`, `101100`, `101200`, `101300` and the new `101400`
+  (`20261122101400_pr3_review_r6b.sql`).  The nine migrations of PR1 and PR2 are untouched and **NO committed migration
+  file was edited** - the files that were reviewed (`101000`, `101100`, `101200`, `101300`) stay exactly as they were
+  reviewed.
+- The new migration replaces **ONE** function (`private.loads_git_invariant()`); it is `SECURITY DEFINER` with
+  `set search_path = ''`, every relation is named with its schema and its privileges are stated explicitly - no
+  application role (anon included) may execute it.
+- The counts of the round 6b: the plan of the suite is **1204** (the suite of the round 6 planned 1180 and the round 6b
+  adds **24** assertions in `tests/26_pr3_review_r6.sql`).  No other test file and no older assertion was changed.
+
+**Before the fix** (the tests of `26bd4b9` on the code of `daab378` - `docs/test-run-pr3-r6b-before.txt`):
+
+```
+SUMMARY: planned=1204 passed=1200 failed=4
+RESULT: FAIL
+```
+
+The four red assertions are `P3R6-8g`, `P3R6-8h`, `P3R6-8m` and `P3R6-8n` - the refusal of the raise of the cancelled
+load, the value that stayed 100 000, the refusal of the cancel and the raise in one statement and the load that stayed a
+draft.
+
+**After the fix** (the same tests on the code of the fix commit `1980c9a` - `docs/test-run-pr3-r6b-after.txt`):
+
+```
+SUMMARY: planned=1204 passed=1204 failed=0
+RESULT: PASS
+```
+
+#### The proof (15r) of the round 6b
+
+**The proof (15r) of the round 6b**, after the last code commit (`1980c9a` - the description is a document, the code is
+that commit):
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+1980c9a68cb3a722b0a40a08fea21098517d1c64
+
+SUMMARY: planned=1204 passed=1204 failed=0
+RESULT: PASS
+```
+
+The upgrade path of `tests/upgrade.sh` (32 assertions) is green in both runs: the legacy load that was cancelled before
+PR3 has no delivered leg (its open legs are closed as `cancelled` by the backfill of `100500`) and the plain cancel of the
+second load over the cover has no delivered leg either - a cancelled LEG is exempt, exactly as before.

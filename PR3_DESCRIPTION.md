@@ -124,9 +124,13 @@ Hermes may prepare approval requests but receives no direct onboarding writes, a
 - D6 Payment schedule stays free text (Kimi decision 2) - no invented formats.
 - D7 Delivered lock (Herman 22 Nov 10:22 SAST, with Max and Dennis additions 10:22 SAST; replaces Max's
   10:17 load-only lock). Built in new migrations, enforced by triggers (so it holds for the table owner too):
-  * ONE status list in ONE place: `private.locked_statuses()` returns text[] = '{delivered}' and is used for BOTH
-    legs and loads, so `cancelled` can be added later by one line once Herman answers. Cancelled loads keep
-    today's behaviour.
+  * ONE status list in ONE place: `private.locked_statuses()` returns text[] = '{delivered,cancelled}' and is used
+    for BOTH legs and loads.  The `cancelled` status was added by Herman's decision of 22 Nov 12:56 SAST (a
+    cancelled load is finished history, exactly like a delivered one) - it is ONE line of change and every lock,
+    close and edit path reads the list.
+  * Closing a load: moving a load to `cancelled` closes ALL of its OPEN legs in the same statement - they become
+    `cancelled` and they carry the server-owned snapshot of their vehicle (an EMPTY snapshot when the leg has no
+    vehicle).  A leg that was already delivered stays delivered.
   * Per-leg lock: once a leg's status is in the list, the leg row cannot be updated, deleted or have its status
     changed - except by Management while the switch is on (below).
   * Closing a load: moving a load to `delivered` sets ALL its legs to `delivered` in the same statement. From then
@@ -204,13 +208,16 @@ In plain words, because this is the part of PR3 that changes the behaviour of th
 another status - by anybody. The lock is a trigger, so it holds for the table owner (postgres) too, not only for
 the roles of the application.
 
-**One list, one place.** The locked statuses live in `private.locked_statuses()`, which returns `'{delivered}'`
-and is used for BOTH the legs and the loads. When Herman answers the question about `cancelled`, that is ONE line
-of change. The cancelled loads keep today's behaviour until then.
+**One list, one place.** The locked statuses live in `private.locked_statuses()`, which returns
+`'{delivered,cancelled}'` and is used for BOTH the legs and the loads.  Herman's decision of 22 Nov 12:56 SAST
+added the `cancelled` status: a cancelled load is finished history, exactly like a delivered one, so it is locked
+in the same way.
 
 **Closing a load closes its legs.** Moving a load to `delivered` sets ALL of its legs to `delivered` in the same
 statement - EVERY open leg, also the leg that has no vehicle - and it snapshots onto every leg the GIT policy, the
-cover and the expiry of the vehicle of that leg (an EMPTY snapshot when the leg has no vehicle). From that moment
+cover and the expiry of the vehicle of that leg (an EMPTY snapshot when the leg has no vehicle).  Moving a load to
+`cancelled` closes its open legs as `cancelled`, in the same statement and with the same snapshot; a leg that was
+already delivered stays delivered (the delivery is history and a cancellation does not rewrite it). From that moment
 the load row and all of its legs are locked, and NO new leg can be added to that load - by ANY role, Management
 included. (Tommy's reading of "no new legs" - flagged for Herman.)  The close uses NO session flag: the lock of
 the leg allows the step that closes the load (a leg that is open may become delivered) and refuses everything
@@ -386,6 +393,12 @@ consecutive runs of the suite of 800 assertions, every one of them `planned=800 
 `RESULT: PASS` - the same 800 assertions, the same result, eight times in a row.  The last of the eight runs is
 `docs/test-run-pr3-r1-after.txt`.
 
+Stability of the run after the decisions of Herman of 22 Nov 12:56 SAST (the cancelled lock and the missing
+payment schedule): the run before the migration of the cancelled lock is RED on purpose -
+`planned=823 passed=805 failed=18` (`docs/test-run-pr3-r1-cancelled-before.txt`) - and after the migration the
+suite is GREEN: `planned=826 passed=826 failed=0` (`docs/test-run-pr3-r1-after.txt`), in five consecutive runs
+(four of them with the default time zone and one with `PGTZ=UTC`).
+
 The upgrade path (a fresh database, the local stub, the storage stub, the nine migrations of PR1/PR2, the seed
 and then ONLY the new migrations with `ON_ERROR_STOP=1`):
 
@@ -427,11 +440,12 @@ RESULT: PASS
 
 ## Status
 
-**The migrations are built and pushed.** The five new migrations of PR3 are in `supabase/migrations/`:
+**The migrations are built and pushed.** The six new migrations of PR3 are in `supabase/migrations/`:
 `20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`,
-`20261122100300_delivered_lock.sql` and `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis).
-The suite is GREEN: `planned=800 passed=800 failed=0` (see `## Test runs` and the review round 1 section) - and
-it is GREEN in EIGHT consecutive runs.  The closure race `P3R1-C1` is CLOSED for this round by a DECISION of the
+`20261122100300_delivered_lock.sql`, `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis) and
+`20261122100500_cancelled_lock.sql` (the decisions of Herman of 22 Nov 12:56 SAST).
+The suite is GREEN: `planned=826 passed=826 failed=0` (see `## Test runs` and the review round 1 section) - and
+it is GREEN in the consecutive runs of the round 1 and of the decisions of Herman.  The closure race `P3R1-C1` is CLOSED for this round by a DECISION of the
 owner: the deadlock it finds is the same clean class as the race d of PR1/PR2 and the R4 deadlock ("deadlock, one
 aborted, consistent"), the assertion accepts BOTH of its consistent outcomes and the loser of the deadlock changed
 nothing - it is retryable.  The lock order of PR1 is NOT changed in this round; that is flagged for the round 2.
@@ -550,9 +564,6 @@ pre-existing public bucket is private and the upgrade leaves the load and its le
 * the scope of an override after a swap - Herman has to confirm whether an override of a leg carries a later
   swap onto a truck without a policy;
 * Hermes reads the new customer columns (VAT, address, registration) - Herman has to confirm;
-* the refusal of a NULL payment schedule - confirming a NULL schedule approves nothing, so Tommy would refuse
-  it as well, but Herman decides;
-* the lock of a cancelled load (`private.locked_statuses()` is `delivered` only) - Herman;
 * `git_policy_start` and the policy history - a later PR (a policy that started after the delivery date is
   accepted today, because there is no start date);
 * the real Supabase Storage checks (the owner of `storage.objects` and `storage.buckets`, the effect of the
@@ -566,18 +577,87 @@ is owned by the server and is re-taken on a truck swap, a leg without a snapshot
 closed) and the expiry is judged against the DELIVERY DATE and never against today, and a driver or a truck
 that a compliance document references may not be moved to another transporter.
 
-**The counts** - the suite has 800 assertions now: the 738 of the old suite, the 51 of
-`tests/20_pr3_review_r1.sql`, the 8 of `tests/upgrade.sh` and the 3 closure races of `tests/concurrency.sh`.
+### Herman's decisions (22 Nov 12:56 SAST)
+
+Herman answered the two questions that the review round 1 of Dennis left open.  Both decisions are built, in ONE
+new migration - `supabase/migrations/20261122100500_cancelled_lock.sql` - and the tests of the decisions are in
+`tests/21_pr3_cancelled_lock.sql` (22 assertions).  The nine old migrations of PR1 and PR2 and the five migrations
+of PR3 are NOT touched.
+
+**Decision 1 - YES: a cancelled load is LOCKED, exactly like a delivered load.**
+
+A cancelled load is finished history, exactly like a delivered one.  The ONE list of the locked statuses grows:
+`private.locked_statuses()` returns `'{delivered,cancelled}'` - and nothing else hard-codes `delivered` for the
+lock: the lock of the leg, the lock of the load, the rule of the new leg, the close of a load, the guard of the
+vehicle and the backfill all read the list.
+
+| rule | test | result |
+|---|---|---|
+| a cancelled load is not changed by finance, administration or operations | `P3R1-X1` | green |
+| the legs of a cancelled load are not changed by those roles either | `P3R1-X2` | green |
+| hermes reaches no cancelled load and no cancelled leg - with the switch on and with the switch off | `P3R1-X3`, `P3R1-X4` | green |
+| management may edit a cancelled load with a written reason: the edit is stored, the reason is stored NULL and the audit row carries the actor, the role, the old and the new value and the reason (the action stays `delivered_edit`) | `P3R1-X5a` .. `P3R1-X5c` | green |
+| management may not edit a cancelled load without a reason | `P3R1-X6` | green |
+| a cancelled load is never reopened (cancelled -> active, cancelled -> draft, cancelled -> delivered) and a delivered load is never moved to cancelled | `P3R1-X7` .. `P3R1-X9` | green |
+| NO new leg goes into a cancelled load - by ANY role | `P3R1-X10` | green |
+| cancelling a load closes ALL of its open legs in the same statement (they become `cancelled`) and a leg that was already delivered stays delivered | `P3R1-X11` | green |
+| the closed leg carries the server-owned snapshot of its vehicle and the leg without a vehicle is closed too (an EMPTY snapshot) | `P3R1-X12a`, `P3R1-X12b` | green |
+| the catalog: `private.locked_statuses()` = `'{delivered,cancelled}'` | `P3R1-X13` | green |
+| the GIT check of a management edit runs against the cover of the delivery date: a raise above the cover is refused and a leg WITHOUT a snapshot carries NO cover (the check fails closed, unless that leg has its own override) | `P3R1-X14` .. `P3R1-X15b` | green |
+| a cancelled leg may not be deleted by anybody (the owner of the table included) | `P3R1-X16` | green |
+| the UPGRADE: the backfill closes the open legs of the loads that were cancelled before this migration (they become `cancelled` with their snapshot) and those legs are locked | the upgrade test (the assertions 9, 10 and 11) | green |
+
+The management exception is the one of the delivered load: the switch `management_can_edit_delivered` (a missing
+row means "no"), a written reason per edit (the override reason rule), the reason stored NULL on every write,
+the GIT check against the cover of the delivery date and the audit row with the action `delivered_edit` - the
+action name is NOT renamed, so the audit of a locked row reads the same in both cases.
+
+**Decision 2 - NO: a missing (NULL) payment schedule is NOT refused at the confirmation.**
+
+A schedule is an estimate and it may change, so a transporter whose `payment_schedule` is NULL may be confirmed:
+the confirmation is stored and the request is consumed.  The refusal of a BLANK schedule (the must-fix 9 of the
+review round 1) stays as it is - only the whitespace and the invisible characters are refused.
+
+| rule | test | result |
+|---|---|---|
+| a transporter whose payment schedule is MISSING may be confirmed (the confirmation is stored) | `P3R1-Y1a` | green - it held before the migration too, it is the coverage of the decision |
+| the confirmation of the missing schedule consumed the request | `P3R1-Y1b` | green - it held before the migration too |
+
+**The tests that the decision changed**
+
+| test | what it asserted before | what it asserts now |
+|---|---|---|
+| `P2-03c` | the raise of the value of a cancelled load above the cover is STORED (the rule of M1 of the review round 1 of PR2) | the raise is REFUSED for operations (the cancelled lock) and the value stays as it was |
+| `P2-03c2` (new) | - | management is refused as well: the GIT check of the delivery date refuses the raise above the cover |
+| `P2-03d` | the renewal of the cover of the vehicle of a cancelled load is stored | UNCHANGED and still green: a closed leg is not re-checked |
+| `P3-C03a` | the re-activation of a cancelled load is refused by the GIT check | the re-activation is refused by the LOCK, and the value of the load stays at 1000.00 (the raise of the setup is refused by the lock as well) |
+| `P3-C03b` | the status-only re-activation is refused by the GIT check | the status-only re-activation is refused by the LOCK |
+| `P3-C03c` | the POSITIVE CONTROL: a cancelled load whose vehicle is covered may be made active again | there is no positive control any more: a cancelled load is never reopened, by anybody |
+| `P3-06v` | `private.locked_statuses()` is `{delivered}` | `private.locked_statuses()` is `{delivered,cancelled}` |
+
+`R1-M1a` (the renewal of the policy of a vehicle with a delivered and a cancelled load), `P2-11c` (a leg may be
+inserted with the status `cancelled`) and the loadcon test of PR1 need NO change: a closed leg is not re-checked
+and the loadcon of a cancelled load is never changed.
+
+**The note for the PR of the loads (plan v3)** - the conversion of an LC into an ML CANCELS the LC and carries
+its legs over to the ML.  With the cancelled lock that conversion may NOT be a plain UPDATE of the legs of the
+cancelled LC: the lock refuses it (the legs of a cancelled load are closed).  The conversion has to move or copy
+the legs in a CONTROLLED server function that the lock knows about - the same way the close of a load closes its
+legs.  This PR does NOT build that function.
+
+**The counts** - the suite has 826 assertions now: the 739 of the old suite (one assertion more in
+`tests/11_pr2_should_fixes.sql` - the new `P2-03c2`), the 51 of `tests/20_pr3_review_r1.sql`, the 22 of
+`tests/21_pr3_cancelled_lock.sql`, the 11 of `tests/upgrade.sh` and the 3 closure races of `tests/concurrency.sh`.
 
 **The proof (15r), after the last code commit**
 
 ```
 $ git rev-parse HEAD && bash scripts/test.sh | tail -3
-c5059552a89ea725dcfebaf21305407f42dfed11
+734e6d96268bcf6da85412f6a01c141d101ab608
 psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
 
-SUMMARY: planned=800 passed=800 failed=0
+SUMMARY: planned=826 passed=826 failed=0
 RESULT: PASS
 ```

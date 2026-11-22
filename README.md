@@ -4,16 +4,18 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 907 tests - the 287
-tests of PR1 and PR2 (the files 01 to 12), 593 tests of PR3 (the onboarding
+**PR3 (the onboarding records) is built**: the suite has 936 tests - the 292
+tests of PR1 and PR2 (the files 01 to 12), 617 tests of PR3 (the onboarding
 records, the Storage objects, the delivered lock, the carried-over fixes and
 the review round 1 of Dennis - the nine must-fixes, the small should-fixes,
 the three closure races and the decisions of Herman - and the review round 2
-of Dennis in the file 22, the six must-fixes N1 to N6), the 10 tests of the
-concurrency test and the 17 tests of the upgrade test.  The migrations of
-PR3 are the seven new files of `supabase/migrations/` (the records, the rules,
+of Dennis in the file 22, the six must-fixes N1 to N6 and the owner review of
+N2), the 10 tests of the concurrency test and the 17 tests of the upgrade
+test.  The migrations of
+PR3 are the nine new files of `supabase/migrations/` (the records, the rules,
 the Storage objects, the delivered lock, the review round 1, the cancelled
-lock and the blank payment schedule).
+lock, the blank payment schedule and the two files of the review round 2 - the
+fixes of the must-fixes and the binding of the GIT override).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.

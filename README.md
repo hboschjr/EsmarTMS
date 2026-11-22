@@ -4,13 +4,12 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 823 tests - the 288
-tests of PR1 and PR2 and 450 new ones (the onboarding records, the Storage
-objects, the delivered lock and the carried-over fixes) and 62 more of the
-review round 1 of Dennis (the nine must-fixes, the small should-fixes, the
-three closure races and the upgrade test) and 23 more of the decisions of
-Herman of 22 Nov 12:56 SAST (the cancelled lock - `P3R1-X*` - and the missing
-payment schedule - `P3R1-Y*`).  The migrations of
+**PR3 (the onboarding records) is built**: the suite has 862 tests - the 287
+tests of PR1 and PR2 (the files 01 to 12), 556 tests of PR3 (the onboarding
+records, the Storage objects, the delivered lock, the carried-over fixes and
+the review round 1 of Dennis - the nine must-fixes, the small should-fixes,
+the three closure races and the decisions of Herman), the 8 tests of the
+concurrency test and the 11 tests of the upgrade test.  The migrations of
 PR3 are the six new files of `supabase/migrations/` (the records, the rules,
 the Storage objects, the delivered lock, the review round 1 and the cancelled
 lock).
@@ -23,8 +22,10 @@ The `P3R1-C1` closure race (the close of a load against an operations edit of it
 leg) finds a DEADLOCK - the lock order is inverted (the close takes the load
 and then the leg, the edit takes the leg and then the load) - but the
 transaction that loses the deadlock changes nothing and is retryable, so the
-assertion accepts BOTH of its consistent outcomes.  The write-up is in the
-review round 1 section of `PR3_DESCRIPTION.md`.
+assertion accepts ALL of its consistent outcomes (the two of the deadlock and
+the third one: the edit of operations was committed BEFORE the close of the
+load started - a legitimate serial order and not a bug).  The write-up is in
+the review round 1 section of `PR3_DESCRIPTION.md`.
 
 **The decisions of Herman of 22 Nov 12:56 SAST (the round 1 of PR3)**:
 * a CANCELLED load is finished history, exactly like a delivered one: it is
@@ -37,9 +38,21 @@ review round 1 section of `PR3_DESCRIPTION.md`.
   written reason and only when the GIT check of the delivery date passes
   (`P3R1-X1` to `P3R1-X16`);
 * a MISSING payment schedule is NOT refused at the confirmation: a schedule
-  is an estimate and it may change.  The refusal of a BLANK schedule (the
-  must-fix 9 of the review round 1) stays as it is (`P3R1-Y1` - it passes on
-  the current code, it is the coverage of the decision).
+  is an estimate and it may change (`P3R1-Y1` - it passes on the current code,
+  it is the coverage of the decision).
+
+**The decision of Dennis and Herman of 22 Nov 13:03 SAST (the round 1 of PR3)**:
+* a BLANK payment schedule is stored as MISSING (NULL) - it is NOT refused at
+  the confirmation.  A schedule that holds nothing but whitespace or invisible
+  characters MEANS a missing schedule (the same visible characters test as
+  the reasons: no visible character is left after the whitespace and the
+  invisible characters are stripped), so the SERVER stores it as NULL - on the
+  INSERT and on the UPDATE, for every role.  A missing schedule confirms
+  exactly like it did before and the change of a real schedule to a blank one
+  IS a change of the schedule (the confirmation that belonged to the old
+  schedule is cleared).  The 36 assertions of `P3R1-9` are RED until the
+  migration of the fix is applied: `SUMMARY: planned=862 passed=825 failed=37`
+  (see `docs/test-run-pr3-r1-blank-before.txt`).
 
 **The owner review of Tommy (rule 15s, 22 Nov 2026) has been applied** - the
 four red assertions of the first run were three FIXTURES and one WRONG

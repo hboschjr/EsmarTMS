@@ -1,9 +1,13 @@
--- plan: 51
+-- plan: 87
 -- tests/20_pr3_review_r1.sql
 --
 -- PR3 - REVIEW ROUND 1 (Dennis, head 77647925): the nine MUST-FIXES and the
 -- small should-fixes of this round.  Every assertion of this file is RED
 -- today, except the ones that are marked "already holds" in a comment.
+--
+-- The block of P3R1-9 was REWRITTEN after the decision of Dennis and Herman of
+-- 22 Nov 13:03 SAST (a BLANK payment schedule is stored as MISSING, it is not
+-- refused) - it is RED today as well.
 --
 -- The findings of Dennis (must-fixes):
 --   P3R1-1  the leg lock trusts the client settable GUC `tms.delivering`;
@@ -17,7 +21,9 @@
 --   P3R1-7  finance may change the new transporter columns;
 --   P3R1-8  a driver or a truck may be moved to another transporter while a
 --           compliance document references it;
---   P3R1-9  the blank payment schedule rule only trims spaces;
+--   P3R1-9  a BLANK payment schedule is stored as MISSING (NULL) - it is not
+--           refused (changed per Dennis/Herman 22 Nov 13:03 SAST: blank =
+--           missing, not refused);
 --
 -- The should-fixes of this round:
 --   P3R1-S1 the `bucket_id` of a compliance document may be changed;
@@ -507,43 +513,205 @@ select tap.is_count($sql$
   'P3R1-8f: a truck without a compliance document may still be moved');
 
 -- ===========================================================================
--- P3R1-9: the blank payment schedule rule uses the visible characters
+-- P3R1-9: a BLANK payment schedule is stored as MISSING (NULL) - it is NOT
+-- refused
+--
+-- Changed per Dennis/Herman 22 Nov 13:03 SAST: blank = missing, not refused.
+--
+-- Herman (22 Nov 13:03 SAST): a payment schedule is an ESTIMATE and it may
+-- change, so a MISSING schedule is allowed and it confirms exactly like any
+-- other schedule.  The root cause of the old behaviour: the must-fix 9 of the
+-- review round 1 treated a BLANK schedule as an ERROR, but a missing schedule
+-- is allowed - so a blank schedule has to MEAN a missing one.  The server
+-- stores it as NULL, for every role, on the INSERT and on the UPDATE.
+--
+-- THE TEST OF "BLANK": no VISIBLE character is left after the whitespace and
+-- the invisible characters are stripped - the same test as the reasons
+-- (private.visible_text(): the ordinary spaces, the tabs, the newlines, the
+-- carriage returns, U+0085, the no-break space U+00A0, the zero width space
+-- U+200B, U+FEFF, U+2060, U+180E, U+200C, U+200D and U+00AD are stripped).
+-- A schedule that holds a visible character that is not a letter or a digit
+-- ('-') is NOT blank - it stays as it is.
+--
+-- Every case is proved FOUR times:
+--   * the INSERT of a transporter whose payment schedule is the blank text
+--     stores NULL;
+--   * the UPDATE of a transporter that has a real schedule to the blank text
+--     stores NULL;
+--   * a confirmation by ANOTHER user (finance or management) of that MISSING
+--     schedule succeeds - the confirmation is stored;
+--   * that confirmation consumes the request.
 -- ===========================================================================
+create or replace function tap.p3_blank_schedule_case(p_label text, p_blank text,
+                                                       p_confirmer uuid)
+returns text[]
+language plpgsql
+as $$
+declare
+  v_admin      uuid := 'a0000000-0000-4000-8000-000000000002';
+  v_insert_id  uuid := md5('pr3r1-blank-insert-' || p_label)::uuid;
+  v_update_id  uuid := md5('pr3r1-blank-update-' || p_label)::uuid;
+  v_request_id uuid := md5('pr3r1-blank-request-' || p_label)::uuid;
+  v_lines      text[] := '{}';
+begin
+  -- the INSERT: the payment schedule of the new transporter is the blank text
+  perform tap.p3_run(v_admin, format(
+    'insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+     values (%L, %L, %L, %L, %L, %L)',
+    v_insert_id, 'Test Transporter ' || p_label, 'TR-' || p_label,
+    'Test Transporter ' || p_label, 'draft', p_blank));
+
+  v_lines := v_lines || tap.is_count(
+    format('select count(*) from public.transporters
+             where id = %L and payment_schedule is null', v_insert_id),
+    1,
+    format('P3R1-9 (%s): the INSERT of a blank payment schedule stores MISSING (NULL)',
+           p_label));
+
+  -- the UPDATE: the transporter has a REAL schedule and it is changed to the
+  -- blank text
+  perform tap.p3_run(v_admin, format(
+    'insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+     values (%L, %L, %L, %L, %L, %L)',
+    v_update_id, 'Test Transporter U ' || p_label, 'TRU-' || p_label,
+    'Test Transporter U ' || p_label, 'draft', 'Net 30 days'));
+
+  perform tap.p3_run(v_admin, format(
+    'update public.transporters set payment_schedule = %L where id = %L',
+    p_blank, v_update_id));
+
+  v_lines := v_lines || tap.is_count(
+    format('select count(*) from public.transporters
+             where id = %L and payment_schedule is null', v_update_id),
+    1,
+    format('P3R1-9 (%s): the UPDATE of a real schedule to a blank schedule stores MISSING (NULL)',
+           p_label));
+
+  -- the confirmation by ANOTHER user: the request is raised by administration
+  -- and it is decided by the confirmer (finance or management)
+  perform tap.p3_run(v_admin, format(
+    'insert into public.approval_requests (id, operation, target_id)
+     values (%L, %L, %L)',
+    v_request_id, 'payment_schedule_confirmation', v_update_id));
+
+  perform tap.p3_run(p_confirmer, format(
+    'update public.approval_requests set status = %L where id = %L',
+    'approved', v_request_id));
+
+  perform tap.p3_run(p_confirmer, format(
+    'update public.transporters
+        set payment_schedule_confirmed_by = auth.uid(),
+            payment_schedule_confirmed_at = now()
+      where id = %L', v_update_id));
+
+  v_lines := v_lines || tap.is_count(
+    format('select count(*) from public.transporters
+             where id = %L and payment_schedule is null
+               and payment_schedule_confirmed_by = %L
+               and payment_schedule_confirmed_at is not null',
+           v_update_id, p_confirmer),
+    1,
+    format('P3R1-9 (%s): the MISSING payment schedule is confirmed by another user (the confirmation is stored)',
+           p_label));
+
+  v_lines := v_lines || tap.is_count(
+    format('select count(*) from public.approval_requests
+             where id = %L and status = %L and consumed_at is not null',
+           v_request_id, 'approved'),
+    1,
+    format('P3R1-9 (%s): the confirmation of the MISSING schedule consumed the request',
+           p_label));
+
+  return v_lines;
+end
+$$;
+
+select unnest(tap.p3_blank_schedule_case('three spaces', '   ',
+              'a0000000-0000-4000-8000-000000000001'));
+select unnest(tap.p3_blank_schedule_case('a tab', E'\t',
+              'a0000000-0000-4000-8000-000000000001'));
+select unnest(tap.p3_blank_schedule_case('a newline', E'\n',
+              'a0000000-0000-4000-8000-000000000004'));
+select unnest(tap.p3_blank_schedule_case('a carriage return and a newline', E'\r\n',
+              'a0000000-0000-4000-8000-000000000004'));
+select unnest(tap.p3_blank_schedule_case('a no-break space', U&'\00a0',
+              'a0000000-0000-4000-8000-000000000001'));
+select unnest(tap.p3_blank_schedule_case('a zero width space', U&'\200b',
+              'a0000000-0000-4000-8000-000000000004'));
+select unnest(tap.p3_blank_schedule_case('a byte order mark', U&'\feff',
+              'a0000000-0000-4000-8000-000000000001'));
+select unnest(tap.p3_blank_schedule_case(
+              'a mix of a space, a tab, a no-break space and a zero width space',
+              U&'\0020\0009\00a0\200b',
+              'a0000000-0000-4000-8000-000000000004'));
+select unnest(tap.p3_blank_schedule_case('an empty string', '',
+              'a0000000-0000-4000-8000-000000000001'));
+
+-- ---------------------------------------------------------------------------
+-- P3R1-9: the positive control - a REAL schedule is stored unchanged and it
+-- confirms
+-- ---------------------------------------------------------------------------
 do $$ begin
-  perform tap.p3_run('a0000000-0000-4000-8000-000000000002', 'insert into public.approval_requests (id, operation, target_id) values (''d0000000-0000-4000-8000-0000000000e3'', ''payment_schedule_confirmation'', ''b0000000-0000-4000-8000-0000000000e2'')');
-  perform tap.p3_run('a0000000-0000-4000-8000-000000000001', 'update public.approval_requests set status = ''approved'' where id = ''d0000000-0000-4000-8000-0000000000e3''');
+  perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
+    'insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+     values (''b0000000-0000-4000-8000-0000000000f9'', ''Test Transporter Real'',
+             ''TR-REAL'', ''Test Transporter Real'', ''draft'', ''Net 30'')');
 end $$;
-
-do $$ begin perform tap.p3_try($sql$
-  update public.transporters set payment_schedule = E'\t\n'
-   where id = 'b0000000-0000-4000-8000-0000000000e2';$sql$); end $$;
-
-select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000001', 'update public.transporters set payment_schedule_confirmed_by = auth.uid(), payment_schedule_confirmed_at = now() where id = ''b0000000-0000-4000-8000-0000000000e2''')), 'P3R1-9a: a schedule of a tab and a newline may not be confirmed');
-
-do $$ begin perform tap.p3_try($sql$
-  update public.transporters set payment_schedule = U&'\00a0\200b'
-   where id = 'b0000000-0000-4000-8000-0000000000e2';$sql$); end $$;
-
-select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000001', 'update public.transporters set payment_schedule_confirmed_by = auth.uid(), payment_schedule_confirmed_at = now() where id = ''b0000000-0000-4000-8000-0000000000e2''')), 'P3R1-9b: a schedule of a no-break space and a zero width space may not be confirmed');
-
-do $$ begin perform tap.p3_try($sql$
-  update public.transporters set payment_schedule = U&'\feff'
-   where id = 'b0000000-0000-4000-8000-0000000000e2';$sql$); end $$;
-
-select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000001', 'update public.transporters set payment_schedule_confirmed_by = auth.uid(), payment_schedule_confirmed_at = now() where id = ''b0000000-0000-4000-8000-0000000000e2''')), 'P3R1-9c: a schedule of a byte order mark may not be confirmed');
-
-do $$ begin perform tap.p3_try($sql$
-  update public.transporters set payment_schedule = 'Net 30 days'
-   where id = 'b0000000-0000-4000-8000-0000000000e2';$sql$); end $$;
-do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000001', 'update public.transporters set payment_schedule_confirmed_by = auth.uid(), payment_schedule_confirmed_at = now() where id = ''b0000000-0000-4000-8000-0000000000e2'''); end $$;
-
 
 select tap.is_count($sql$
   select count(*) from public.transporters
-   where id = 'b0000000-0000-4000-8000-0000000000e2'
-     and payment_schedule_confirmed_by = 'a0000000-0000-4000-8000-000000000001';$sql$,
+   where id = 'b0000000-0000-4000-8000-0000000000f9'
+     and payment_schedule = 'Net 30';$sql$,
   1,
-  'P3R1-9d: a real payment schedule is still confirmed');
+  'P3R1-9: a real payment schedule is stored unchanged');
+
+do $$ begin
+  perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
+    'insert into public.approval_requests (id, operation, target_id)
+     values (''d0000000-0000-4000-8000-0000000000f9'', ''payment_schedule_confirmation'',
+             ''b0000000-0000-4000-8000-0000000000f9'')');
+  perform tap.p3_run('a0000000-0000-4000-8000-000000000001',
+    'update public.approval_requests set status = ''approved''
+      where id = ''d0000000-0000-4000-8000-0000000000f9''');
+  perform tap.p3_run('a0000000-0000-4000-8000-000000000001',
+    'update public.transporters
+        set payment_schedule_confirmed_by = auth.uid(),
+            payment_schedule_confirmed_at = now()
+      where id = ''b0000000-0000-4000-8000-0000000000f9''');
+end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.transporters
+   where id = 'b0000000-0000-4000-8000-0000000000f9'
+     and payment_schedule = 'Net 30'
+     and payment_schedule_confirmed_by = 'a0000000-0000-4000-8000-000000000001'
+     and payment_schedule_confirmed_at is not null;$sql$,
+  1,
+  'P3R1-9: a real payment schedule is confirmed (the positive control)');
+
+-- ---------------------------------------------------------------------------
+-- P3R1-9: a change from a REAL schedule to a blank schedule is a change of
+-- the schedule: the schedule that is stored is MISSING and the confirmation
+-- that belonged to the old schedule is cleared
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
+  'update public.transporters set payment_schedule = ''   ''
+   where id = ''b0000000-0000-4000-8000-0000000000f9'''); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.transporters
+   where id = 'b0000000-0000-4000-8000-0000000000f9'
+     and payment_schedule is null;$sql$,
+  1,
+  'P3R1-9: the change from a real schedule to a blank schedule stores MISSING (NULL)');
+
+select tap.is_count($sql$
+  select count(*) from public.transporters
+   where id = 'b0000000-0000-4000-8000-0000000000f9'
+     and payment_schedule_confirmed_by is null
+     and payment_schedule_confirmed_at is null;$sql$,
+  1,
+  'P3R1-9: the change from a real schedule to a blank schedule is a change of the schedule (the confirmation is cleared)');
 
 -- ===========================================================================
 -- P3R1-S1: the `bucket_id` of a compliance document is frozen

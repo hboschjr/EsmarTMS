@@ -429,17 +429,28 @@ closure_race_setup() {
 #   outcome 2 - the edit won the race: A was aborted with "deadlock
 #     detected", the load is still 'active', the leg is still 'planned' and
 #     it carries the NEW delivery date of B.
+#   outcome 3 - the edit of B was committed BEFORE the close of A even
+#     started: both sessions committed, the load is 'delivered', the leg is
+#     'delivered' and it carries the NEW delivery date of B.  That is a
+#     legitimate SERIAL order (B first, A second) and not a bug - the two
+#     sessions start in the background, so the edit of B sometimes runs to
+#     its commit before the close of A takes its first lock.  The order is
+#     PROVED by the output of the two sessions: A reads the leg without a
+#     lock before its close (A_PRE is 'new' only when the commit of B has
+#     already happened) and the clocks of the two sessions (B_TS of the end
+#     of the edit of B and A_TS of the start of the close of A).
 #
-# BOTH outcomes leave a CONSISTENT database: the transaction that lost the
-# deadlock changed NOTHING (it was rolled back in full) and it is
+# ALL THREE outcomes leave a CONSISTENT database: the transaction that lost
+# the deadlock changed NOTHING (it was rolled back in full) and it is
 # RETRYABLE - the loser may simply run its statement again.  This is the
 # same class as the race d of PR1/PR2 and the R4 deadlock that the owner
 # accepted as clean ("deadlock, one aborted, consistent").
 #
 # EVERY other outcome is NOT ok and prints the state and the error lines of
 # both sessions: a delivered load with an open leg, a delivered leg with a
-# changed date, both sessions committed, or an error that is neither the
-# refusal of the lock nor the deadlock.
+# changed date that was NOT committed first, both sessions committed without
+# that order, or an error that is neither the refusal of the lock nor the
+# deadlock.
 # ---------------------------------------------------------------------------
 C1_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000f2'
 C1_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f2'
@@ -451,8 +462,17 @@ closure_race_setup "${C1_TRANSPORTER_ID}" "${C1_VEHICLE_ID}" "${C1_LOAD_ID}" \
                    'GIT-RACE-R1'
 
 # session A: the close of the load, the transaction stays open
+#
+# The session RECORDS the order of the two sessions: the state of the leg
+# before the close of A starts (A_PRE) and the clock at the start of the close
+# (A_TS).  The leg is read without a lock, so A sees the NEW delivery date
+# only when the commit of B has already happened - that is the proof of the
+# third outcome (B first, A second).
 cat >"$work/race_c1_a.sql" <<SQL
 begin;
+select 'A_PRE=' || coalesce((select case when delivery_date = current_date + 40 then 'new' else 'orig' end
+                                 from public.legs where id = '${C1_LEG_ID}'), 'missing');
+select 'A_TS=' || clock_timestamp();
 update public.loads set status = 'delivered' where id = '${C1_LOAD_ID}';
 select pg_sleep(2);
 commit;
@@ -461,11 +481,16 @@ SQL
 
 # session B: the edit of the leg, as the operations user, while the
 # transaction of A is still open
+#
+# The session records the clock at the end of its edit (B_TS): the commit of B
+# follows immediately, so a B_TS that is EARLIER than the A_TS of the close
+# proves that B was committed BEFORE the close of A started.
 cat >"$work/race_c1_b.sql" <<SQL
 begin;
 select set_config('request.jwt.claims', json_build_object('sub','${RACE_OPS_ID}','role','authenticated')::text, true);
 select set_config('role','authenticated', true);
 update public.legs set delivery_date = current_date + 40 where id = '${C1_LEG_ID}';
+select 'B_TS=' || clock_timestamp();
 commit;
 SQL
 "${PSQL[@]}" -f "$work/race_c1_b.sql" >"$work/race_c1_b.out" 2>&1 &
@@ -516,6 +541,30 @@ if [ -n "$b_errors" ]; then
   esac
 fi
 
+# the ORDER of the two sessions
+#
+# Both sessions start in the background, so sometimes the edit of B runs and
+# COMMITS before the close of A starts.  That is a legitimate serial order
+# (B first, A second) and not a bug: the close of A then closes the leg that
+# already carries the new delivery date of B.
+#
+# The proof of the order:
+#   * A_PRE - the state of the leg that A read WITHOUT a lock before its
+#     close: it is 'new' only when the commit of B has already happened;
+#   * B_TS - the clock at the end of the edit of B (its commit follows
+#     immediately) and A_TS - the clock at the start of the close of A: a
+#     B_TS that is earlier than the A_TS proves the same order.
+a_pre="$(sed -n 's/^A_PRE=//p' "$work/race_c1_a.out" | head -n 1)"
+b_ts="$(sed -n 's/^B_TS=//p' "$work/race_c1_b.out" | head -n 1)"
+a_ts="$(sed -n 's/^A_TS=//p' "$work/race_c1_a.out" | head -n 1)"
+
+b_first='no'
+if [ "$a_pre" = "new" ]; then
+  b_first='yes'
+elif [ -n "$b_ts" ] && [ -n "$a_ts" ] && [ "$b_ts" \< "$a_ts" ]; then
+  b_first='yes'
+fi
+
 if [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
    && [ "$leg_date" = "orig" ] && [ "$a_kind" = "none" ] \
    && { [ "$b_kind" = "deadlock" ] || [ "$b_kind" = "refused" ]; }; then
@@ -529,8 +578,14 @@ elif [ "$load_status" = "active" ] && [ "$leg_status" = "planned" ] \
      && [ "$leg_date" = "new" ] && [ "$a_kind" = "deadlock" ]; then
   # outcome 2: the edit of the leg won the race and the close was aborted
   echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)"
+elif [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
+     && [ "$leg_date" = "new" ] && [ "$a_kind" = "none" ] \
+     && [ "$b_kind" = "none" ] && [ "$b_first" = "yes" ]; then
+  # outcome 3: the edit of operations was committed FIRST and the close of the
+  # load ran after it - a legitimate serial order and not a bug
+  echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 3: the edit of operations was committed BEFORE the close of the load started - the load is delivered, the leg is delivered with the new delivery date of operations and both sessions committed)"
 else
-  echo "not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (state=${race_state:-unknown} A=[${a_errors:-no error}] B=[${b_errors:-no error}])"
+  echo "not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (state=${race_state:-unknown} A=[${a_errors:-no error}] B=[${b_errors:-no error}] order=[A_PRE=${a_pre:-none} B_TS=${b_ts:-none} A_TS=${a_ts:-none}])"
 fi
 
 # ---------------------------------------------------------------------------

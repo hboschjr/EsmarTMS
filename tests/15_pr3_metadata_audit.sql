@@ -320,14 +320,14 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.pod_checklist_items (id, customer_id, document_type, display_order, created_by, created_at)
-       values (''pc000000-0000-4000-8000-000000000101'',
+       values (''ec000000-0000-4000-8000-000000000101'',
                ''c0000000-0000-4000-8000-000000000001'',
                ''proof_of_delivery'', 0,
                ''a0000000-0000-4000-8000-000000000001'', ''2001-01-01 00:00:00+00'')');
 
     select created_by into v_by
       from public.pod_checklist_items
-     where id = 'pc000000-0000-4000-8000-000000000101';
+     where id = 'ec000000-0000-4000-8000-000000000101';
 
     if v_by is distinct from 'a0000000-0000-4000-8000-000000000002'::uuid then
       raise exception 'the creator of the pod checklist item is %, not the administration user',
@@ -347,14 +347,14 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.transporter_drivers (id, transporter_id, full_name, licence_number, created_by, created_at)
-       values (''dr000000-0000-4000-8000-000000000101'',
+       values (''eb000000-0000-4000-8000-000000000101'',
                ''b0000000-0000-4000-8000-000000000001'',
                ''Test Driver A'', ''LIC-A-001'',
                ''a0000000-0000-4000-8000-000000000001'', ''2001-01-01 00:00:00+00'')');
 
     select created_by into v_by
       from public.transporter_drivers
-     where id = 'dr000000-0000-4000-8000-000000000101';
+     where id = 'eb000000-0000-4000-8000-000000000101';
 
     if v_by is distinct from 'a0000000-0000-4000-8000-000000000002'::uuid then
       raise exception 'the creator of the transporter driver is %, not the administration user',
@@ -449,14 +449,14 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.pod_checklist_items (id, customer_id, document_type, display_order, created_by, created_at)
-       values (''pc000000-0000-4000-8000-000000000102'',
+       values (''ec000000-0000-4000-8000-000000000102'',
                ''c0000000-0000-4000-8000-000000000001'',
                ''pod_photo'', 1,
                ''a0000000-0000-4000-8000-000000000001'', ''2001-01-01 00:00:00+00'')');
 
     select created_by into v_before
       from public.pod_checklist_items
-     where id = 'pc000000-0000-4000-8000-000000000102';
+     where id = 'ec000000-0000-4000-8000-000000000102';
 
     if v_before is distinct from 'a0000000-0000-4000-8000-000000000002'::uuid then
       raise exception 'the creator of the pod checklist item was not the server one to begin with: %',
@@ -468,7 +468,7 @@ select tap.is_true($sql$
           set display_order = 7,
               created_by = ''a0000000-0000-4000-8000-000000000003'',
               created_at = ''2001-01-01 00:00:00+00''
-        where id = ''pc000000-0000-4000-8000-000000000102''');
+        where id = ''ec000000-0000-4000-8000-000000000102''');
 
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the update never reached the rule: %', v_err;
@@ -476,7 +476,7 @@ select tap.is_true($sql$
 
     select created_by into v_after
       from public.pod_checklist_items
-     where id = 'pc000000-0000-4000-8000-000000000102';
+     where id = 'ec000000-0000-4000-8000-000000000102';
 
     if v_after is distinct from v_before then
       raise exception 'the creator of the pod checklist item was changed from % to %', v_before, v_after;
@@ -497,14 +497,14 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.transporter_drivers (id, transporter_id, full_name, licence_number, created_by, created_at)
-       values (''dr000000-0000-4000-8000-000000000102'',
+       values (''eb000000-0000-4000-8000-000000000102'',
                ''b0000000-0000-4000-8000-000000000001'',
                ''Test Driver B'', ''LIC-B-001'',
                ''a0000000-0000-4000-8000-000000000001'', ''2001-01-01 00:00:00+00'')');
 
     select created_by into v_before
       from public.transporter_drivers
-     where id = 'dr000000-0000-4000-8000-000000000102';
+     where id = 'eb000000-0000-4000-8000-000000000102';
 
     if v_before is distinct from 'a0000000-0000-4000-8000-000000000002'::uuid then
       raise exception 'the creator of the transporter driver was not the server one to begin with: %',
@@ -516,7 +516,7 @@ select tap.is_true($sql$
           set phone = ''+27 11 000 0002'',
               created_by = ''a0000000-0000-4000-8000-000000000003'',
               created_at = ''2001-01-01 00:00:00+00''
-        where id = ''dr000000-0000-4000-8000-000000000102''');
+        where id = ''eb000000-0000-4000-8000-000000000102''');
 
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the update never reached the rule: %', v_err;
@@ -524,7 +524,7 @@ select tap.is_true($sql$
 
     select created_by into v_after
       from public.transporter_drivers
-     where id = 'dr000000-0000-4000-8000-000000000102';
+     where id = 'eb000000-0000-4000-8000-000000000102';
 
     if v_after is distinct from v_before then
       raise exception 'the creator of the transporter driver was changed from % to %', v_before, v_after;
@@ -831,7 +831,7 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.pod_checklist_items (id, customer_id, document_type, display_order)
-       values (''pc000000-0000-4000-8000-000000000103'',
+       values (''ec000000-0000-4000-8000-000000000103'',
                ''c0000000-0000-4000-8000-000000000001'',
                ''pod_photo'', 2)');
 
@@ -839,7 +839,7 @@ select tap.is_true($sql$
             select 1
               from public.audit_log
              where table_name = 'pod_checklist_items'
-               and record_id = 'pc000000-0000-4000-8000-000000000103'
+               and record_id = 'ec000000-0000-4000-8000-000000000103'
                and action = 'INSERT'
                and actor = 'a0000000-0000-4000-8000-000000000002'
                and actor_role = 'administration')
@@ -862,20 +862,20 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.pod_checklist_items (id, customer_id, document_type, display_order)
-       values (''pc000000-0000-4000-8000-000000000104'',
+       values (''ec000000-0000-4000-8000-000000000104'',
                ''c0000000-0000-4000-8000-000000000001'',
                ''pod_photo'', 3)');
 
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'update public.pod_checklist_items
           set display_order = 9
-        where id = ''pc000000-0000-4000-8000-000000000104''');
+        where id = ''ec000000-0000-4000-8000-000000000104''');
 
     select exists (
             select 1
               from public.audit_log
              where table_name = 'pod_checklist_items'
-               and record_id = 'pc000000-0000-4000-8000-000000000104'
+               and record_id = 'ec000000-0000-4000-8000-000000000104'
                and action = 'UPDATE'
                and actor = 'a0000000-0000-4000-8000-000000000002'
                and actor_role = 'administration')
@@ -898,7 +898,7 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.transporter_drivers (id, transporter_id, full_name, licence_number)
-       values (''dr000000-0000-4000-8000-000000000103'',
+       values (''eb000000-0000-4000-8000-000000000103'',
                ''b0000000-0000-4000-8000-000000000001'',
                ''Test Driver C'', ''LIC-C-001'')');
 
@@ -906,7 +906,7 @@ select tap.is_true($sql$
             select 1
               from public.audit_log
              where table_name = 'transporter_drivers'
-               and record_id = 'dr000000-0000-4000-8000-000000000103'
+               and record_id = 'eb000000-0000-4000-8000-000000000103'
                and action = 'INSERT'
                and actor = 'a0000000-0000-4000-8000-000000000002'
                and actor_role = 'administration')
@@ -929,20 +929,20 @@ select tap.is_true($sql$
   begin
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'insert into public.transporter_drivers (id, transporter_id, full_name, licence_number)
-       values (''dr000000-0000-4000-8000-000000000104'',
+       values (''eb000000-0000-4000-8000-000000000104'',
                ''b0000000-0000-4000-8000-000000000001'',
                ''Test Driver D'', ''LIC-D-001'')');
 
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'update public.transporter_drivers
           set phone = ''+27 11 000 0004''
-        where id = ''dr000000-0000-4000-8000-000000000104''');
+        where id = ''eb000000-0000-4000-8000-000000000104''');
 
     select exists (
             select 1
               from public.audit_log
              where table_name = 'transporter_drivers'
-               and record_id = 'dr000000-0000-4000-8000-000000000104'
+               and record_id = 'eb000000-0000-4000-8000-000000000104'
                and action = 'UPDATE'
                and actor = 'a0000000-0000-4000-8000-000000000002'
                and actor_role = 'administration')
@@ -968,7 +968,7 @@ select tap.is_true($sql$
          (id, transporter_id, driver_id, document_type, expiry_date, object_name)
        values (''cd000000-0000-4000-8000-000000000103'',
                ''b0000000-0000-4000-8000-000000000001'',
-               ''dr000000-0000-4000-8000-000000000101'',
+               ''eb000000-0000-4000-8000-000000000101'',
                ''licence'', current_date + 200,
                ''transporters/b0000000-0000-4000-8000-000000000001/compliance/cd000000-0000-4000-8000-000000000103'')');
 
@@ -1002,7 +1002,7 @@ select tap.is_true($sql$
          (id, transporter_id, driver_id, document_type, expiry_date, object_name)
        values (''cd000000-0000-4000-8000-000000000103'',
                ''b0000000-0000-4000-8000-000000000001'',
-               ''dr000000-0000-4000-8000-000000000101'',
+               ''eb000000-0000-4000-8000-000000000101'',
                ''licence'', current_date + 200,
                ''transporters/b0000000-0000-4000-8000-000000000001/compliance/cd000000-0000-4000-8000-000000000103'')');
 
@@ -1196,7 +1196,7 @@ select tap.is_true($sql$
          (id, transporter_id, driver_id, document_type, expiry_date, object_name)
        values (''cd000000-0000-4000-8000-000000000107'',
                ''b0000000-0000-4000-8000-000000000001'',
-               ''dr000000-0000-4000-8000-000000000101'',
+               ''eb000000-0000-4000-8000-000000000101'',
                ''licence'', current_date + 200,
                ''transporters/b0000000-0000-4000-8000-000000000001/compliance/cd000000-0000-4000-8000-000000000107'')');
 
@@ -1204,14 +1204,14 @@ select tap.is_true($sql$
       from public.compliance_documents
      where id = 'cd000000-0000-4000-8000-000000000107';
 
-    if v_before is distinct from 'dr000000-0000-4000-8000-000000000101'::uuid then
+    if v_before is distinct from 'eb000000-0000-4000-8000-000000000101'::uuid then
       raise exception 'the compliance document does not carry its driver: %',
         coalesce(v_before::text, 'null');
     end if;
 
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000002',
       'update public.compliance_documents
-          set driver_id = ''dr000000-0000-4000-8000-000000000102''
+          set driver_id = ''eb000000-0000-4000-8000-000000000102''
         where id = ''cd000000-0000-4000-8000-000000000107''');
 
     if v_err is not null and not tap.p3_refused(v_err) then

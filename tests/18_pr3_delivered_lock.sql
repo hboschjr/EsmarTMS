@@ -125,13 +125,14 @@ begin
            --   F  the policy is valid on the delivery date and the cover is
            --      enough (the swap has to be stored and audited)
            --   G  the policy EXPIRED before the delivery date (the swap has to
-           --      be refused)
+           --      be refused) - the cover is big enough, so only the expiry
+           --      refuses the swap
            --   H  the policy is valid but the cover is BELOW the cargo value of
            --      the load (the swap has to be refused)
            ('f0000000-0000-4000-8000-000000000708', 'b0000000-0000-4000-8000-000000000001',
-            'TEST-LOCK-F', 'GIT-LOCK-F', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+            'TEST-LOCK-F', 'GIT-LOCK-F', 'Test Insurer', 1000000.00, current_date + 3650, current_date + 900),
            ('f0000000-0000-4000-8000-000000000709', 'b0000000-0000-4000-8000-000000000001',
-            'TEST-LOCK-G', 'GIT-LOCK-G', 'Test Insurer', 500000.00, current_date - 10, current_date + 900),
+            'TEST-LOCK-G', 'GIT-LOCK-G', 'Test Insurer', 1000000.00, current_date - 10, current_date + 900),
            ('f0000000-0000-4000-8000-000000000710', 'b0000000-0000-4000-8000-000000000001',
             'TEST-LOCK-H', 'GIT-LOCK-H', 'Test Insurer', 1000.00, current_date + 3650, current_date + 900)
     on conflict (id) do nothing;$s$);
@@ -1099,13 +1100,13 @@ select tap.is_true($sql$
       'update public.legs
           set vehicle_id = ''f0000000-0000-4000-8000-000000000709'',
               edit_reason = ''The vehicle of the leg was replaced''
-        where id = ''20000000-0000-4000-8000-000000000704''');
+        where id = ''20000000-0000-4000-8000-000000000706''');
 
     select vehicle_id into v_veh
       from public.legs
-     where id = '20000000-0000-4000-8000-000000000704';
+     where id = '20000000-0000-4000-8000-000000000706';
 
-    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000703'::uuid then
+    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000705'::uuid then
       raise exception 'the swap to the vehicle with the expired policy was stored (the vehicle is % now)', v_veh;
     end if;
     if v_err is null or not tap.p3_refused(v_err) then
@@ -1118,13 +1119,13 @@ select tap.is_true($sql$
       'update public.legs
           set vehicle_id = ''f0000000-0000-4000-8000-000000000710'',
               edit_reason = ''The vehicle of the leg was replaced''
-        where id = ''20000000-0000-4000-8000-000000000704''');
+        where id = ''20000000-0000-4000-8000-000000000706''');
 
     select vehicle_id into v_veh
       from public.legs
-     where id = '20000000-0000-4000-8000-000000000704';
+     where id = '20000000-0000-4000-8000-000000000706';
 
-    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000703'::uuid then
+    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000705'::uuid then
       raise exception 'the swap to the vehicle with the too small cover was stored (the vehicle is % now)', v_veh;
     end if;
     if v_err is null or not tap.p3_refused(v_err) then
@@ -1137,11 +1138,11 @@ select tap.is_true($sql$
       'update public.legs
           set vehicle_id = ''f0000000-0000-4000-8000-000000000708'',
               edit_reason = ''The vehicle of the leg was replaced''
-        where id = ''20000000-0000-4000-8000-000000000704''');
+        where id = ''20000000-0000-4000-8000-000000000706''');
 
     select vehicle_id into v_veh
       from public.legs
-     where id = '20000000-0000-4000-8000-000000000704';
+     where id = '20000000-0000-4000-8000-000000000706';
 
     if v_veh is distinct from 'f0000000-0000-4000-8000-000000000708'::uuid then
       raise exception 'the swap to the vehicle that fits was not stored (the vehicle is % now)', v_veh;
@@ -1154,7 +1155,7 @@ select tap.is_true($sql$
       from public.audit_log
      where action = 'delivered_edit'
        and table_name = 'legs'
-       and record_id = '20000000-0000-4000-8000-000000000704';
+       and record_id = '20000000-0000-4000-8000-000000000706';
 
     if v_n <> 1 then
       raise exception 'there are % audit rows with the action delivered_edit for the leg (there has to be 1)', v_n;
@@ -1164,7 +1165,7 @@ select tap.is_true($sql$
       from public.audit_log
      where action = 'delivered_edit'
        and table_name = 'legs'
-       and record_id = '20000000-0000-4000-8000-000000000704'
+       and record_id = '20000000-0000-4000-8000-000000000706'
      limit 1;
 
     if v_reason is null or btrim(v_reason) = '' then

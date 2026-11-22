@@ -1758,6 +1758,12 @@ No other assertion of the suite was red and no assertion that had to be red was 
 upgrade path are red on the code of the round 6 as well (the plain cancel and the notes edit of the main-era load with
 a delivered truckless leg and the blank policy number of a main-era truck).
 
+**THE CORRECTION OF THE ROUND 8 (Dennis, S6):** the four checks `P3R7-U*` were **NOT** test-first.  They landed in the
+commit `d48838f` - AFTER the fix of the round 7 (`487e2b1`) - and they are therefore NOT in the before-log of the round 7
+(`7370445`).  They are meaningful (three of them fail without the migration of the round 7 and the fourth is the
+control), but they must not be described as test-first.  The checks of the round 8 (`P3R8-U*`) ARE test-first: they are
+in the tests-first commit and in the before-log of the round 8.
+
 **After the fix** (`docs/test-run-pr3-r7-after.txt`, the commit `d48838f`):
 
 ```
@@ -1814,5 +1820,205 @@ $ git rev-parse HEAD && bash scripts/test.sh | tail -3
 d48838f2277f988795bd49dd5ed60e59dd24f1b5
 
 SUMMARY: planned=1272 passed=1272 failed=0
+RESULT: PASS
+```
+
+## Review round 8 (Dennis, comment 7084191178 - the round 7 FAILED on R7-M1 and R7-M2)
+
+**Head reviewed:** `8423588` (the description of the round 7).  This round is the answer to that review: the two
+must-fixes of the round 7 are fixed, and the scope was cut by Max.
+
+### The scope of Max (what is in this round and what is not)
+
+| Item | In this round? | Why |
+|---|---|---|
+| **R7-M1** - a Hangul filler policy number counts as a real policy | **YES - fixed** | a must-fix of the review |
+| **R7-M2** - an active ML can cancel legs below the minimum and still deliver | **YES - fixed** | a must-fix of the review |
+| **S4** - the race script does not test what it claims | **YES - rewritten** (its own commit, after the fix) | a should-fix that was asked for |
+| **S1** - the upgrade audit misses part of the invariant + the legacy expired-snapshot test | **NO - next PR** | Max cut it out of this round |
+| **S2** - the value loop still judges cancelled legs | **NO - open for Max** | it fails closed |
+| **S3** - the activation re-judges delivered legs against the live policy | **NO - open for Max** | it fails closed, it goes with Q6 |
+| **S5** - the `NAMES` array of `tests/upgrade.sh` has literal commas | **NO - cosmetic** | Max cut it out |
+| **Q6** - the live policy or the snapshot policy of a delivered leg | **NO - open for Max** | **the LIVE policy matching STAYS** |
+| **the owner note P11** - a legacy truckless delivered load can never change value | **NO - a note** | it fails closed and no grant can repair it |
+
+### R7-M1 - the root cause
+
+A policy number was tested with `~ '[[:alnum:]]'`, and `[[:alnum:]]` matches **every letter of the collation of the
+database**.  U+3164, U+FFA0, U+115F and U+1160 are neither whitespace nor invisible: they survive
+`private.visible_text()` (the test of the blank of the round 7) and they count as letters.  Every place that tested a
+policy number accepted them:
+
+* `private.vehicles_policy_normalise()` (101500:218-220) - the normaliser nulls a policy only when it is EMPTY;
+* `private.git_check_leg()` (101100:351-357) - the assignment;
+* `private.git_assert_delivered_leg()` (101300:212-216) - the snapshot of a delivered leg;
+* `private.git_override_covers()` (101500:175-192) - **both** sides of the matcher;
+* `private.git_check_leg_cover()` (100700) - the snapshot of a delivered leg (the edit of a closed leg);
+* `private.delivered_leg_git_check()` (100700) - the live policy of the new truck of a swap.
+
+So a leg delivered on a truck whose policy number renders as blank, and a grant on that policy lifted the load above the
+cover.
+
+**THE FINDING OF THIS ROUND (it is worth more than the fix):** the rule was the rule of the **locale**.  On a database
+whose collation is `en_US` (the locale of a Supabase project) the Hangul fillers ARE letters and the hole is open; on
+a `C` database they are not and the hole is invisible.  A rule that changes with the collation of the server is not a
+rule - the same code is safe on one server and unsafe on another.
+
+### R7-M1 - the fix (ONE predicate)
+
+`private.policy_is_real(p_text text) returns boolean` - **immutable**, `SECURITY DEFINER`, `set search_path = ''`:
+
+```sql
+select p_text is not null
+   and p_text ~ '[A-Za-z0-9]'
+```
+
+A policy number is real when it holds an **ASCII** letter or an **ASCII** digit - no locale is involved.  The predicate is
+used in **every** place that used `[[:alnum:]]`:
+
+| place | the change |
+|---|---|
+| `private.vehicles_policy_normalise()` | a policy number that is not real is stored as **MISSING** (NULL), on the INSERT and on the UPDATE |
+| `private.git_check_leg()` | the assignment **fails closed** on it (`GIT: missing policy`) |
+| `private.git_assert_delivered_leg()` | the snapshot **fails closed** on it |
+| `private.git_override_covers()` | **both** sides of the matcher: a grant that names a policy that is not real matches **nothing** |
+| `private.git_check_leg_cover()` | the snapshot of a delivered leg fails closed on it |
+| `private.delivered_leg_git_check()` | the live policy of the new truck fails closed on it |
+
+**The live policy matching STAYS** (the decision of the owner: a grant is bound to the truck and to the policy of that
+truck of the day) and the rule of the round 7 about the **day** of the grant stays as it is (a grant with no day
+matches nothing).
+
+**The existing rows are cleaned with the same predicate** - a truck whose policy number is not real is stored with no
+policy number.  Exactly as the round 7 did it, the guard of the vehicle (`transporter_vehicles_trg_guard`) is switched
+off for that ONE statement and switched on again right after it.  **The snapshots of the delivered legs are NOT
+rewritten**: they are the server owned history of a delivery, and the checker refuses a later change of the value on
+them (the rule of the round 6).
+
+**The grant-time copy needs no change** - and this is why: the copy takes the policy of the truck, and the normaliser
+has already stored that policy as NULL when it is not real, so a grant can never carry a policy number that is not real.
+A grant of the old rows that carries such a policy (a grant of before the upgrade) can never match any more, because
+the matcher now tests both sides with the predicate.
+
+### R7-M2 - the root cause and the fix
+
+`private.loads_guard()` (101500:310-329) ran the count of the legs (an LC needs exactly 1 leg, an ML at least 2) **only**
+on the activation and on `draft -> delivered`.  An active ML could therefore cancel its legs until one was left and
+then deliver.  The fix is **one condition**: the count runs on **every** move to `delivered` -
+
+```sql
+if (new.status = 'active' and old.status is distinct from 'active')
+   or (new.status = 'delivered' and old.status is distinct from 'delivered') then
+```
+
+Everything else of `private.loads_guard()` stays exactly as it was (the loadcon, the kind, the server stamps, the
+activation loop, the "at least 1 leg" and the "no truckless leg at delivery" checks, the cancel with a change of the
+value and the re-check of the value).  A cancelled leg carries no goods (the decision of Max of the round 6) and is not
+counted here either.
+
+### The tests of the round 8
+
+`tests/28_pr3_review_r8.sql` (NEW, plan 44, the names `P3R8-*`) and **one** new check of the upgrade path
+(`P3R8-U*` in `tests/upgrade.sh`, the plan of that file went from 36 to 37).
+
+The `P3R8-*` names cover: the four Hangul fillers on the INSERT and on the UPDATE (stored as MISSING), the assignment on
+a filler policy (refused with `GIT: missing policy`), the grant on a legacy delivered leg whose snapshot holds a filler
+(the raise is refused and the grant names no policy), the positive controls (`POL-7`, ` POL-7 ` and `POL<NBSP>1` are
+stored as they were written, and a grant with a real policy still lifts the value), and the four sequences of R7-M2 (the
+ML with 2 legs, the ML with 3 legs, the ML with 3 legs as the control and the LC as the control).
+
+**The test order is strict in this round (Dennis, S6): every new or changed test is in the tests-first commit, and that
+commit is pushed BEFORE the fix commit.**  The fix commit changes **nothing** under `tests/`.
+
+### Before and after
+
+**Before the fix** (`docs/test-run-pr3-r8-before.txt`, the tests-first commit, the migration of the round 8 does NOT
+exist in that run):
+
+```
+SUMMARY: planned=1317 passed=1298 failed=19
+RESULT: FAIL
+```
+
+The 19 red assertions are exactly the ones that the round 8 changes:
+
+```
+P3R8-1a .. P3R8-1d   the four Hangul fillers are stored as MISSING (the INSERT)
+P3R8-1f, P3R8-1h, P3R8-1j, P3R8-1l   the four Hangul fillers are stored as MISSING (the UPDATE)
+P3R8-2a   the assignment of a leg on a filler policy is refused with 'GIT: missing policy'
+P3R8-2b   the leg on the filler truck is NOT stored
+P3R8-2c   the load L1 holds no leg at all
+P3R8-3b   the grant names NO policy number
+P3R8-3c   the raise of L2 under the grant is refused with a GIT message
+P3R8-3d   the load L2 keeps its value of 400 000
+P3R8-5c, P3R8-5d   the delivery of the ML L4 with 1 leg is refused and L4 stays active
+P3R8-5h, P3R8-5i   the delivery of the ML L5 with 1 leg is refused and L5 stays active
+P3R8-U    the filler policy number of a main-era truck is stored as missing after the upgrade
+```
+
+**No other assertion of the suite was red and no assertion that had to be red was green.**
+
+**After the fix** (`docs/test-run-pr3-r8-after.txt`):
+
+```
+SUMMARY: planned=1317 passed=1317 failed=0
+RESULT: PASS
+```
+
+### The older tests that changed
+
+**No older assertion was changed and no assertion was weakened.**  The only change to an older test file is the ADDITION
+of **one** check, `P3R8-U*`, to `tests/upgrade.sh` (the plan of that file went from 36 to 37) - the reason is the round 8
+itself: the upgrade path has to prove that a main-era truck whose policy number is a Hangul filler is stored with no
+policy number after the upgrade.  The checks of the rounds 1 to 7 (including the `P3R7-U*` of the round 7) are unchanged
+and green.
+
+**And the correction of the round 7 (Dennis, S6):** the four checks `P3R7-U*` of the round 7 were **NOT** test-first -
+they landed in the commit `d48838f`, AFTER the fix of the round 7 (`487e2b1`).  They are meaningful (three of them fail
+without the migration of the round 7 and the fourth is the control), but they must not be called test-first.  The checks
+of THIS round (`P3R8-U*`) are test-first.
+
+### The race script (the should-fix S4)
+
+`tests/race_r7.sh` is **outside the fixed plan harness** - `scripts/test.sh` does NOT run it - and it is rewritten in its
+OWN commit, AFTER the fix commit.  **It is not a test-first test and it is not called one.**  The rewrite does what
+Dennis asked for: the "raise" sessions really raise `load_value_zar` above the cover, every session runs as an APP role
+(`set role authenticated` with the claims of the seeded operations/management users), the fixtures are FRESH on every
+run (new uuids), the outcome of every session is captured (the exit status AND the server error text) and checked
+against the expected result (the loser refused with the expected `GIT: ...` text, the winner OK) together with the
+final state, no error is hidden, and the cleanup is LOUD (it prints the leftover ids when it cannot remove the rows).
+
+### The results of the three runs of the race script
+
+```
+run 1: SUMMARY: planned=27 passed=27 failed=0
+run 2: SUMMARY: planned=27 passed=27 failed=0
+run 3: SUMMARY: planned=27 passed=27 failed=0
+```
+
+Every run: the raise of the value was refused with a `GIT: ...` message of the server, the other session of the race
+succeeded, the value of the load never moved above the cover, no delivered leg of the run was left uncovered, and the
+cleanup removed every row of the run (the rows of the run are printed when it cannot).
+
+### The migrations of the round 8
+
+`supabase/migrations/20261122101600_pr3_review_r8.sql` is **NEW** - the committed migrations (101000 to 101500) are not
+edited, and no migration of the round 7 was touched.  The PR3 migrations are now **17** (100000 to 101600) and the
+schema as a whole is 26 files (the nine of PR1/PR2 and the seventeen of PR3).
+
+Every function of the migration is `SECURITY DEFINER` with `set search_path = ''`, every relation is named with its
+schema, and the `EXECUTE` of every function of the private schema is revoked from `public`, `anon` and `authenticated`.
+
+### The proof (15r) of the round 8
+
+The proof (15r) is after the last code commit:
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+
+```
+532fcca206e32f102c778601d32588e780880f26
+
+SUMMARY: planned=1317 passed=1317 failed=0
 RESULT: PASS
 ```

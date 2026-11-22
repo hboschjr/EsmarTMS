@@ -147,6 +147,9 @@ assertions were RED against the head 911a9c3:
 | `tests/19_pr3_carried_over.sql` | the P3-C01 and P3-C03 assertions: the carried-over fixes of the reviews of Dennis. |
 | `tests/20_pr3_review_r1.sql` | the P3R1 assertions: the review round 1 of Dennis (the nine must-fixes and the should-fixes S1, S2, S3 and S5). |
 | `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own scratch database. |
+| `tests/26_pr3_review_r6.sql` | the P3R6 assertions: the review round 6 of Dennis (the one final GIT invariant of the delivered legs). |
+| `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
+| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the delivery of the leg and vs the swap of a closed leg) with a forced interleaving of two psql sessions.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
 
@@ -176,6 +179,24 @@ and exits non-zero unless `passed == planned` and `failed == 0`.
 There is no Docker and no Supabase CLI in this environment, so `supabase/local`
 imitates the part of Supabase that the rules depend on. The migrations must stay
 valid on a real Supabase project.
+
+### The race script of the review round 7
+
+`tests/race_r7.sh` is NOT part of the fixed plan harness - `scripts/test.sh` does
+not run it.  It runs the two races of the round 7 with a FORCED interleaving of
+two psql sessions (the first session holds the row lock of the load with
+`pg_sleep`, the second one writes in the meantime and waits for that lock) and
+it asserts that the final state is always consistent - a delivered leg is
+never left uncovered.  It uses the database of the runner (`tms_test`) and it
+builds and removes its own fixture rows:
+
+```bash
+scripts/test.sh          # the suite (the database tms_test has to exist)
+bash tests/race_r7.sh    # the races
+```
+
+It prints the same `ok - ` / `not ok - ` lines and exits non-zero unless every
+assertion passed.
 
 ## The CHECK constraints of a new migration
 

@@ -1,4 +1,4 @@
-# plan: 32
+# plan: 36
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -109,6 +109,15 @@ LEG_WITH_VEHICLE='20000000-0000-4000-8000-0000000000e1'
 LEG_WITHOUT_VEHICLE='20000000-0000-4000-8000-0000000000e2'
 CUSTOMER_ID='c0000000-0000-4000-8000-000000000001'
 OPERATIONS_ID='a0000000-0000-4000-8000-000000000003'
+
+# the fixture of the REVIEW ROUND 7 (P3R7-U*): a main-era load that holds a
+# DELIVERED leg WITHOUT a truck (the rows that the round 6 refused to cancel
+# and to note) and a main-era truck whose policy number is BLANK
+R7_LEGACY_LOAD_ID='10000000-0000-4000-8000-0000000000f1'
+R7_LEGACY_LEG_ID='20000000-0000-4000-8000-0000000000f1'
+R7_LEGACY_LOAD2_ID='10000000-0000-4000-8000-0000000000f2'
+R7_LEGACY_LEG2_ID='20000000-0000-4000-8000-0000000000f2'
+R7_BLANK_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f1'
 
 # the fixture of the CANCELLED lock (Herman, 22 Nov 12:56 SAST): a load that
 # was cancelled BEFORE PR3 with an open leg that has no vehicle
@@ -221,7 +230,11 @@ NAMES=(
   'the delivery of the load over the cover passes with the fresh grant'
   'the snapshot of the leg of the load over the cover is the cover of its truck'
   'the plain cancel of the second load over the cover works after the upgrade'
-  'the second load over the cover is cancelled'
+  'the second load over the cover is cancelled',
+  'the plain cancel of a main-era load with a delivered truckless leg works after the upgrade',
+  'the notes edit of a main-era load with a delivered truckless leg works after the upgrade',
+  'the raise of a main-era load with a delivered truckless leg is refused after the upgrade',
+  'the blank policy number of a main-era truck is stored as missing after the upgrade'
 )
 
 # the number of the result lines this file prints
@@ -523,6 +536,36 @@ update public.loads set status = 'delivered' where id = '${EXPIRED_LOAD_ID}';
 update public.transporter_vehicles
    set git_expiry = current_date + 5
  where id = '${EXPIRED_VEHICLE_ID}';
+
+-- the fixture of the REVIEW ROUND 7 (P3R7-U*): two main-era loads that hold
+-- a DELIVERED leg WITHOUT a truck (the application may never write them -
+-- they are written as postgres with the triggers of the legs switched off) and
+-- a main-era truck whose policy number is BLANK (the spaces)
+insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+values ('${R7_LEGACY_LOAD_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'upgrade path fixture legacy truckless leg'),
+       ('${R7_LEGACY_LOAD2_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'upgrade path fixture legacy truckless leg 2')
+on conflict (id) do nothing;
+
+alter table public.legs disable trigger user;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                         delivery_date, status)
+values ('${R7_LEGACY_LEG_ID}', '${R7_LEGACY_LOAD_ID}', 1, '${TRANSPORTER_ID}',
+        null, current_date + 25, 'delivered'),
+       ('${R7_LEGACY_LEG2_ID}', '${R7_LEGACY_LOAD2_ID}', 1, '${TRANSPORTER_ID}',
+        null, current_date + 26, 'delivered')
+on conflict (id) do nothing;
+
+alter table public.legs enable trigger user;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${R7_BLANK_VEHICLE_ID}', '${TRANSPORTER_ID}', 'TEST-UPG-12', '   ',
+        'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
 
 -- the LEGACY ACTIVE load with a leg WITHOUT a truck (the must-fix T of the
 -- review round 4): before PR3 the truck of the leg could be cleared (the GIT
@@ -1484,6 +1527,61 @@ else
     reason="$reason: the cancel was refused: ${r5_cancel_error:-no message of the server}"
   fi
   result_not_ok 32 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 33 - 36 - THE UPGRADE OF THE REVIEW ROUND 7 (P3R7-U*)
+#
+# The main-era rows that the invariant of the round 6 locked: a load that
+# holds a DELIVERED leg WITHOUT a truck and a truck whose policy number is
+# BLANK.  The plain cancel and the notes edit have to work after the upgrade
+# and the raise has to be refused (the leg has no truck and no cover at all).
+# ---------------------------------------------------------------------------
+
+# 33 - the plain cancel of the main-era load with a delivered truckless leg
+run_as "$OPERATIONS_ID" "update public.loads set status = 'cancelled' where id = '${R7_LEGACY_LOAD_ID}';"
+r7_cancel_status=$?
+r7_cancel_error="$(server_error "$RUN_OUTPUT")"
+r7_cancelled="$(query "select count(*) from public.loads
+                         where id = '${R7_LEGACY_LOAD_ID}' and status = 'cancelled';")"
+if [ "$r7_cancel_status" -eq 0 ] && [ "$r7_cancelled" = "1" ]; then
+  result_ok 33
+else
+  result_not_ok 33 "the plain cancel of the main-era load with a delivered truckless leg was refused: ${r7_cancel_error:-no message of the server}"
+fi
+
+# 34 - the notes edit of the main-era load with a delivered truckless leg
+run_as "$OPERATIONS_ID" "update public.loads set notes = 'the notes edit after the upgrade' where id = '${R7_LEGACY_LOAD2_ID}';"
+r7_notes_status=$?
+r7_notes_error="$(server_error "$RUN_OUTPUT")"
+r7_notes="$(query "select count(*) from public.loads
+                      where id = '${R7_LEGACY_LOAD2_ID}'
+                        and notes = 'the notes edit after the upgrade';")"
+if [ "$r7_notes_status" -eq 0 ] && [ "$r7_notes" = "1" ]; then
+  result_ok 34
+else
+  result_not_ok 34 "the notes edit of the main-era load with a delivered truckless leg was refused: ${r7_notes_error:-no message of the server}"
+fi
+
+# 35 - the raise of that load is refused (the leg has no truck and no cover)
+run_as "$MANAGEMENT_ID" "update public.loads set load_value_zar = 900000.00 where id = '${R7_LEGACY_LOAD2_ID}';"
+r7_raise_status=$?
+r7_raise_error="$(server_error "$RUN_OUTPUT")"
+r7_value="$(query "select load_value_zar from public.loads where id = '${R7_LEGACY_LOAD2_ID}';")"
+if [ "$r7_raise_status" -ne 0 ] && [ "$r7_value" = "100000.00" ]; then
+  result_ok 35
+else
+  result_not_ok 35 "the raise of the main-era load with a delivered truckless leg was NOT refused (the value is ${r7_value:-none}: ${r7_raise_error:-no message of the server})"
+fi
+
+# 36 - the blank policy number of the main-era truck is stored as MISSING
+r7_blank="$(query "select count(*) from public.transporter_vehicles
+                      where id = '${R7_BLANK_VEHICLE_ID}'
+                        and git_policy_number is null;")"
+if [ "$r7_blank" = "1" ]; then
+  result_ok 36
+else
+  result_not_ok 36 "the blank policy number of the main-era truck is still stored as it was (${r7_blank:-0}/1 stored as NULL)"
 fi
 
 # ---------------------------------------------------------------------------

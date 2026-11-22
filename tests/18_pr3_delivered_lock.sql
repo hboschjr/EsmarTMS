@@ -1,4 +1,4 @@
--- plan: 24
+-- plan: 25
 -- tests/18_pr3_delivered_lock.sql
 --
 -- P3-06: the DELIVERED LOCK - Tommy's decision D7 (Herman, 22 Nov 10:22 SAST,
@@ -120,7 +120,20 @@ begin
            ('f0000000-0000-4000-8000-000000000704', 'b0000000-0000-4000-8000-000000000001',
             'TEST-LOCK-D', 'GIT-LOCK-D', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
            ('f0000000-0000-4000-8000-000000000705', 'b0000000-0000-4000-8000-000000000001',
-            'TEST-LOCK-E', 'GIT-LOCK-E', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+            'TEST-LOCK-E', 'GIT-LOCK-E', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+           -- the three vehicles of the VEHICLE SWAP of a delivered leg (P3-06x):
+           --   F  the policy is valid on the delivery date and the cover is
+           --      enough (the swap has to be stored and audited)
+           --   G  the policy EXPIRED before the delivery date (the swap has to
+           --      be refused)
+           --   H  the policy is valid but the cover is BELOW the cargo value of
+           --      the load (the swap has to be refused)
+           ('f0000000-0000-4000-8000-000000000708', 'b0000000-0000-4000-8000-000000000001',
+            'TEST-LOCK-F', 'GIT-LOCK-F', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+           ('f0000000-0000-4000-8000-000000000709', 'b0000000-0000-4000-8000-000000000001',
+            'TEST-LOCK-G', 'GIT-LOCK-G', 'Test Insurer', 500000.00, current_date - 10, current_date + 900),
+           ('f0000000-0000-4000-8000-000000000710', 'b0000000-0000-4000-8000-000000000001',
+            'TEST-LOCK-H', 'GIT-LOCK-H', 'Test Insurer', 1000.00, current_date + 3650, current_date + 900)
     on conflict (id) do nothing;$s$);
 
   perform tap.p3_try($s$
@@ -1060,5 +1073,106 @@ select tap.is_true($sql$
 
   select true;$sql$,
   'P3-06w: no app role can read or change private.app_settings');
+
+-- ===========================================================================
+-- P3-06x: MANAGEMENT may change the VEHICLE of a delivered leg - but only to
+--          a vehicle whose CURRENT policy is valid ON THE DELIVERY DATE and
+--          whose cover is enough for the cargo value of the load:
+--            * a vehicle whose policy EXPIRED before the delivery date is
+--              REFUSED (no override, the leg keeps its vehicle);
+--            * a vehicle whose cover is BELOW the cargo value is REFUSED (no
+--              override, the leg keeps its vehicle);
+--            * a vehicle whose policy is valid on the delivery date and whose
+--              cover is enough is STORED and AUDITED (the action
+--              delivered_edit carries the actor, the role and the reason).
+-- ===========================================================================
+select tap.is_true($sql$
+  do $$
+  declare
+    v_err    text;
+    v_veh    uuid;
+    v_n      bigint;
+    v_reason text;
+  begin
+    -- 1. the vehicle whose policy expired before the delivery date
+    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
+      'update public.legs
+          set vehicle_id = ''f0000000-0000-4000-8000-000000000709'',
+              edit_reason = ''The vehicle of the leg was replaced''
+        where id = ''20000000-0000-4000-8000-000000000704''');
+
+    select vehicle_id into v_veh
+      from public.legs
+     where id = '20000000-0000-4000-8000-000000000704';
+
+    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000703'::uuid then
+      raise exception 'the swap to the vehicle with the expired policy was stored (the vehicle is % now)', v_veh;
+    end if;
+    if v_err is null or not tap.p3_refused(v_err) then
+      raise exception 'the swap to the vehicle with the expired policy was not refused by the rule: %',
+        coalesce(v_err, 'no error');
+    end if;
+
+    -- 2. the vehicle whose cover is below the cargo value of the load
+    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
+      'update public.legs
+          set vehicle_id = ''f0000000-0000-4000-8000-000000000710'',
+              edit_reason = ''The vehicle of the leg was replaced''
+        where id = ''20000000-0000-4000-8000-000000000704''');
+
+    select vehicle_id into v_veh
+      from public.legs
+     where id = '20000000-0000-4000-8000-000000000704';
+
+    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000703'::uuid then
+      raise exception 'the swap to the vehicle with the too small cover was stored (the vehicle is % now)', v_veh;
+    end if;
+    if v_err is null or not tap.p3_refused(v_err) then
+      raise exception 'the swap to the vehicle with the too small cover was not refused by the rule: %',
+        coalesce(v_err, 'no error');
+    end if;
+
+    -- 3. the vehicle that fits: the swap is stored and audited
+    v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
+      'update public.legs
+          set vehicle_id = ''f0000000-0000-4000-8000-000000000708'',
+              edit_reason = ''The vehicle of the leg was replaced''
+        where id = ''20000000-0000-4000-8000-000000000704''');
+
+    select vehicle_id into v_veh
+      from public.legs
+     where id = '20000000-0000-4000-8000-000000000704';
+
+    if v_veh is distinct from 'f0000000-0000-4000-8000-000000000708'::uuid then
+      raise exception 'the swap to the vehicle that fits was not stored (the vehicle is % now)', v_veh;
+    end if;
+    if v_err is not null then
+      raise exception 'the swap to the vehicle that fits was refused: %', v_err;
+    end if;
+
+    select count(*) into v_n
+      from public.audit_log
+     where action = 'delivered_edit'
+       and table_name = 'legs'
+       and record_id = '20000000-0000-4000-8000-000000000704';
+
+    if v_n <> 1 then
+      raise exception 'there are % audit rows with the action delivered_edit for the leg (there has to be 1)', v_n;
+    end if;
+
+    select new_data ->> 'edit_reason' into v_reason
+      from public.audit_log
+     where action = 'delivered_edit'
+       and table_name = 'legs'
+       and record_id = '20000000-0000-4000-8000-000000000704'
+     limit 1;
+
+    if v_reason is null or btrim(v_reason) = '' then
+      raise exception 'the audit row of the swap carries no reason';
+    end if;
+  end $$;
+
+  select true;$sql$,
+  'P3-06x: management may change the vehicle of a delivered leg only to a vehicle whose current policy is valid on the delivery date and whose cover is enough (the swap is stored and audited)');
 
 rollback;

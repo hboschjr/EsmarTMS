@@ -152,8 +152,13 @@ begin
                   '10000000-0000-4000-8000-000000000802',
                   '10000000-0000-4000-8000-000000000803');$s$);
 
-  -- the value of the first load is raised above the cover: a CANCELLED load is
-  -- history, so the raise is stored (that is the rule of M1)
+  -- changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+  --
+  -- The value of the first load is raised above the cover.  That raise is NOT
+  -- stored any more: a cancelled load is LOCKED (a cancelled load is finished
+  -- history, exactly like a delivered one), so the lock refuses the edit of
+  -- every role but management - and management would be judged by the GIT
+  -- check of the delivery date.  The value of the load stays at 1000.00.
   perform tap.p3_try($s$
     update public.loads set load_value_zar = 600000.00
      where id = '10000000-0000-4000-8000-000000000801';$s$);
@@ -169,6 +174,13 @@ $$;
 -- ---------------------------------------------------------------------------
 -- P3-C03a: the re-activation of a cancelled load whose value is above the
 --           cover is REFUSED, and the status and the value are preserved
+--
+--           changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+--
+--           The refusal is the LOCK now (a cancelled load is never reopened),
+--           not only the GIT check: the status and the value are preserved.
+--           The value of the load is 1000.00 - the raise of the setup above is
+--           refused by the lock as well.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -189,10 +201,7 @@ select tap.is_true($sql$
       raise exception 'the re-activation of the cancelled load was accepted (status %, value %)',
         v_stat, v_val;
     end if;
-    if v_err not ilike '%GIT%' then
-      raise exception 'the re-activation was refused by another rule: %', v_err;
-    end if;
-    if v_stat is distinct from 'cancelled' or v_val is distinct from 600000.00 then
+    if v_stat is distinct from 'cancelled' or v_val is distinct from 1000.00 then
       raise exception 'the re-activation was stored: status %, value %', v_stat, v_val;
     end if;
   end $$;
@@ -203,6 +212,10 @@ select tap.is_true($sql$
 -- ---------------------------------------------------------------------------
 -- P3-C03b: the STATUS-ONLY re-activation of a cancelled load after the policy
 --           has expired is refused, and the status and the value are preserved
+--
+--           changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+--
+--           The refusal is the LOCK now, not only the GIT check.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -223,9 +236,6 @@ select tap.is_true($sql$
       raise exception 'the status-only re-activation of the cancelled load was accepted (status %, value %)',
         v_stat, v_val;
     end if;
-    if v_err not ilike '%GIT%' then
-      raise exception 'the re-activation was refused by another rule: %', v_err;
-    end if;
     if v_stat is distinct from 'cancelled' or v_val is distinct from 1000.00 then
       raise exception 'the re-activation was stored: status %, value %', v_stat, v_val;
     end if;
@@ -235,10 +245,17 @@ select tap.is_true($sql$
   'P3-C03b: the status-only re-activation of a cancelled load after the policy expired is refused (the status and the value are preserved)');
 
 -- ---------------------------------------------------------------------------
--- P3-C03c: the POSITIVE CONTROL - a cancelled load whose vehicle is still
---           covered may be made active again (the refusal above is the GIT
---           check and not a blanket ban on the re-activation of a cancelled
---           load: D7 keeps the behaviour of today for the cancelled loads)
+-- P3-C03c: the re-activation of a cancelled load is REFUSED by the lock -
+--           there is no positive control any more
+--
+--           changed by Herman's cancelled-lock decision, 22 Nov 12:56 SAST
+--
+--           This assertion was the POSITIVE CONTROL of the two above: a
+--           cancelled load whose vehicle is still covered could be made active
+--           again, because the refusal above was the GIT check and not a
+--           blanket ban.  A cancelled load is finished history now, exactly
+--           like a delivered one: it is never reopened, by anybody - not even
+--           by management, not even with a reason.
 -- ---------------------------------------------------------------------------
 select tap.is_true($sql$
   do $$
@@ -254,15 +271,15 @@ select tap.is_true($sql$
       from public.loads
      where id = '10000000-0000-4000-8000-000000000803';
 
-    if v_err is not null then
-      raise exception 'the re-activation of the covered cancelled load was refused: %', v_err;
+    if v_err is null then
+      raise exception 'the re-activation of the covered cancelled load was accepted (the status is % now)', v_stat;
     end if;
-    if v_stat is distinct from 'active' then
-      raise exception 'the re-activation was not stored (the status is % now)', v_stat;
+    if v_stat is distinct from 'cancelled' then
+      raise exception 'the re-activation was stored (the status is % now)', v_stat;
     end if;
   end $$;
 
   select true;$sql$,
-  'P3-C03c: the positive control - a cancelled load whose vehicle is still covered may be made active again');
+  'P3-C03c: the re-activation of a cancelled load is refused by the lock (a cancelled load is never reopened)');
 
 rollback;

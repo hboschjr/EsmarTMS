@@ -4,21 +4,42 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 800 tests - the 288
+**PR3 (the onboarding records) is built**: the suite has 823 tests - the 288
 tests of PR1 and PR2 and 450 new ones (the onboarding records, the Storage
 objects, the delivered lock and the carried-over fixes) and 62 more of the
 review round 1 of Dennis (the nine must-fixes, the small should-fixes, the
-three closure races and the upgrade test).  The migrations of
-PR3 are the five new files of `supabase/migrations/` (the records, the rules,
-the Storage objects, the delivered lock and the review round 1).
-`SUMMARY: planned=800 passed=800 failed=0` (see
-`docs/test-run-pr3-r1-after.txt`) - and GREEN in EIGHT consecutive runs.  The
-closure race `P3R1-C1` (the close of a load against an operations edit of its
+three closure races and the upgrade test) and 23 more of the decisions of
+Herman of 22 Nov 12:56 SAST (the cancelled lock - `P3R1-X*` - and the missing
+payment schedule - `P3R1-Y*`).  The migrations of
+PR3 are the six new files of `supabase/migrations/` (the records, the rules,
+the Storage objects, the delivered lock, the review round 1 and the cancelled
+lock).
+`SUMMARY: planned=823 passed=805 failed=18` before the migration of the
+cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
+assertions are the cancelled lock and the tests that its decision changed.
+The migrations of PR3 apply in filename order and the suite is green after
+the migration of the cancelled lock (`docs/test-run-pr3-r1-after.txt`).
+The `P3R1-C1` closure race (the close of a load against an operations edit of its
 leg) finds a DEADLOCK - the lock order is inverted (the close takes the load
 and then the leg, the edit takes the leg and then the load) - but the
 transaction that loses the deadlock changes nothing and is retryable, so the
 assertion accepts BOTH of its consistent outcomes.  The write-up is in the
 review round 1 section of `PR3_DESCRIPTION.md`.
+
+**The decisions of Herman of 22 Nov 12:56 SAST (the round 1 of PR3)**:
+* a CANCELLED load is finished history, exactly like a delivered one: it is
+  LOCKED.  The ONE list of the locked statuses grows to
+  `private.locked_statuses() = '{delivered,cancelled}'` and every lock, close
+  and edit path reads it.  Cancelling a load closes ALL of its open legs in
+  the same statement (they become `cancelled` and they carry the server owned
+  snapshot of their vehicle), no new leg goes into a cancelled load, no
+  cancelled load is ever reopened and management may edit it only with a
+  written reason and only when the GIT check of the delivery date passes
+  (`P3R1-X1` to `P3R1-X16`);
+* a MISSING payment schedule is NOT refused at the confirmation: a schedule
+  is an estimate and it may change.  The refusal of a BLANK schedule (the
+  must-fix 9 of the review round 1) stays as it is (`P3R1-Y1` - it passes on
+  the current code, it is the coverage of the decision).
 
 **The owner review of Tommy (rule 15s, 22 Nov 2026) has been applied** - the
 four red assertions of the first run were three FIXTURES and one WRONG

@@ -63,13 +63,13 @@ do $$ begin perform tap.p3_try($q$
 
 do $$ begin perform tap.p3_try($q$
   insert into public.pod_checklist_items (id, customer_id, document_type, display_order)
-  values ('pc000000-0000-4000-8000-000000000001',
+  values ('dd000000-0000-4000-8000-000000000001',
           'c0000000-0000-4000-8000-000000000001',
           'POD', 1);$q$); end $$;
 
 do $$ begin perform tap.p3_try($q$
   insert into public.transporter_drivers (id, transporter_id, full_name, licence_number)
-  values ('td000000-0000-4000-8000-000000000001',
+  values ('bb000000-0000-4000-8000-000000000001',
           'b0000000-0000-4000-8000-000000000002',
           'Test Driver B', 'TEST-LIC-1');$q$); end $$;
 
@@ -582,31 +582,31 @@ select tap.is_true($sql$
 -- pod_checklist_items - a table of PR3
 -- -------------------------------------------------------------------------
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000001', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000001', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: finance may read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000002', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000002', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: administration may read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000003', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000003', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: operations may read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000004', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000004', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: management may read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000006', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000006', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: hermes may not read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000007', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000007', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: the customer of app_users may not read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000008', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000008', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: the transporter of app_users may not read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000009', 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000009', 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: a user without an app_users row may not read the checklist item');
 select tap.is_true($sql$
-  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count(null, 'select count(*) from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''') like 'err:%';$sql$,
+  select to_regclass('public.pod_checklist_items') is not null and tap.p3_count(null, 'select count(*) from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''') like 'err:%';$sql$,
   'P3-02: the anon role may not read the checklist item');
 select tap.is_true($sql$
   do $$
@@ -773,10 +773,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000001',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-finance'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-finance'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -791,10 +791,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000002',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-administration'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-administration'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from 'P3-02-update-administration' then raise exception 'the row was not changed'; end if;
     if v_err is not null then raise exception 'the write failed: %', v_err; end if;
   end $$;
@@ -807,10 +807,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000003',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-operations'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-operations'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -825,10 +825,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-management'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-management'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from 'P3-02-update-management' then raise exception 'the row was not changed'; end if;
     if v_err is not null then raise exception 'the write failed: %', v_err; end if;
   end $$;
@@ -841,10 +841,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000006',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-hermes'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-hermes'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -859,10 +859,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000007',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-customer'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-customer'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -877,10 +877,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000008',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-transporter'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-transporter'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -895,10 +895,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000009',
-      'update public.pod_checklist_items set document_type = ''P3-02-update-no_row'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-no_row'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -913,10 +913,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select document_type into v_b from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+    select document_type into v_b from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run(null,
-      'update public.pod_checklist_items set document_type = ''P3-02-update-anon'' where id = ''pc000000-0000-4000-8000-000000000001''');
-    select document_type into v_a from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'update public.pod_checklist_items set document_type = ''P3-02-update-anon'' where id = ''dd000000-0000-4000-8000-000000000001''');
+    select document_type into v_a from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -931,8 +931,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000001',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -947,8 +947,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000002',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -963,8 +963,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000003',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -979,8 +979,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -995,8 +995,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000006',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1011,8 +1011,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000007',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1027,8 +1027,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000008',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1043,8 +1043,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000009',
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1059,8 +1059,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run(null,
-      'delete from public.pod_checklist_items where id = ''pc000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.pod_checklist_items where id = 'pc000000-0000-4000-8000-000000000001';
+      'delete from public.pod_checklist_items where id = ''dd000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.pod_checklist_items where id = 'dd000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1073,31 +1073,31 @@ select tap.is_true($sql$
 -- transporter_drivers - a table of PR3
 -- -------------------------------------------------------------------------
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000001', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000001', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: finance may read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000002', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000002', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: administration may read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000003', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000003', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: operations may read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000004', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000004', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:1';$sql$,
   'P3-02: management may read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000006', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000006', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: hermes may not read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000007', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000007', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: the customer of app_users may not read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000008', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000008', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: the transporter of app_users may not read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000009', 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count('a0000000-0000-4000-8000-000000000009', 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') = 'ok:0';$sql$,
   'P3-02: a user without an app_users row may not read the driver');
 select tap.is_true($sql$
-  select to_regclass('public.transporter_drivers') is not null and tap.p3_count(null, 'select count(*) from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''') like 'err:%';$sql$,
+  select to_regclass('public.transporter_drivers') is not null and tap.p3_count(null, 'select count(*) from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''') like 'err:%';$sql$,
   'P3-02: the anon role may not read the driver');
 select tap.is_true($sql$
   do $$
@@ -1264,10 +1264,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000001',
-      'update public.transporter_drivers set phone = ''P3-02-update-finance'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-finance'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1282,10 +1282,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000002',
-      'update public.transporter_drivers set phone = ''P3-02-update-administration'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-administration'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from 'P3-02-update-administration' then raise exception 'the row was not changed'; end if;
     if v_err is not null then raise exception 'the write failed: %', v_err; end if;
   end $$;
@@ -1298,10 +1298,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000003',
-      'update public.transporter_drivers set phone = ''P3-02-update-operations'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-operations'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1316,10 +1316,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
-      'update public.transporter_drivers set phone = ''P3-02-update-management'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-management'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from 'P3-02-update-management' then raise exception 'the row was not changed'; end if;
     if v_err is not null then raise exception 'the write failed: %', v_err; end if;
   end $$;
@@ -1332,10 +1332,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000006',
-      'update public.transporter_drivers set phone = ''P3-02-update-hermes'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-hermes'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1350,10 +1350,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000007',
-      'update public.transporter_drivers set phone = ''P3-02-update-customer'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-customer'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1368,10 +1368,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000008',
-      'update public.transporter_drivers set phone = ''P3-02-update-transporter'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-transporter'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1386,10 +1386,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000009',
-      'update public.transporter_drivers set phone = ''P3-02-update-no_row'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-no_row'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1404,10 +1404,10 @@ select tap.is_true($sql$
     v_b   text;
     v_a   text;
   begin
-    select phone into v_b from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+    select phone into v_b from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     v_err := tap.p3_run(null,
-      'update public.transporter_drivers set phone = ''P3-02-update-anon'' where id = ''td000000-0000-4000-8000-000000000001''');
-    select phone into v_a from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'update public.transporter_drivers set phone = ''P3-02-update-anon'' where id = ''bb000000-0000-4000-8000-000000000001''');
+    select phone into v_a from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_a is distinct from v_b then raise exception 'the row was changed anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1422,8 +1422,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000001',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1438,8 +1438,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000002',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1454,8 +1454,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000003',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1470,8 +1470,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000004',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1486,8 +1486,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000006',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1502,8 +1502,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000007',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1518,8 +1518,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000008',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1534,8 +1534,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run('a0000000-0000-4000-8000-000000000009',
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;
@@ -1550,8 +1550,8 @@ select tap.is_true($sql$
     v_n   bigint;
   begin
     v_err := tap.p3_run(null,
-      'delete from public.transporter_drivers where id = ''td000000-0000-4000-8000-000000000001''');
-    select count(*) into v_n from public.transporter_drivers where id = 'td000000-0000-4000-8000-000000000001';
+      'delete from public.transporter_drivers where id = ''bb000000-0000-4000-8000-000000000001''');
+    select count(*) into v_n from public.transporter_drivers where id = 'bb000000-0000-4000-8000-000000000001';
     if v_n <> 1 then raise exception 'the row was deleted anyway'; end if;
     if v_err is not null and not tap.p3_refused(v_err) then
       raise exception 'the write failed for the wrong reason: %', v_err;

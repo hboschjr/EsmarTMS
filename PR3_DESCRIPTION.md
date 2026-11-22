@@ -447,16 +447,18 @@ RESULT: PASS
 
 ## Status
 
-**The migrations are built and pushed.** The nine new migrations of PR3 are in `supabase/migrations/`:
+**The migrations are built and pushed.** The ten new migrations of PR3 are in `supabase/migrations/`:
 `20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`,
 `20261122100300_delivered_lock.sql`, `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis),
 `20261122100500_cancelled_lock.sql` (the decisions of Herman of 22 Nov 12:56 SAST),
 `20261122100600_blank_schedule_null.sql` (the decision of Dennis and Herman of 22 Nov 13:03 SAST: a blank
 payment schedule is a MISSING one),
-`20261122100700_pr3_review_r2.sql` (the six must-fixes N1 to N6 of the review round 2 of Dennis) and
-`20261122100800_pr3_r2_override_binding.sql` (the owner review of N2: a GIT override covers only its own truck,
-its own value and its own day).
-The suite is GREEN: `planned=936 passed=936 failed=0` (see `## Test runs` and the review round 2 section) - and
+`20261122100700_pr3_review_r2.sql` (the six must-fixes N1 to N6 of the review round 2 of Dennis),
+`20261122100800_pr3_r2_override_binding.sql` (the owner review of N2, cycle 2: a GIT override covers only its own
+truck, its own value and its own day) and
+`20261122100900_pr3_r2_override_named_grant.sql` (the owner review of N2, cycle 3: a GIT override NAMES the truck,
+the value and the day that it approves).
+The suite is GREEN: `planned=954 passed=954 failed=0` (see `## Test runs` and the review round 2 section) - and
 it is GREEN in the consecutive runs of the round 1, of the decisions of Herman, of the round 2 and of the owner
 review of N2 (and in a run with the timezone of the runner forced to UTC).  The closure race `P3R1-C1` is CLOSED for this round by a DECISION of the
 owner: the deadlock it finds is the same clean class as the race d of PR1/PR2 and the R4 deadlock ("deadlock, one
@@ -763,7 +765,8 @@ RESULT: PASS
 **The verdict of Dennis**: FAIL with six must-fixes (N1, N2, N3, N4, N5, N6) - every one of them reproduced by
 him on his own scratch clusters.  The fixes are in ONE new migration,
 `supabase/migrations/20261122100700_pr3_review_r2.sql` - the migrations of PR3 were then **8** (100000, 100100,
-100200, 100300, 100400, 100500, 100600, 100700) and the owner review of N2 added the ninth (100800).
+100200, 100300, 100400, 100500, 100600, 100700), the owner review of N2 (cycle 2) added the ninth (100800) and the
+owner review of N2 (cycle 3) added the tenth (100900).
 
 **The commits of the round**
 
@@ -774,13 +777,15 @@ him on his own scratch clusters.  The fixes are in ONE new migration,
 | `6bf2f2e` | the fixes of the must-fixes N1, N2, N3, N4 and N6 (the migration) and the two fixtures of the old tests that followed N1 |
 | `c930ae0` | **the owner review of N2 (cycle 2), the tests FIRST**: `tests/22_pr3_review_r2.sql` P3R2-2r .. P3R2-2ao (24 new assertions, the file 34 -> 58), the three pre-PR3 tests whose override covers a raise now name the value they raise to and the PR1 test "a management override lets the blocked assignment through" is the loophole itself |
 | `c82b351` | **the owner review of N2 (cycle 2), the fix**: `supabase/migrations/20261122100800_pr3_r2_override_binding.sql` - the migrations of PR3 are now **9** (100000, 100100, 100200, 100300, 100400, 100500, 100600, 100700, 100800) |
+| `c82063c` | **the owner review of N2 (cycle 3), the tests FIRST**: `tests/08_git.sql` test 20b (the PR1 behaviour WITH binding, 5 new assertions) and `tests/22_pr3_review_r2.sql` P3R2-2ap .. P3R2-2bb (13 new assertions, the file 58 -> 71), and P3R2-2d is updated (the client may now name the truck AND the value AND the day) - **13 red** on `dc7fe03` |
+| `c9c3cc5` | **the owner review of N2 (cycle 3), the fix**: `supabase/migrations/20261122100900_pr3_r2_override_named_grant.sql` - the migrations of PR3 are now **10** (100000, 100100, 100200, 100300, 100400, 100500, 100600, 100700, 100800, 100900) |
 
 ### The six must-fixes
 
 | # | the root cause (one line) | the fix | the tests | before -> after |
 |---|---|---|---|---|
 | **N1** | `private.legs_delivered_lock()` fires on the UPDATE and the DELETE ONLY: the INSERT path checked neither the status of the leg nor the three `git_snapshot_*` columns, so a leg could be born `delivered` (or `cancelled`) with a FORGED snapshot (99 999 999) that carried a raise of the value of the load | `private.legs_insert_guard()` - a BEFORE INSERT guard of the legs: a leg may not be born closed, an insert that carries one of the three snapshot columns is refused and the three are NULL on every insert (the snapshot is taken at the close and re-taken on a swap).  The refusal of a new leg on a CLOSED load is already there (`private.legs_no_new_leg()` of 100300) and it is kept | `P3R2-1a` .. `P3R2-1k` (11 assertions, `tests/22_pr3_review_r2.sql`) | 7 red -> green |
-| **N2** | an override was a PRESENCE FLAG and not a BINDING: `private.delivered_leg_git_check()` returned early when ANY row of `public.git_overrides` existed for the leg and the check of the closed load skipped the leg as well - one override (600k on a 500k-cover truck) carried a swap onto a truck without a policy, a raise to 50M and a move of the date by 400 days.  **The owner review of cycle 2 found that the fix of cycle 1 was still a GIT loophole**: `private.git_override_covers()` let ANY value through when the granted value was under the cover of the snapshot OR when the leg had NO snapshot at all - and the snapshot of a leg is taken at the CLOSE, so on every OPEN load an override covered ANY higher value; and `granted_vehicle_id is null` (a grant of a leg WITHOUT a truck) covered ANY truck that was assigned later.  The root cause of that: `granted_value_zar` was SERVER-SET from the value of the load at the insert, so an override could never pre-approve a higher value - the fix of cycle 1 WEAKENED the amount rule instead of fixing the model | a row of `public.git_overrides` records what it was GRANTED FOR - `granted_vehicle_id`, `granted_delivery_date` (the SERVER's: taken from the leg at the grant, the values of the client are overwritten) and `granted_value_zar` (the cargo value that the management APPROVES: the client MAY name it, the server stores the value of the load when the client names none) - all three are FROZEN afterwards; the existing rows are backfilled at the upgrade.  ONE shared function `private.git_override_covers(p_leg_id, p_vehicle_id, p_value, p_delivery_date)` decides whether an override covers a leg, and it has NO exception: the leg is on the truck of the grant (a grant of a leg without a truck does NOT cover a truck that is assigned later) AND the leg delivers on the day of the grant AND the value of the load is at most the granted value.  EVERY place that honours an override uses it (`private.git_check_leg`, `private.delivered_leg_git_check`, `private.loads_delivered_lock`).  A CHECK constraint: the granted value may not be negative and it may not be infinite | `P3R2-2a` .. `P3R2-2q` (17 assertions) and `P3R2-2r` .. `P3R2-2ao` (24 assertions, the owner review of cycle 2) | 15 red -> green, and 14 red -> green in the cycle 2 |
+| **N2** | an override was a PRESENCE FLAG and not a BINDING: `private.delivered_leg_git_check()` returned early when ANY row of `public.git_overrides` existed for the leg and the check of the closed load skipped the leg as well - one override (600k on a 500k-cover truck) carried a swap onto a truck without a policy, a raise to 50M and a move of the date by 400 days.  **The owner review of cycle 2 found that the fix of cycle 1 was still a GIT loophole**: `private.git_override_covers()` let ANY value through when the granted value was under the cover of the snapshot OR when the leg had NO snapshot at all - and the snapshot of a leg is taken at the CLOSE, so on every OPEN load an override covered ANY higher value; and `granted_vehicle_id is null` (a grant of a leg WITHOUT a truck) covered ANY truck that was assigned later.  The root cause of that: `granted_value_zar` was SERVER-SET from the value of the load at the insert, so an override could never pre-approve a higher value - the fix of cycle 1 WEAKENED the amount rule instead of fixing the model.  **The owner review of cycle 3 found that the fix of cycle 2 took a PR1 feature away**: the guard of the grant took every one of the three values from the leg and from the load AT THE MOMENT OF THE GRANT, so an override could never PRE-APPROVE a truck (or a day) that is not on the leg yet - the grant of a leg WITHOUT a truck stores `granted_vehicle_id = null` and it covers no truck at all, so the short-cover truck could not be assigned without a grant that named it (the chicken-and-egg of the PR1 test "a management override lets the blocked assignment through").  The root cause of that: the SERVER owned the three values completely, so the client could not say WHAT it was approving - and an approval is a statement about a state that is not there yet | a row of `public.git_overrides` records what it was GRANTED FOR - `granted_vehicle_id`, `granted_delivery_date` (the SERVER's: taken from the leg at the grant, the values of the client are overwritten) and `granted_value_zar` (the cargo value that the management APPROVES: the client MAY name it, the server stores the value of the load when the client names none) - all three are FROZEN afterwards; the existing rows are backfilled at the upgrade.  ONE shared function `private.git_override_covers(p_leg_id, p_vehicle_id, p_value, p_delivery_date)` decides whether an override covers a leg, and it has NO exception: the leg is on the truck of the grant (a grant of a leg without a truck does NOT cover a truck that is assigned later) AND the leg delivers on the day of the grant AND the value of the load is at most the granted value.  EVERY place that honours an override uses it (`private.git_check_leg`, `private.delivered_leg_git_check`, `private.loads_delivered_lock`).  A CHECK constraint: the granted value may not be negative and it may not be infinite.  **The design of the cycle 3**: the management MAY name each of the three values of the grant on the insert - the truck (it has to be a truck that EXISTS), the cargo value and the day - and a column that the client does NOT name is filled by the SERVER from the leg and from the load at the moment of the grant; the rule of the cover does NOT change (`private.git_override_covers()` is not touched by the cycle 3) | `P3R2-2a` .. `P3R2-2q` (17 assertions) and `P3R2-2r` .. `P3R2-2ao` (24 assertions, the owner review of cycle 2) and `P3R2-2ap` .. `P3R2-2bb` (13 assertions, the owner review of cycle 3) + the test 20b of `tests/08_git.sql` (5 assertions) | 15 red -> green, 14 red -> green in the cycle 2 and 13 red -> green in the cycle 3 |
 | **N3** | `private.loads_delivered_lock()` kept its OWN copy of the GIT rule and compared only the cover of the snapshot: it never compared the EXPIRY of the snapshot with the delivery date of the leg (the backfill of the pre-PR3 data can leave such a snapshot) | ONE shared function `private.git_check_leg_cover(p_leg_id, p_delivery_date, p_value)` judges the cover of the snapshot (it is present, its expiry is not before the delivery date, the value is under the cover) and BOTH the leg path and the load path use it - the duplicate cover-only copy is GONE and a NULL snapshot fails closed | `P3R2-3a` .. `P3R2-3f` (6 assertions) + the upgrade fixture (a pre-PR3 delivered load whose policy expires before the delivery date) | 2 red + 1 red in the upgrade -> green |
 | **N4** | `private.compliance_document_guard()` read the transporter of the vehicle (or of the driver) WITHOUT a row lock: under READ COMMITTED a concurrent move and a concurrent insert of a document BOTH committed and the document landed on the OLD transporter | the guard takes a ROW LOCK on the vehicle (and on the driver) BEFORE it reads the transporter - `FOR SHARE` (it conflicts with the `FOR NO KEY UPDATE` of a move, so the move and the document are serialised); the move guard re-checks the documents AFTER its own row lock (every statement of a plpgsql function takes a fresh snapshot under READ COMMITTED) | `P3R2-C4` and `P3R2-C5` (`tests/concurrency.sh`, both race orders, the order is proven and never slept on) | 2 red -> green |
 | **N5** | the tests of the review round 1 asserted nothing: `P3R1-1` never set the flag `tms.delivering` and `P3R1-C3` ran the cover cut as the operations user (which has no vehicle UPDATE policy - 0 rows, the race never ran) | a fix of the TESTS (no migration): the flag is set in the same transaction as the edit, the cover cut runs as administration and the stored state is asserted.  The proof of red on the pre-fix code is in `docs/test-run-pr3-r2-n5-old-code.txt` (the scratch DBs of `c4d87cd`) | `P3R1-1` and `P3R1-C3` | green, with the proof of red on the old code |
@@ -842,6 +847,62 @@ cycle 1 weakened the amount rule instead of fixing the model.
 * `tests/21_pr3_cancelled_lock.sql` **P3R1-X15b**: the override names `granted_value_zar = 2000` - the value it then
   raises to.
 
+### The owner review of N2 (cycle 3): an override names the truck, the value and the day that it approves
+
+**The finding of the owner (Tommy, of the fix of cycle 2)**: the fix of cycle 2 took every one of the three values
+of the grant from the leg and from the load AT THE MOMENT OF THE GRANT, so an override could never PRE-APPROVE a
+truck (or a day) that is not on the leg yet.  Two things broke with it:
+
+* the **PR1 behaviour was gone**: "a management override lets the blocked assignment through" (the test 20 of
+  `tests/08_git.sql`).  After cycle 2 the grant of a leg WITHOUT a truck stores `granted_vehicle_id = null` and it
+  covers no truck at all, and the short-cover truck can not be assigned without a grant that names it - a
+  chicken-and-egg that no client could get out of;
+* a grant could not name the day that it approves either, so the move of a delivery date was only possible while the
+  ordinary GIT rule allowed it.
+
+**The root cause of the finding**: the SERVER owned the three values completely, so the client could not say WHAT
+it was approving - and an approval is a statement about a state that is not there yet.
+
+**The design of the owner** (the migration `20261122100900_pr3_r2_override_named_grant.sql`):
+
+* the management MAY name **each** of the three values of the grant on the insert:
+  * `granted_vehicle_id` - the truck that the grant approves.  It has to be a truck that **EXISTS** (the check is
+    in the guard; the message of the refusal does not say "does not exist", because that is the message of a
+    MISSING OBJECT and `tap.p3_refused` treats such an error as a statement that never reached the rule under test);
+  * `granted_value_zar` - the cargo value that the grant approves (it may not be negative and it may not be infinite
+    - the CHECK constraint of 100800);
+  * `granted_delivery_date` - the day that the grant approves;
+* a column that the client does **NOT** name is filled by the **SERVER** from the leg and from the load at the
+  moment of the grant: the truck of the leg, the value of the load and the day of the leg.  A grant of a leg
+  WITHOUT a truck therefore still covers **no truck at all**;
+* all three stay **FROZEN** after the insert - they are what was granted, not a field that anybody may move;
+* **THE RULE OF THE COVER DOES NOT CHANGE**: `private.git_override_covers()` is not touched by this migration - the
+  leg is on the truck of the grant AND the leg delivers on the day of the grant AND the value of the load is at most
+  the granted value.  **No other exception**: where the override does not cover, the ordinary GIT rule applies and it
+  refuses.  Every place that honours an override uses that one shared function;
+* the rows that are **already there** keep their binding - they were granted for that state and they cover that
+  state.
+
+**The tests of the cycle 3** (`tests/22_pr3_review_r2.sql`, P3R2-2ap .. P3R2-2bb - 13 new assertions, the file 58 ->
+71, and the test 20b of `tests/08_git.sql` - 5 new assertions, that file 56 -> 61):
+
+| # | what it proves |
+|---|---|
+| 20b of `tests/08_git.sql` | **the PR1 behaviour WITH binding**: the management grants an override that NAMES the short-cover truck T -> the assignment of T is allowed (the ordinary rule refuses it: 600 000 against a cover of 500 000) and the assignment of a DIFFERENT short-cover truck T' with that grant is refused.  The existing assert (a grant of a leg without a truck does not carry a truck that is assigned later) is kept |
+| 5a (P3R2-2ap .. P3R2-2au) | the **named truck** on a CLOSED load (the switch is on and the edit carries a reason): the swap onto the named truck is allowed, the swap onto another truck is refused, the leg stands on the truck of the grant and the granted truck may not be changed |
+| 5b (P3R2-2av) | the grant that names **nothing**: the server fills the truck of the leg, the value of the load and the day of the leg |
+| 5c (P3R2-2aw .. P3R2-2az) | the **named day**: the grant names the fifth day (the policy of the truck expires on the fourth day) -> the move to the named day is allowed, the move to the day after it is refused and the day of the leg is unchanged |
+| 5d (P3R2-2ba .. P3R2-2bb) | the grant that names a truck that **does not exist** is refused and nothing is stored |
+
+**The tests that were touched** (one line each, no assertion was deleted):
+
+* `tests/22_pr3_review_r2.sql` **P3R2-2d**: the client may now name the **truck**, the value AND the day of the
+  grant - the premise of N2 changed (the grant is a statement about a state that is not there yet) - and every other
+  assert of it is kept;
+* `tests/08_git.sql` **test 20**: the PR1 behaviour is restored **WITH binding** - the grant that names the truck
+  carries the assignment of that truck and of that truck only.  The assert of the cycle 2 ("a grant of a leg without
+  a truck does not carry a truck that is assigned later") is kept.
+
 ### The two fixtures of the old tests that followed N1
 
 No assertion was weakened, skipped or deleted.  Two SETUPS of the old tests created a leg that was born closed
@@ -884,10 +945,11 @@ locks the load first.
 
 ### The counts
 
-The suite has **936** assertions: the 292 of the files 01 to 12 (PR1 and PR2 - `tests/08_git.sql` has 56 of them,
-because the override of a leg without a truck does not carry the assignment of a truck any more and the test 20 of
-that file now carries the positive control of the new design), the 617 of PR3 (the files 13 to 22: 59 + 259 + 31 +
-17 + 49 + 26 + 6 + 90 + 22 + 58), the 10 races of `tests/concurrency.sh` and the 17 of `tests/upgrade.sh`.
+The suite has **954** assertions: the 297 of the files 01 to 12 (PR1 and PR2 - `tests/08_git.sql` has 61 of them,
+because the override of a leg without a truck does not carry the assignment of a truck any more, the test 20 of that
+file carries the positive control of the new design and the test 20b carries the PR1 behaviour WITH binding), the
+630 of PR3 (the files 13 to 22: 59 + 259 + 31 + 17 + 49 + 26 + 6 + 90 + 22 + 71), the 10 races of
+`tests/concurrency.sh` and the 17 of `tests/upgrade.sh`.
 
 ### Before and after (15r) of the round 2
 
@@ -920,18 +982,33 @@ The full output of the two runs is in `docs/test-run-pr3-r2-override-before.txt`
 load above the granted value, the assignment of a truck to a leg with a grant of a leg without a truck) and the
 design change (the client may name the granted value).
 
-**The proof (15r), after the last code commit** (`c82b351` - the description is a document, the code is that
+**The owner review of N2 (cycle 3)** - the tests first (`c82063c`), the fix second (`c9c3cc5`):
+
+```
+before the fix of the cycle 3 (the new tests against the code of dc7fe03):
+SUMMARY: planned=953 passed=941 failed=13
+RESULT: FAIL
+
+after the fix of the cycle 3:
+SUMMARY: planned=954 passed=954 failed=0
+RESULT: PASS
+```
+
+The full output of the two runs is in `docs/test-run-pr3-r2-named-before.txt` and `docs/test-run-pr3-r2-after.txt`.
+The 13 red assertions are the PR1 behaviour with binding (the assignment of the named truck), the design change
+(the client may name the truck AND the day), the named day on a closed and on an open load and the refusal of a
+grant that names a truck that does not exist.  (The plan of `tests/08_git.sql` was corrected from 60 to 61 with
+the fix commit - that file has 61 assertions - so the plan of the before run reads 953 while it produced 954 result
+lines: 941 passed and 13 failed.)
+
+**The proof (15r), after the last code commit** (`c9c3cc5` - the description is a document, the code is that
 commit):
 
 ```
 $ git rev-parse HEAD && bash scripts/test.sh | tail -3
-c82b35127c2275f6c7c9e6b3a41849ac61e5b1f7
-psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
-psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
-psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
-psql:supabase/migrations/20261122100800_pr3_r2_override_binding.sql:88: NOTICE:  constraint "git_overrides_granted_value_check" of relation "git_overrides" does not exist, skipping
+c9c3cc517f3a9a7bb77a1b62a8c2ba9b085cbcfb
 
-SUMMARY: planned=936 passed=936 failed=0
+SUMMARY: planned=954 passed=954 failed=0
 RESULT: PASS
 ```
 
@@ -965,5 +1042,20 @@ RESULT: PASS
 
 PGTZ=UTC bash scripts/test.sh:
 SUMMARY: planned=936 passed=936 failed=0
+RESULT: PASS
+```
+
+**The extra runs of the owner review of N2 (cycle 3)** (two more full runs and one with the timezone of the runner
+forced to UTC - after the fix of the cycle 3):
+
+```
+SUMMARY: planned=954 passed=954 failed=0
+RESULT: PASS
+
+SUMMARY: planned=954 passed=954 failed=0
+RESULT: PASS
+
+PGTZ=UTC bash scripts/test.sh:
+SUMMARY: planned=954 passed=954 failed=0
 RESULT: PASS
 ```

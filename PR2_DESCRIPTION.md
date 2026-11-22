@@ -246,7 +246,12 @@ fix is about.
 
 ## Test runs
 
-Before the fixes (`docs/test-run-pr2-before.txt`):
+**The suite of the PR2 round had 273 tests** (the 226 of the review rounds 1 to 4
+plus the 47 new `P2-*` assertions).  The review round 1 of Dennis added 15 more
+(the `R1-*` assertions of `tests/12_review_r1.sql`): **the suite has 288 tests
+today** - see the section "Review round 1" at the end of this description.
+
+Before the fixes of the PR2 round (`docs/test-run-pr2-before.txt`):
 
 ```
 SUMMARY: planned=273 passed=246 failed=27
@@ -267,6 +272,10 @@ fixed (the output of the two extra runs was not saved).  Every run ended with
 Time zone of the psql client: the suite was run with `PGTZ` unset, with
 `PGTZ=UTC` and with `PGTZ=Africa/Johannesburg`.  Every run ended with
 `SUMMARY: planned=273 passed=273 failed=0` / `RESULT: PASS`.
+
+The review round 1 was run the same way on the 288 tests of the day: three times
+with `PGTZ` unset and once with `PGTZ=UTC`, every run
+`SUMMARY: planned=288 passed=288 failed=0` / `RESULT: PASS`.
 
 Proof of rule 15r, at the head of the last code commit
 (`d1afae64c606d7b34e0541ddba55c34a3bf99a6c`) - the command and its real output:
@@ -290,13 +299,14 @@ drop.)
 
 The new migrations are applied to the Supabase build project **only after the
 merge** - this PR does NOT deploy anything.  The five applied migrations are
-untouched; the three new files sort after `20261121090400_grants.sql`:
+untouched; the four new files sort after `20261121090400_grants.sql`:
 
 | file | items |
 | --- | --- |
 | `supabase/migrations/20261122090000_workflow_guards.sql` | 3, 4, 5, 6, 7, 9 |
 | `supabase/migrations/20261122090100_constraints_and_audit.sql` | 1, 10, 11, 14 |
 | `supabase/migrations/20261122090200_security_hardening.sql` | 8, 13, 15 |
+| `supabase/migrations/20261122090300_review_r1.sql` | the review round 1: M1 (item 3 - the skip is back), S1 (item 9 - the UPDATE branch), S2 (K-MF1), S3 (K-MF2), S5 |
 
 Item 12 is the LOCAL stub only (`supabase/local/00_supabase_stub.sql`) - it is
 never deployed.
@@ -324,8 +334,10 @@ Two things to know before the migrations run on the build project:
 
 ## Status
 
-**The fixes are in and the suite is green**: `SUMMARY: planned=273 passed=273
-failed=0` (`docs/test-run-pr2-after.txt`).
+**The fixes of the PR2 round and the fixes of the review round 1 are in and the
+suite is green**: `SUMMARY: planned=288 passed=288 failed=0`
+(`docs/test-run-pr2-r1-after.txt`; the run of the PR2 round itself is in
+`docs/test-run-pr2-after.txt` with its 273 tests).
 
 The review point of Tommy on item 8 (rule 15s) is fixed as well: the migration
 no longer creates the schema `tap` of the test toolkit and no longer grants
@@ -333,29 +345,31 @@ anything in it - the GLOBAL default revoke of the item 8 migration stays exactly
 as it was - and the test toolkit grants its own EXECUTE in the LOCAL helpers.
 `rg -n "tap" supabase/migrations/` prints nothing.
 
-This PR carries the 47 new `P2-*` assertions of the tests commit **and** the
-fixes of the 15 items: three new migrations (the five applied migrations stay
-untouched) plus the one line of the local stub for item 12.  All 27 assertions
-that failed on purpose before are green; the 10 assertions that were the
-missing coverage of the rules that already work (`P2-01f`, `P2-02a`, `P2-02b`,
-`P2-05c`, `P2-08c`, `P2-11c`, `P2-15c`, `P2-15d`, `P2-15e`, `P2-15f`) stayed
-green.
+This PR carries the 47 new `P2-*` assertions of the tests commit, the 15 new
+`R1-*` assertions of the review round 1 **and** the fixes of the 15 items: four
+new migrations (the five applied migrations stay untouched) plus the one line of
+the local stub for item 12.  All 27 assertions that failed on purpose before are
+green; the 10 assertions that were the missing coverage of the rules that already
+work (`P2-01f`, `P2-02a`, `P2-02b`, `P2-05c`, `P2-08c`, `P2-11c`, `P2-15c`,
+`P2-15d`, `P2-15e`, `P2-15f`) stayed green.  Of the 15 assertions of the review
+round 1, 14 were RED against the head 911a9c3 and are green now; the four
+assertions of `P2-03` were reversed (the item-3 decision of PR2 is undone).
 
-Before run (`docs/test-run-pr2-before.txt`):
+Before run of the PR2 round (`docs/test-run-pr2-before.txt`):
 
 ```
 SUMMARY: planned=273 passed=246 failed=27
 RESULT: FAIL
 ```
 
-After run (`docs/test-run-pr2-after.txt`):
+After run of the PR2 round (`docs/test-run-pr2-after.txt`):
 
 ```
 SUMMARY: planned=273 passed=273 failed=0
 RESULT: PASS
 ```
 
-Proof of rule 15r at the head of the last code commit
+Proof of rule 15r at the head of the last code commit of the PR2 round
 (`d1afae64c606d7b34e0541ddba55c34a3bf99a6c`) - the command and its real
 output:
 
@@ -370,3 +384,93 @@ SUMMARY: planned=273 passed=273 failed=0
 RESULT: PASS
 ```
 
+
+## Review round 1 (Dennis, head 911a9c3)
+
+Dennis reviewed the head `911a9c34daec38275cb8f779a3481538b6be99e4` (rule 15e and
+15h): **one must-fix (item 3) and four should-fixes**.  The round is closed in
+this branch - the tests first, then the fixes in ONE new migration, then this
+description.
+
+### The commits of the round
+
+| commit | what it is |
+| --- | --- |
+| `aa38ba0` | the failing tests: the 15 `R1-*` assertions of `tests/12_review_r1.sql` and the reversal of the four `P2-03` assertions |
+| `3aac52a` | the fixes: the new migration `supabase/migrations/20261122090300_review_r1.sql` and the README |
+| (this commit) | this description |
+
+### The findings, the root causes and the fixes
+
+| # | Finding | Root cause | Fix | Test(s) | Result |
+| --- | --- | --- | --- | --- | --- |
+| M1 | item 3 breaks the renewal of a policy and the correction of a historical value | the strict item-3 rule had no way to tell a renewal or a downward correction apart from an increase, so the rule of the cover was applied to a delivered or a cancelled load as if it were still on the road | `20261122090300_review_r1.sql`: the skip of PR1 is back in BOTH GIT re-check loops - `and new.status not in ('cancelled','delivered')` in `private.loads_guard` and `join public.loads lo ... and lo.status not in ('cancelled','delivered')` in `private.vehicles_guard` | `R1-M1a` (the renewal of Dennis's repro `p2c` is stored), `R1-M1b` (the correction after the expiry is stored), `R1-M1c` (the re-activation is still fully checked), `R1-M1d` (an ACTIVE load is still checked), `P2-03a`..`P2-03d` (reversed) | fixed - the renewal and the correction are stored again, the activation and the active load are still checked |
+| S1 (a) | item 9 is only half done - `operations` can still change `created_by` and `created_at` of a load after the insert | item 9 stamped the two values on the INSERT only - the UPDATE branch of the guard of the loads still copied the value of the client | `20261122090300_review_r1.sql`: the UPDATE branch of `private.loads_guard` restores `new.created_by := old.created_by;` and `new.created_at := old.created_at;` | `R1-S1a` (operations), `R1-S1b` (management), `R1-S1c` (finance, administration, hermes - the control) | fixed - the stored creator and the stored creation time are the ones of the server |
+| S2 (b) | K-MF1 is still open - a consumed request can be set to `rejected` and back to `pending` | the guard of the approval requests had NO rule for a CONSUMED request, and the final-step lookups did not lock the row of the request | `20261122090300_review_r1.sql`: `private.approval_requests_guard` raises on any status change when `old.consumed_at is not null`, and the two final-step lookups of `private.transporters_guard` take the request `for update` | `R1-S2a` (consumed -> rejected), `R1-S2b` (consumed -> pending), `R1-S2c` (the `for update` of the lookups - the control) | fixed - a consumed request keeps its status and its decision, and two sessions can never take the same request |
+| S5 (c) | `private.consume_approval_request()` returns normally when it changes 0 rows | the update of the request carried only `and consumed_at is null` and the function did not count the changed rows | `20261122090300_review_r1.sql`: the update carries `and status = 'approved'`, `get diagnostics v_rows = row_count` and the function raises unless exactly one row was changed - the marker of the consumption is deleted BEFORE the raise | `R1-S5a` (a request that is not approved), `R1-S5b` (a request that is consumed already) | fixed - both calls raise and nothing is consumed |
+| S3 (e) | K-MF2 is still open - one UPDATE that changes the schedule AND the confirmation consumes the request without a confirmation | the confirmation branch consumed the request and the branch that clears the confirmation cleared it again, so the request was gone and nothing was confirmed | `20261122090300_review_r1.sql`: `private.transporters_guard` refuses an update that changes `payment_schedule` AND a confirmation field in the same statement | `R1-S3a` (the combined update is refused, nothing changes, the request is not consumed), `R1-S3b` (the schedule alone - the control), `R1-S3c` (the confirmation alone - the control) | fixed - the request survives a refused statement, the two single updates behave as before |
+| S4 (d) | item 8 has a follow-up: every new object needs explicit grants | item 8 took the default privileges of `postgres` away, so a new function, table, sequence or extension has NO access at all - there is nothing to revoke, the grant has to be written down | `README.md`: the section "The grants of a new object (item 8)" - the RPCs, the RLS helpers, the pgTAP helpers, the auth hook (`grant execute ... to supabase_auth_admin`), the objects of the other roles and the READ-ONLY check of `pg_default_acl` on the build project | (documentation - no assertion) | done - the README carries the table of the grants and the read-only check; the check itself still needs Herman's OK |
+
+### The test runs of the round
+
+Before the fixes (`docs/test-run-pr2-r1-before.txt`) - the 14 RED assertions are
+the new ones and the reversal of `P2-03`:
+
+```
+SUMMARY: planned=288 passed=274 failed=14
+RESULT: FAIL
+```
+
+After the fixes (`docs/test-run-pr2-r1-after.txt`):
+
+```
+SUMMARY: planned=288 passed=288 failed=0
+RESULT: PASS
+```
+
+The suite was run three times after the fixes (twice with `PGTZ` unset and once
+with `PGTZ=UTC`) and every run ended with
+`SUMMARY: planned=288 passed=288 failed=0` / `RESULT: PASS`.
+
+Proof of rule 15r at the head of the last code commit of the round
+(`3aac52ab5b919ca06786004197faabf64f43a695`) - the command and its real output:
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+3aac52ab5b919ca06786004197faabf64f43a695
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+
+SUMMARY: planned=288 passed=288 failed=0
+RESULT: PASS
+```
+
+### Item 3 is superseded
+
+**The row of item 3 in the table "Root causes and fixes" above is superseded**:
+the decision of PR2 ("FIX - remove the skip") is undone by Herman's decision in
+the review round 1 - the skip of PR1 is back.  A delivered or a cancelled load
+is HISTORY: it is not checked against the policy of today, so that the renewal
+of a policy and the correction of a historical value are not blocked.  The four
+assertions of `P2-03` keep their ids and now assert the skip instead of the
+strict rule.  The rest of item 3 is unchanged: the locks of the GIT check, the
+activation check and the positive controls.
+
+### Carried over
+
+- **`customers.created_at` is still client-settable (a note, not in scope).**
+  Item 9 stamps the creator and the creation time of a LOAD and of a GIT
+  override; the `customers.created_at` of the address book is still the value of
+  the client.  It is a note for the next round - not a finding of Dennis and not
+  a change of this round.
+- **The read-only check of `pg_default_acl` on the build project still needs
+  Herman's OK.**  The check is written down in the README (section "The grants
+  of a new object (item 8)") and it changes NOTHING - it only reads the default
+  privileges.  The local stub has no service_role and no supabase_admin, so the
+  check has to run on the build project.
+- **Hermes base-table reads -> PR6.**  Unchanged from PR1 - nothing of the
+  hermes access matrix changes in this PR.
+- **The migration-time RLS note.**  PR1's migrations create the tables before
+  `20261121090300_rls.sql` enables the row level security, so between two files
+  a table briefly has no RLS.  Unchanged - it is text only, nothing changed.

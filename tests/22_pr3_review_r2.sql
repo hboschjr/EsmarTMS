@@ -1,4 +1,4 @@
--- plan: 58
+-- plan: 71
 -- tests/22_pr3_review_r2.sql
 --
 -- PR3 - REVIEW ROUND 2 (Dennis, the review at head ebd19d8): the must-fixes
@@ -200,6 +200,23 @@ begin
   --   20000000-...-0000000000fa  the leg of L10 (on V7)
   --   20000000-...-0000000000fb  the leg of L11 (WITHOUT a truck)
   --   20000000-...-0000000000fc  the leg of L12 (on V1)
+--   f0000000-...-0000000000f8  V8 - cover 50 000 (the truck that a grant
+--                              NAMES on the closed load of the owner review
+--                              of cycle 3)
+--   f0000000-...-0000000000f9  V9 - NO policy at all (the other truck of the
+--                              closed load of the owner review of cycle 3)
+--   f0000000-...-0000000000fa  V10 - cover 500 000, expiry current_date + 4
+--                              (the truck of the named day of the owner
+--                              review of cycle 3)
+--   10000000-...-0000000000fd  L13 - the CLOSED load of the owner review of
+--                              cycle 3 (the cargo is worth 400 000)
+--   10000000-...-0000000000fe  L14 - the OPEN load of the owner review of
+--                              cycle 3 (the leg delivers on the third day)
+--   10000000-...-0000000000ff  L15 - the load of the grant that names
+--                              nothing (the owner review of cycle 3)
+--   20000000-...-0000000000fd  the leg of L13 (on V1)
+--   20000000-...-0000000000fe  the leg of L14 (on V10)
+--   20000000-...-0000000000ff  the leg of L15 (on V1)
   -- =========================================================================
   perform tap.p3_try($s$
     insert into public.transporter_vehicles
@@ -259,6 +276,75 @@ begin
   perform tap.p3_try($s$alter table public.loads disable trigger user;$s$);
   perform tap.p3_try($s$update public.loads set load_value_zar = 400000.00 where id = '10000000-0000-4000-8000-0000000000fa';$s$);
   perform tap.p3_try($s$alter table public.loads enable trigger user;$s$);
+
+  -- =========================================================================
+  -- the fixtures of the OWNER REVIEW of N2 (cycle 3): the override NAMES the
+  -- truck, the value and the day that it approves
+  --
+  --   f0000000-...-0000000000f8  V8  - cover 50 000 (the truck that a grant
+  --                              NAMES on the closed load - the ordinary rule
+  --                              refuses the cargo of 400 000 on it)
+  --   f0000000-...-0000000000f9  V9  - NO policy at all (the OTHER truck of
+  --                              the closed load)
+  --   f0000000-...-0000000000fa  V10 - cover 500 000, expiry current_date + 4
+  --                              (the truck of the named day: its policy does
+  --                              NOT reach the day that the grant names)
+  --   10000000-...-0000000000fd  L13 - the CLOSED load of item 5a (the cargo
+  --                              is worth 400 000)
+  --   10000000-...-0000000000fe  L14 - the OPEN load of item 5c (the leg
+  --                              delivers on the third day)
+  --   10000000-...-0000000000ff  L15 - the load of item 5b (the grant that
+  --                              names nothing)
+  --   20000000-...-0000000000fd  the leg of L13 (on V1)
+  --   20000000-...-0000000000fe  the leg of L14 (on V10, the day is +3)
+  --   20000000-...-0000000000ff  the leg of L15 (on V1)
+  -- =========================================================================
+  perform tap.p3_try($s$
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values ('f0000000-0000-4000-8000-0000000000f8', 'b0000000-0000-4000-8000-0000000000f1',
+            'TEST-R2-08', 'GIT-R2-H', 'Test Insurer', 50000.00, current_date + 3650, current_date + 900),
+           ('f0000000-0000-4000-8000-0000000000f9', 'b0000000-0000-4000-8000-0000000000f1',
+            'TEST-R2-09', null, null, null, null, current_date + 900),
+           ('f0000000-0000-4000-8000-0000000000fa', 'b0000000-0000-4000-8000-0000000000f1',
+            'TEST-R2-10', 'GIT-R2-J', 'Test Insurer', 500000.00, current_date + 4, current_date + 900)
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values ('10000000-0000-4000-8000-0000000000fd', 'LC', 'c0000000-0000-4000-8000-000000000001',
+            400000.00, 't22 L13 - the closed load of item 5a'),
+           ('10000000-0000-4000-8000-0000000000fe', 'LC', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't22 L14 - the open load of item 5c'),
+           ('10000000-0000-4000-8000-0000000000ff', 'LC', 'c0000000-0000-4000-8000-000000000001',
+            100000.00, 't22 L15 - the load of item 5b')
+    on conflict (id) do nothing;$s$);
+
+  perform tap.p3_try($s$
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+    values ('20000000-0000-4000-8000-0000000000fd', '10000000-0000-4000-8000-0000000000fd', 1,
+            'b0000000-0000-4000-8000-0000000000f1', 'f0000000-0000-4000-8000-0000000000f1',
+            current_date + 10, 'planned'),
+           ('20000000-0000-4000-8000-0000000000fe', '10000000-0000-4000-8000-0000000000fe', 1,
+            'b0000000-0000-4000-8000-0000000000f1', 'f0000000-0000-4000-8000-0000000000fa',
+            current_date + 3, 'planned'),
+           ('20000000-0000-4000-8000-0000000000ff', '10000000-0000-4000-8000-0000000000ff', 1,
+            'b0000000-0000-4000-8000-0000000000f1', 'f0000000-0000-4000-8000-0000000000f1',
+            current_date + 10, 'planned')
+    on conflict (id) do nothing;$s$);
+
+  -- L13 is activated and CLOSED (the snapshot of its leg is the cover of V1),
+  -- L14 and L15 are OPEN
+  perform tap.p3_try($s$
+    update public.loads set status = 'active'
+     where id in ('10000000-0000-4000-8000-0000000000fd',
+                  '10000000-0000-4000-8000-0000000000fe',
+                  '10000000-0000-4000-8000-0000000000ff');$s$);
+
+  perform tap.p3_try($s$
+    update public.loads set status = 'delivered'
+     where id = '10000000-0000-4000-8000-0000000000fd';$s$);
 end
 $$;
 
@@ -395,7 +481,8 @@ select tap.is_count($sql$
   1,
   'P3R2-2c: the override records the delivery date of the leg at the moment of the grant');
 
--- the client may not name the granted values itself
+-- the client MAY name the granted values itself (the owner review of cycle 3:
+-- a grant names the truck, the value and the day that it approves)
 do $$ begin perform tap.p3_try($sql$
   insert into public.git_overrides (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
   values ('20000000-0000-4000-8000-0000000000f3',
@@ -405,11 +492,11 @@ do $$ begin perform tap.p3_try($sql$
 select tap.is_count($sql$
   select count(*) from public.git_overrides
    where leg_id = '20000000-0000-4000-8000-0000000000f3'
-     and granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000f1'
+     and granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000f2'
      and granted_value_zar = 123456.00
-     and granted_delivery_date = current_date + 10;$sql$,
+     and granted_delivery_date = current_date + 500;$sql$,
   1,
-  'P3R2-2d: the client may name the granted value of an override, but not the truck and not the day (the server sets them)');
+  'P3R2-2d: the client may name the truck, the value and the day of an override (all three are stored as named)');
 
 -- the client may not change the granted values afterwards
 do $$ begin perform tap.p3_try($sql$
@@ -876,5 +963,185 @@ select tap.is_count($sql$
      and (granted_value_zar is null or granted_value_zar < 0);$sql$,
   0,
   'P3R2-2ao: no override with a negative or missing granted value is stored');
+
+-- ===========================================================================
+-- N2 - THE OWNER REVIEW (cycle 3): THE OVERRIDE NAMES THE TRUCK, THE VALUE
+--       AND THE DAY THAT IT APPROVES
+--
+-- THE FINDING OF THE OWNER (Tommy, the review of cycle 2):
+--   the fix of cycle 2 took the truck, the value and the day of the grant from
+--   the leg AT THE MOMENT OF THE GRANT, so an override could never
+--   PRE-APPROVE a truck (or a day) that is not on the leg yet.  The PR1
+--   behaviour was gone with it: a management override may let a blocked truck
+--   ASSIGNMENT through, but after cycle 2 the grant of a leg without a truck
+--   covered no truck at all and the short-cover truck could not be assigned
+--   without a grant that named it - a chicken-and-egg that no client could
+--   get out of.
+--
+-- THE DESIGN OF THE OWNER:
+--   * the management MAY name each of the three values of the grant on the
+--     insert: granted_vehicle_id (the truck that the grant approves),
+--     granted_value_zar (the cargo value that it approves) and
+--     granted_delivery_date (the day that it approves);
+--   * a column that the client does NOT name is filled by the SERVER from the
+--     leg and the load at the moment of the grant (the truck of the leg, the
+--     value of the load, the day of the leg);
+--   * all three are FROZEN after the insert - a grant is not a field that
+--     anybody may move (the value and the day are proved by P3R2-2e and
+--     P3R2-2al below);
+--   * the truck that is named has to be a truck that EXISTS;
+--   * the rule of the cover is the rule of cycle 2 and it does NOT change:
+--     the leg is on the truck of the grant AND the leg delivers on the day of
+--     the grant AND the value of the load is at most the granted value.  A
+--     grant of a leg without a truck still covers no truck at all.
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- 5a: the CLOSED load L13 - the grant NAMES the truck (the ordinary rule
+--      refuses the cargo of 400 000 on the truck V8, which covers 50 000)
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  insert into public.git_overrides (leg_id, reason, granted_vehicle_id)
+  values ('20000000-0000-4000-8000-0000000000fd',
+          'Management approves the truck TEST-R2-08 for this delivery after the close',
+          'f0000000-0000-4000-8000-0000000000f8');$sql$); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.git_overrides
+   where leg_id = '20000000-0000-4000-8000-0000000000fd'
+     and granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000f8';$sql$,
+  1,
+  'P3R2-2ap: the grant that NAMES a truck is stored with that truck');
+
+-- the swap of the closed leg onto the NAMED truck (the switch is on and the
+-- edit carries a reason)
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  update public.legs set vehicle_id = 'f0000000-0000-4000-8000-0000000000f8',
+                         edit_reason = 'A reason long enough for the override rule'
+   where id = '20000000-0000-4000-8000-0000000000fd';$sql$); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '20000000-0000-4000-8000-0000000000fd'
+     and vehicle_id = 'f0000000-0000-4000-8000-0000000000f8';$sql$,
+  1,
+  'P3R2-2aq: the swap of the closed leg onto the NAMED truck is allowed');
+
+-- the swap onto ANOTHER truck is refused: the grant names one truck only and
+-- the truck V9 has no policy at all
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  update public.legs set vehicle_id = 'f0000000-0000-4000-8000-0000000000f9',
+                         edit_reason = 'A reason long enough for the override rule'
+   where id = '20000000-0000-4000-8000-0000000000fd';$sql$)),
+  'P3R2-2ar: the swap of the closed leg onto ANOTHER truck is refused');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '20000000-0000-4000-8000-0000000000fd'
+     and vehicle_id = 'f0000000-0000-4000-8000-0000000000f8';$sql$,
+  1,
+  'P3R2-2as: the closed leg still stands on the truck of the grant');
+
+-- the granted truck is FROZEN
+select tap.is_true($sql$
+  do $$
+  begin
+    update public.git_overrides
+       set granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000f9'
+     where leg_id = '20000000-0000-4000-8000-0000000000fd';
+    raise exception 'the granted truck of the override was changed';
+  exception when others then
+    if sqlerrm = 'the granted truck of the override was changed' then
+      raise exception 'the granted truck of the override was changed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'P3R2-2at: the granted truck of an override may not be changed');
+
+select tap.is_count($sql$
+  select count(*) from public.git_overrides
+   where leg_id = '20000000-0000-4000-8000-0000000000fd'
+     and granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000f8';$sql$,
+  1,
+  'P3R2-2au: the granted truck of the override is unchanged');
+
+-- ---------------------------------------------------------------------------
+-- 5b: the grant that names NOTHING - the server fills the three values from
+--      the leg and from the load at the moment of the grant
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  insert into public.git_overrides (leg_id, reason)
+  values ('20000000-0000-4000-8000-0000000000ff',
+          'Management approves the cargo value of this delivery');$sql$); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.git_overrides
+   where leg_id = '20000000-0000-4000-8000-0000000000ff'
+     and granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000f1'
+     and granted_value_zar = 100000.00
+     and granted_delivery_date = current_date + 10;$sql$,
+  1,
+  'P3R2-2av: the grant that names nothing is filled by the server (the truck of the leg, the value of the load, the day of the leg)');
+
+-- ---------------------------------------------------------------------------
+-- 5c: the grant that NAMES the day - the policy of the truck V10 expires on
+--      the fourth day, so only the grant carries the fifth day
+-- ---------------------------------------------------------------------------
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  insert into public.git_overrides (leg_id, reason, granted_delivery_date)
+  values ('20000000-0000-4000-8000-0000000000fe',
+          'Management approves the delivery on the fifth day for this load',
+          current_date + 5);$sql$); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.git_overrides
+   where leg_id = '20000000-0000-4000-8000-0000000000fe'
+     and granted_delivery_date = current_date + 5;$sql$,
+  1,
+  'P3R2-2aw: the grant that NAMES a day is stored with that day');
+
+-- the move of the delivery date to the NAMED day is allowed
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  update public.legs set delivery_date = current_date + 5,
+                         edit_reason = 'A reason long enough for the override rule'
+   where id = '20000000-0000-4000-8000-0000000000fe';$sql$); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '20000000-0000-4000-8000-0000000000fe'
+     and delivery_date = current_date + 5;$sql$,
+  1,
+  'P3R2-2ax: the move of the delivery date to the NAMED day is allowed');
+
+-- the move to the day after it is refused: the grant names one day only and
+-- the policy of the truck expired on the fourth day
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  update public.legs set delivery_date = current_date + 6,
+                         edit_reason = 'A reason long enough for the override rule'
+   where id = '20000000-0000-4000-8000-0000000000fe';$sql$)),
+  'P3R2-2ay: the move of the delivery date to the day after the named day is refused');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = '20000000-0000-4000-8000-0000000000fe'
+     and delivery_date = current_date + 5;$sql$,
+  1,
+  'P3R2-2az: the delivery date of the leg is unchanged');
+
+-- ---------------------------------------------------------------------------
+-- 5d: the grant that NAMES a truck that does not exist is refused
+-- ---------------------------------------------------------------------------
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000004', $sql$
+  insert into public.git_overrides (leg_id, reason, granted_vehicle_id)
+  values ('20000000-0000-4000-8000-0000000000ff',
+          'Management approves a truck that does not exist for this delivery',
+          'f0000000-0000-4000-8000-0000000000ee');$sql$)),
+  'P3R2-2ba: the grant that names a truck that does not exist is refused');
+
+select tap.is_count($sql$
+  select count(*) from public.git_overrides
+   where leg_id = '20000000-0000-4000-8000-0000000000ff';$sql$,
+  1,
+  'P3R2-2bb: only the one proper grant of the leg is stored');
 
 rollback;

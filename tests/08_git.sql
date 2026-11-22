@@ -1,4 +1,4 @@
--- plan: 56
+-- plan: 61
 -- tests/08_git.sql
 --
 -- The GIT (goods in transit) hard block: the database fails closed.
@@ -38,6 +38,10 @@
 -- vehicle, so they are added as postgres before the login):
 --   v...a1  cover 500000, expiry current_date + 3650  (the edit tests)
 --   v...a2  cover 500000, expiry current_date + 3650  (the expiry edit test)
+--   v...a3  cover 500000, expiry current_date + 3650  (the truck that an
+--           override NAMES in test 20)
+--   v...a4  cover 500000, expiry current_date + 3650  (the other truck of
+--           test 20 - the grant names one truck only)
 --
 -- Loads this file creates (every one of them has its own id and a distinctive
 -- notes value):
@@ -54,6 +58,8 @@
 --   e8000000-...-000000000011  the delivery date edit
 --   e8000000-...-000000000012  the cover limit edit
 --   e8000000-...-000000000013  the expiry edit
+--   e8000000-...-000000000014  the load and the leg of the named truck of
+--                               test 20 (the value is above the cover)
 --
 -- House rules for this file:
 --   * every statement that touches an application table runs INSIDE a helper,
@@ -78,9 +84,13 @@ select tap.lives($sql$
   values ('f0000000-0000-4000-8000-0000000000a1', 'b0000000-0000-4000-8000-000000000001',
           'TEST-A-GIT-01', 'GIT-T08-001', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
          ('f0000000-0000-4000-8000-0000000000a2', 'b0000000-0000-4000-8000-000000000001',
-          'TEST-A-GIT-02', 'GIT-T08-002', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+          'TEST-A-GIT-02', 'GIT-T08-002', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000a3', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-03', 'GIT-T08-003', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900),
+         ('f0000000-0000-4000-8000-0000000000a4', 'b0000000-0000-4000-8000-000000000001',
+          'TEST-A-GIT-04', 'GIT-T08-004', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
   on conflict (id) do nothing;$sql$,
-  'setup: created the two dedicated GIT test vehicles');
+  'setup: created the four dedicated GIT test vehicles');
 
 do $$ begin perform tap.login('a0000000-0000-4000-8000-000000000003'); end $$;
 
@@ -95,14 +105,16 @@ select tap.lives($sql$
          ('e8000000-0000-4000-8000-000000000010', 'LC', 'c0000000-0000-4000-8000-000000000001', 1000.00, 't08 git load value up'),
          ('e8000000-0000-4000-8000-000000000011', 'LC', 'c0000000-0000-4000-8000-000000000001', 1000.00, 't08 git delivery date later'),
          ('e8000000-0000-4000-8000-000000000012', 'LC', 'c0000000-0000-4000-8000-000000000001', 100000.00, 't08 git cover limit down'),
-         ('e8000000-0000-4000-8000-000000000013', 'LC', 'c0000000-0000-4000-8000-000000000001', 1000.00, 't08 git expiry earlier');
+         ('e8000000-0000-4000-8000-000000000013', 'LC', 'c0000000-0000-4000-8000-000000000001', 1000.00, 't08 git expiry earlier'),
+         ('e8000000-0000-4000-8000-000000000014', 'LC', 'c0000000-0000-4000-8000-000000000001', 600000.00, 't08 git named truck');
 
   insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
   values ('e9000000-0000-4000-8000-000000000008', 'e8000000-0000-4000-8000-000000000008', 1, 'b0000000-0000-4000-8000-000000000001', null, current_date + 10),
          ('e9000000-0000-4000-8000-000000000010', 'e8000000-0000-4000-8000-000000000010', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a1', current_date + 10),
          ('e9000000-0000-4000-8000-000000000011', 'e8000000-0000-4000-8000-000000000011', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a1', current_date + 10),
          ('e9000000-0000-4000-8000-000000000012', 'e8000000-0000-4000-8000-000000000012', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a1', current_date + 10),
-         ('e9000000-0000-4000-8000-000000000013', 'e8000000-0000-4000-8000-000000000013', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a2', current_date + 10);$sql$,
+         ('e9000000-0000-4000-8000-000000000013', 'e8000000-0000-4000-8000-000000000013', 1, 'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-0000000000a2', current_date + 10),
+         ('e9000000-0000-4000-8000-000000000014', 'e8000000-0000-4000-8000-000000000014', 1, 'b0000000-0000-4000-8000-000000000001', null, current_date + 10);$sql$,
   'setup: created the loads and the legs of the edit tests and of the override tests');
 
 -- ---------------------------------------------------------------------------
@@ -384,6 +396,55 @@ select tap.lives($sql$
      set load_value_zar = 600000.00
    where id = 'e8000000-0000-4000-8000-000000000008';$sql$,
   'the fresh override carries the raise of the cargo value to 600 000');
+
+-- ---------------------------------------------------------------------------
+-- 20b. WITH BINDING: THE OVERRIDE NAMES THE TRUCK THAT IT APPROVES
+--
+-- The PR1 behaviour is back: the management may let a BLOCKED truck
+-- assignment through with an override.  The grant has to NAME the truck that
+-- it approves - a grant of a leg without a truck covers no truck at all (the
+-- assert above) and a grant of one truck does not carry another one.
+--
+-- The leg of this part has NO truck and its load is worth 600 000 while the
+-- two trucks cover 500 000 - the ordinary rule refuses the assignment of
+-- both of them, so only the grant of the truck that it names may let it
+-- through.
+-- ---------------------------------------------------------------------------
+select tap.lives($sql$
+  insert into public.git_overrides (leg_id, reason, granted_vehicle_id)
+  values ('e9000000-0000-4000-8000-000000000014',
+          'Management approves the truck TEST-A-GIT-03 for this load only',
+          'f0000000-0000-4000-8000-0000000000a3');$sql$,
+  'management may name the truck of an override');
+
+select tap.is_count($sql$
+  select count(*) from public.git_overrides
+   where leg_id = 'e9000000-0000-4000-8000-000000000014'
+     and granted_vehicle_id = 'f0000000-0000-4000-8000-0000000000a3'
+     and granted_value_zar = 600000.00
+     and granted_delivery_date = current_date + 10;$sql$,
+  1,
+  'the override records the truck that it names, the value of the load and the day of the leg');
+
+select tap.lives($sql$
+  update public.legs
+     set vehicle_id = 'f0000000-0000-4000-8000-0000000000a3'
+   where id = 'e9000000-0000-4000-8000-000000000014';$sql$,
+  'a management override that names the truck lets the blocked assignment through');
+
+select tap.throws($sql$
+  update public.legs
+     set vehicle_id = 'f0000000-0000-4000-8000-0000000000a4'
+   where id = 'e9000000-0000-4000-8000-000000000014';$sql$,
+  'GIT: load value exceeds cover',
+  'the grant of one truck does not carry another truck');
+
+select tap.is_count($sql$
+  select count(*) from public.legs
+   where id = 'e9000000-0000-4000-8000-000000000014'
+     and vehicle_id = 'f0000000-0000-4000-8000-0000000000a3';$sql$,
+  1,
+  'the leg still stands on the truck of the grant');
 
 -- ---------------------------------------------------------------------------
 -- 21. the override is written to the audit trail

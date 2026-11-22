@@ -365,7 +365,9 @@ select tap.is_true($sql$
 -- STORED values - the write itself may be refused or may be ignored.
 --
 -- The rows of this section:
---   10000000-...-000000000071  the load of the tests of the creator
+--   10000000-...-000000000071  the load of the test of operations (R1-S1a)
+--   10000000-...-000000000072  the load of the test of management (R1-S1b)
+--   10000000-...-000000000073  the load of the test of the other roles (R1-S1c)
 -- ===========================================================================
 
 -- ---------------------------------------------------------------------------
@@ -423,21 +425,21 @@ select tap.is_true($sql$
     v_cby  uuid;
   begin
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000003',
-      'insert into public.loads (id, kind, customer_id, load_value_zar, notes) values (''10000000-0000-4000-8000-000000000071'', ''LC'', ''c0000000-0000-4000-8000-000000000001'', 1000.00, ''t12 r1 s1'')');
+      'insert into public.loads (id, kind, customer_id, load_value_zar, notes) values (''10000000-0000-4000-8000-000000000072'', ''LC'', ''c0000000-0000-4000-8000-000000000001'', 1000.00, ''t12 r1 s1'')');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the insert of the load) was refused: %', v_err;
     end if;
 
     select created_by, created_at into v_cby, v_cat0
-      from public.loads where id = '10000000-0000-4000-8000-000000000071';
+      from public.loads where id = '10000000-0000-4000-8000-000000000072';
 
     -- management dates the row in the past
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000004',
-      'update public.loads set created_at = ''2000-01-01 00:00:00+00'', notes = ''t12 r1 s1 notes'' where id = ''10000000-0000-4000-8000-000000000071''');
+      'update public.loads set created_at = ''2000-01-01 00:00:00+00'', notes = ''t12 r1 s1 notes'' where id = ''10000000-0000-4000-8000-000000000072''');
 
     select created_at into v_cat
-      from public.loads where id = '10000000-0000-4000-8000-000000000071';
+      from public.loads where id = '10000000-0000-4000-8000-000000000072';
 
     if v_cat is distinct from v_cat0 then
       raise exception 'FAILED: the creation time of the load was changed: %', v_cat;
@@ -468,14 +470,14 @@ select tap.is_true($sql$
     v_bad  text := '';
   begin
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000003',
-      'insert into public.loads (id, kind, customer_id, load_value_zar, notes) values (''10000000-0000-4000-8000-000000000071'', ''LC'', ''c0000000-0000-4000-8000-000000000001'', 1000.00, ''t12 r1 s1'')');
+      'insert into public.loads (id, kind, customer_id, load_value_zar, notes) values (''10000000-0000-4000-8000-000000000073'', ''LC'', ''c0000000-0000-4000-8000-000000000001'', 1000.00, ''t12 r1 s1'')');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the insert of the load) was refused: %', v_err;
     end if;
 
     select created_by, created_at into v_cby0, v_cat0
-      from public.loads where id = '10000000-0000-4000-8000-000000000071';
+      from public.loads where id = '10000000-0000-4000-8000-000000000073';
 
     for r in select * from (values
         ('finance',        'a0000000-0000-4000-8000-000000000001'::uuid),
@@ -484,10 +486,10 @@ select tap.is_true($sql$
       ) as v(role_name, uid)
     loop
       v_err := tap.r1_run(r.uid,
-        'update public.loads set created_by = ''a0000000-0000-4000-8000-000000000001'', created_at = ''2000-01-01 00:00:00+00'' where id = ''10000000-0000-4000-8000-000000000071''');
+        'update public.loads set created_by = ''a0000000-0000-4000-8000-000000000001'', created_at = ''2000-01-01 00:00:00+00'' where id = ''10000000-0000-4000-8000-000000000073''');
 
       select created_by, created_at into v_cby, v_cat
-        from public.loads where id = '10000000-0000-4000-8000-000000000071';
+        from public.loads where id = '10000000-0000-4000-8000-000000000073';
 
       if v_cby is distinct from v_cby0 or v_cat is distinct from v_cat0 then
         v_bad := v_bad || r.role_name
@@ -513,8 +515,10 @@ select tap.is_true($sql$
 -- may not be set back to `pending`.
 --
 -- The rows of this section:
---   d7000000-...-000000000011  the transporter of the test
---   d7000000-...-000000000012  the approval request that is consumed
+--   d7000000-...-000000000011  the transporter of R1-S2a
+--   d7000000-...-000000000012  the approval request that is consumed (R1-S2a)
+--   d7000000-...-000000000013  the transporter of R1-S2b
+--   d7000000-...-000000000014  the approval request of R1-S2b
 -- ===========================================================================
 
 -- ---------------------------------------------------------------------------
@@ -593,38 +597,38 @@ select tap.is_true($sql$
     v_dat0   timestamptz;
   begin
     insert into public.transporters (id, name)
-    values ('d7000000-0000-4000-8000-000000000011', 'R1 Transporter S2');
+    values ('d7000000-0000-4000-8000-000000000013', 'R1 Transporter S2');
 
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000004',
-      'insert into public.approval_requests (id, operation, target_id) values (''d7000000-0000-4000-8000-000000000012'', ''transporter_approval'', ''d7000000-0000-4000-8000-000000000011'')');
+      'insert into public.approval_requests (id, operation, target_id) values (''d7000000-0000-4000-8000-000000000014'', ''transporter_approval'', ''d7000000-0000-4000-8000-000000000013'')');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the raise of the request) was refused: %', v_err;
     end if;
 
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000005',
-      'update public.approval_requests set status = ''approved'' where id = ''d7000000-0000-4000-8000-000000000012''');
+      'update public.approval_requests set status = ''approved'' where id = ''d7000000-0000-4000-8000-000000000014''');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the decision of the request) was refused: %', v_err;
     end if;
 
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000005',
-      'update public.transporters set status = ''approved'' where id = ''d7000000-0000-4000-8000-000000000011''');
+      'update public.transporters set status = ''approved'' where id = ''d7000000-0000-4000-8000-000000000013''');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the approval of the transporter) was refused: %', v_err;
     end if;
 
     select decided_by, decided_at into v_dby0, v_dat0
-      from public.approval_requests where id = 'd7000000-0000-4000-8000-000000000012';
+      from public.approval_requests where id = 'd7000000-0000-4000-8000-000000000014';
 
     -- the attempt to reset the consumed request
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000005',
-      'update public.approval_requests set status = ''pending'' where id = ''d7000000-0000-4000-8000-000000000012''');
+      'update public.approval_requests set status = ''pending'' where id = ''d7000000-0000-4000-8000-000000000014''');
 
     select status, decided_by, decided_at into v_stat, v_dby, v_dat
-      from public.approval_requests where id = 'd7000000-0000-4000-8000-000000000012';
+      from public.approval_requests where id = 'd7000000-0000-4000-8000-000000000014';
 
     if v_stat is distinct from 'approved' then
       raise exception 'FAILED: the status of the consumed request is % now', v_stat;
@@ -668,9 +672,10 @@ select tap.is_true($sql$
 -- the owner (postgres) may call it, so the test calls it as postgres.
 --
 -- The rows of this section:
---   d7000000-...-000000000015  the transporter of the test
---   d7000000-...-000000000016  the request that is NOT approved
---   d7000000-...-000000000017  the request that is consumed already
+--   d7000000-...-000000000015  the transporter of R1-S5a
+--   d7000000-...-000000000016  the request that is NOT approved (R1-S5a)
+--   d7000000-...-000000000018  the transporter of R1-S5b
+--   d7000000-...-000000000017  the request that is consumed already (R1-S5b)
 -- ===========================================================================
 
 -- ---------------------------------------------------------------------------
@@ -735,10 +740,10 @@ select tap.is_true($sql$
     v_cat0 timestamptz;
   begin
     insert into public.transporters (id, name)
-    values ('d7000000-0000-4000-8000-000000000015', 'R1 Transporter S5');
+    values ('d7000000-0000-4000-8000-000000000018', 'R1 Transporter S5');
 
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000004',
-      'insert into public.approval_requests (id, operation, target_id) values (''d7000000-0000-4000-8000-000000000017'', ''transporter_approval'', ''d7000000-0000-4000-8000-000000000015'')');
+      'insert into public.approval_requests (id, operation, target_id) values (''d7000000-0000-4000-8000-000000000017'', ''transporter_approval'', ''d7000000-0000-4000-8000-000000000018'')');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the raise of the request) was refused: %', v_err;
@@ -752,7 +757,7 @@ select tap.is_true($sql$
     end if;
 
     v_err := tap.r1_run('a0000000-0000-4000-8000-000000000005',
-      'update public.transporters set status = ''approved'' where id = ''d7000000-0000-4000-8000-000000000015''');
+      'update public.transporters set status = ''approved'' where id = ''d7000000-0000-4000-8000-000000000018''');
 
     if v_err is not null then
       raise exception 'FAILED: the setup (the approval of the transporter) was refused: %', v_err;

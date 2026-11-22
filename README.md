@@ -25,10 +25,12 @@ never touch the schema `auth`, so they stay valid on a real Supabase project.
 in the files of PR1) and reversed the four assertions of `P2-03`: the item-3
 decision of PR2 is undone - a finished load (delivered or cancelled) is history
 and is not checked against the policy of today any more.  14 of the new
-assertions are RED against the head 911a9c3:
+assertions were RED against the head 911a9c3:
 `SUMMARY: planned=288 passed=274 failed=14` (see
 `docs/test-run-pr2-r1-before.txt`).  The fixes of the review round 1 land in
-`supabase/migrations/20261122090300_review_r1.sql`.
+`supabase/migrations/20261122090300_review_r1.sql` and the suite is green again:
+`SUMMARY: planned=288 passed=288 failed=0` (see
+`docs/test-run-pr2-r1-after.txt`).
 
 ## Layout
 
@@ -68,3 +70,54 @@ and exits non-zero unless `passed == planned` and `failed == 0`.
 There is no Docker and no Supabase CLI in this environment, so `supabase/local`
 imitates the part of Supabase that the rules depend on. The migrations must stay
 valid on a real Supabase project.
+
+## The grants of a new object (item 8)
+
+Item 8 of PR2 (`supabase/migrations/20261122090200_security_hardening.sql`) took the
+default privileges of `postgres` away for `PUBLIC`, `anon` and `authenticated`, and it
+took the GLOBAL default privileges away as well (a schema wide entry alone merges with
+the built in default of the object type, so only the global entry can take the PUBLIC
+EXECUTE of a new function away).
+
+**The consequence: every new object that `postgres` creates gets NO access at all.**
+There is no grant that somebody else has to revoke - the object simply has none:
+
+| new object | what it gets | what it needs |
+| --- | --- | --- |
+| function (RPC) | nothing - not even PUBLIC EXECUTE | `grant execute on function ... to authenticated;` (and to `anon` only if the endpoint really is public) |
+| function of the schema `private` (a trigger function, an RLS helper) | nothing | `grant execute on function ... to authenticated;` - and only if the application really has to call it. A trigger function needs no grant at all: it runs with the rights of the table owner. |
+| table / view | nothing | `grant select, insert, update, delete on ... to authenticated;` - the RLS of the table then decides which rows a role may see |
+| sequence | nothing | `grant usage, select on sequence ... to authenticated;` |
+| extension | the default privileges of the extension | `grant execute on function <the function of the extension> to authenticated;` for every function the application calls (`digest()` of `pgcrypto`, for example) |
+| pgTAP / test helper | nothing | the test toolkit grants the EXECUTE to itself - see the end of `tests/helpers.sql` and of every test file that adds a helper |
+
+An auth hook (a function of the schema `auth` that Supabase calls when a user signs
+in or signs up) needs the EXECUTE of the role that runs the hook:
+
+```sql
+grant execute on function public.my_auth_hook() to supabase_auth_admin;
+```
+
+Objects that are created by ANOTHER role are not affected: the default privileges of
+item 8 are the default privileges of `postgres` only. An object that `supabase_admin`
+creates keeps the PUBLIC EXECUTE of PostgreSQL - that is the scope of the change and
+it fits Supabase, where the migrations run as `postgres`.
+
+**After the deploy, with Herman's OK**, do a READ-ONLY check of the default privileges
+on the build project (nothing is changed by the check):
+
+```sql
+select n.nspname,
+       d.defaclobjtype,
+       pg_get_userbyid(d.defaclrole) as owner,
+       pg_get_userbyid(a.grantee)  as grantee,
+       a.privilege_type
+  from pg_default_acl d
+  join pg_namespace n on n.oid = d.defaclnamespace
+  left join lateral aclexplode(d.defaclacl) a on true
+ order by 1, 2, 3, 4;
+```
+
+The expectation on the build project: the entries of `postgres` only, with no
+`anon`, no `authenticated` and no `PUBLIC` (grantee `0`) - plus the entries of the
+Supabase roles themselves, which the local stub does not have.

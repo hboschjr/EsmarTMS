@@ -4,18 +4,32 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is at the step "tests first"**: the suite now has
-736 tests - the 288 tests of PR1 and PR2 and 448 new ones (the onboarding
-records, the Storage objects, the delivered lock and the carried-over fixes).
-The run against the schema of `main` is RED, as it has to be before the
-migrations of PR3 are built:
-`SUMMARY: planned=736 passed=460 failed=276` (see
-`docs/test-run-pr3-before.txt`).  The 276 failures are the new assertions of
-the features that do not exist yet, plus the five PR2 assertions that the
-delivered lock (D7) rewrites: `P2-03a`, `P2-03a2`, `R1-M1b`, `R1-M1b2` and
-`R1-M1c`.  Every other assertion of PR1 and PR2 still passes, and the
-positive controls of the new groups - the rules that already work - pass as
-well.
+**PR3 (the onboarding records) is built**: the suite has 737 tests - the 288
+tests of PR1 and PR2 and 449 new ones (the onboarding records, the Storage
+objects, the delivered lock and the carried-over fixes).  The migrations of
+PR3 are the four new files of `supabase/migrations/` (the records, the rules,
+the Storage objects and the delivered lock) and the run against them is green
+except for four assertions that contradict themselves or another rule:
+`SUMMARY: planned=737 passed=733 failed=4` (see
+`docs/test-run-pr3-after.txt`).
+
+The four red assertions:
+* `P3-01: public.loads carries no new column (decision D2)` - D2 says "no new
+  columns on loads (customer_reference / request details / commercial
+  requirements)", but the assertion compares the columns of `public.loads`
+  with an EXACT list, and D7 needs `public.loads.edit_reason` (the reason of
+  a management edit of a delivered load, `P3-06k`).  The two rules contradict
+  each other; the lock of D7 (Herman, 22 Nov 10:22 SAST) is implemented and
+  the assertion of D2 stays red.
+* `P3-03-21` and `P3-03-22` (the audit row of a checklist item) - the fixture
+  of the file writes a SECOND checklist item with the document type
+  'pod_photo' for the same customer, and `P3-01` requires the uniqueness of
+  (customer_id, document_type): the insert is refused by the uniqueness, so
+  the audit row can not be written.
+* `P3-04p` (the upload of a document confirms nothing) - the positive control
+  `P3-04l` of the same file confirms the payment schedule of the transporter
+  `e1000000-...-004` BEFORE, so the assertion finds a confirmed schedule that
+  the upload of the document did not cause.
 
 **The schema is in place and the suite of the review rounds 1, 2, 3 and 4 is green**:
 the suite has 288 tests.  The 226 tests of the rounds 1 to 4 all pass; the 47 new

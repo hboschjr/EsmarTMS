@@ -1288,3 +1288,84 @@ PGTZ=UTC bash scripts/test.sh:
 SUMMARY: planned=1058 passed=1058 failed=0
 RESULT: PASS
 ```
+
+## Review round 5 (Dennis, head 2d087d6)
+
+**Verdict of Dennis: FAIL on ONE must-fix (T2 - a truckless LEG can be closed on its own) and the should-fix S3 went to Max (the delivery of a load that was activated under an override that was later voided).**
+Both are fixed here. The fix lives in ONE new migration -
+`supabase/migrations/20261122101200_pr3_review_r5.sql` - and the tests live in ONE new file -
+`tests/25_pr3_review_r5.sql` (plus the staged upgrade in `tests/upgrade.sh`).
+
+### The must-fix T2 - a leg needs a truck and a cover to be delivered
+
+**The root cause:** `private.legs_guard()` re-checks the GIT of an **open** leg **only** when its truck, its date or
+its transporter changes (`101100:464-481`), so a **status-only** move of a leg to `delivered` ran **no** GIT check at
+all. The lock of the delivered leg then wrote an **EMPTY** snapshot for a leg without a truck (`100400:253-277`) and
+the fail-closed branch of `private.git_check_leg()` (`101100:324-333`) let a **draft** through anyway. A leg was
+therefore closed with no truck, no cover and no snapshot (Dennis, p3r4b).
+
+| Rule (the design of the owner: KISS) | The fix | The tests | Before -> after |
+|---|---|---|---|
+| **(a)** no leg may move into `delivered` while it has **no truck** - by every route: the direct UPDATE of the leg and the close of the load that cascades into its legs | `private.legs_delivered_lock()` raises `GIT: the leg has no truck` before it takes the snapshot | `P3R5-1a` .. `P3R5-1h` (the exact repro of Dennis as operations and as management), `P3R5-1i` .. `P3R5-1k` (the ML), `P3R5-1l` .. `P3R5-1n` (the truckless leg of an ACTIVE load), `P3R5-1o` .. `P3R5-1q` (the close of the load) | RED on `2d087d6` -> GREEN |
+| **(b)** the delivery of a leg always takes the **server owned cover snapshot** and **FAILS CLOSED** when that snapshot would be EMPTY (the truck row is gone or its policy, its cover or its expiry is NULL) | `private.legs_delivered_lock()` refuses the delivery with `GIT: the delivery of the leg ... needs the cover of its truck` | `P3R5-1y`, `P3R5-1z` (the truck without a policy) and the control `P3R5-1r`, `P3R5-1s` (a covered leg still takes the cover of its truck) | RED on `2d087d6` -> GREEN |
+| **(c)** a **cancel is NEVER blocked** - an untouched draft, a draft with truckless legs and an active load still cancel, and a leg that moves to `cancelled` keeps its empty snapshot (no goods moved) | no rule of the migration touches a cancel | `P3R5-1e` .. `P3R5-1g` (the cancel of the repro), `P3R5-1t` .. `P3R5-1x` (the three cancels), `P3R5-2r`, `P3R5-2s` (the cancel under a voided override) | GREEN on `2d087d6` -> GREEN (the controls) |
+
+### Max's scope - a voided override counts for nothing at the delivery
+
+**The root cause:** a close of a load or of a leg with an **unchanged** value does not re-run the GIT check, so a load
+that was **activated** under an override that was later **voided** (`101100`) could still be **delivered** over its
+cover (Dennis, S3, upgrade-from-r3-active).
+
+**The fix:** the move of a leg to `delivered` - directly or through the close of its load, from a draft or from an
+active load - runs the normal GIT check `private.git_check_leg(leg, load, the value of the load, the truck of the
+leg, the date of the leg)`. A value above the cover is refused unless a **fresh, valid (not voided, bound)** override
+covers it. A **cancel is not checked** and the edit of an **already delivered** leg keeps its own path and its own
+rules (the guard returns before this check for a leg that is already closed).
+
+| The case | The tests | Before -> after |
+|---|---|---|
+| an active load under an override that is then voided (the voiding is written as postgres, the triggers switched off - the simulation of the upgrade) may not be delivered, the load stays active | `P3R5-2d` .. `P3R5-2k` | RED on `2d087d6` -> GREEN |
+| a **fresh** grant lets the delivery through and the snapshot is taken | `P3R5-2l` .. `P3R5-2n` | RED on `2d087d6` -> GREEN |
+| a load over the cover with **no** override may not be delivered | `P3R5-2a` .. `P3R5-2c` | RED on `2d087d6` -> GREEN |
+| the plain cancel of an active load under a voided override works | `P3R5-2o` .. `P3R5-2s` | GREEN on `2d087d6` -> GREEN (the control) |
+| the **upgrade path**: the state of the round 3 (the nine migrations of PR1 and PR2 and the eleven migrations 100000-101000) with a round-3 named grant on an ACTIVE load over the cover, upgraded with `101100` and `101200` | `P3R5-U1` .. `P3R5-U8` in `tests/upgrade.sh` (the plan of the upgrade test is 32; a **second** scratch database is built and dropped by the script) | RED on `2d087d6` -> GREEN |
+
+### The should-fixes of the round 5
+
+| Should-fix | What was done | Why |
+|---|---|---|
+| **S1** - the comment of `tests/11:396-397` still said that a draft with no leg may be delivered | DONE - the comment now states that the leg count is checked on the way to `active` **and** on the way to `delivered` and that a load with no leg may **not** be delivered | the comment was stale since the review round 3 - **only** the comment changed, no assertion was touched |
+| **S2** - `P3R1-3a2` counts the rows that its own legacy fixture wrote, so it proves nothing | DONE - the assertion is **kept** and **renamed** honestly: "the FIXTURE of the legacy close wrote the delivered legs (a fixture check, not a rule)" | no assertion was dropped and no assertion was weakened - the rule is covered by `P3R1-3a` and by `P3-06e` |
+| **S3** - Max: should the delivery need a fresh grant after the voiding of the grant of the activation? | DONE - **yes**: the delivery of a leg runs the GIT check, so a voided override covers nothing at the delivery | the decision of Max, the way the owner wanted it |
+| **S4** - note only: a truckless draft can be raised and then plain-cancelled in two statements | ACCEPTED, no change - no leg was closed and no goods moved; the fix of T2 covers the case where a leg IS closed | a note only |
+| **Carried** - **S6** (the reads of Hermes, the history of the policy, the real Storage check after the merge) | CARRIED - unchanged | not in the scope of this round |
+
+### The migrations and the counts of the round 5
+
+The migrations of PR3 are now **13** (`100000` .. `101200`) - the new one is `20261122101200_pr3_review_r5.sql` and the
+committed files (`101000`, `101100`) are **NOT** edited. The plan of the suite is **1111** (the tests of the round 5
+added 45 assertions in `tests/25_pr3_review_r5.sql` and 8 checks in `tests/upgrade.sh`).
+
+**Before the fix** (the tests of `5022002` on the code of `2d087d6` - `docs/test-run-pr3-r5-before.txt`):
+
+```
+SUMMARY: planned=1111 passed=1087 failed=24
+RESULT: FAIL
+```
+
+**After the fix** (the same tests on the code of the fix commit - `docs/test-run-pr3-r5-after.txt`):
+
+```
+SUMMARY: planned=1111 passed=1111 failed=0
+RESULT: PASS
+```
+
+**The proof of the last code commit** (`git rev-parse HEAD && bash scripts/test.sh | tail -3` on the fix commit
+`53e950299f3097020ac7e57431d1c50d14a1a788` - the last code commit of this round; the commit of this description
+changes no code and no test):
+
+```
+53e950299f3097020ac7e57431d1c50d14a1a788
+SUMMARY: planned=1111 passed=1111 failed=0
+RESULT: PASS
+```

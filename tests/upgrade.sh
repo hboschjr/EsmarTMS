@@ -1,4 +1,4 @@
-# plan: 17
+# plan: 19
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -87,6 +87,12 @@ BLANK_ZWSP_ID='b0000000-0000-4000-8000-0000000000f5'
 BLANK_MIX_ID='b0000000-0000-4000-8000-0000000000f6'
 REAL_SCHEDULE_ID='b0000000-0000-4000-8000-0000000000f7'
 
+# the LEGACY row that was ALREADY CONFIRMED before the upgrade (the
+# should-fix S1 of the review round 3): a blank schedule that was confirmed
+# anyway.  The upgrade turns the blank into a MISSING schedule, so the
+# confirmation is CLEARED and the row is confirmable again.
+CONFIRMED_BLANK_ID='b0000000-0000-4000-8000-0000000000f9'
+
 # the rows of the fixture above that hold a BLANK (or a mixed blank) schedule
 BLANK_IDS="'${BLANK_EMPTY_ID}','${BLANK_SPACES_ID}','${BLANK_TAB_ID}','${BLANK_NBSP_ID}','${BLANK_ZWSP_ID}','${BLANK_MIX_ID}'"
 
@@ -94,6 +100,10 @@ BLANK_IDS="'${BLANK_EMPTY_ID}','${BLANK_SPACES_ID}','${BLANK_TAB_ID}','${BLANK_N
 # raised by the administration user, so the confirmer is somebody else
 FINANCE_REQUEST_ID='30000000-0000-4000-8000-0000000000f1'
 MANAGEMENT_REQUEST_ID='30000000-0000-4000-8000-0000000000f2'
+
+# the approval request of the confirmation of the legacy row that was ALREADY
+# confirmed before the upgrade (the should-fix S1)
+CONFIRMED_REQUEST_ID='30000000-0000-4000-8000-0000000000f3'
 
 # the fixture of the delivered load whose policy lapses BEFORE the delivery
 # date (the must-fix N3)
@@ -139,6 +149,8 @@ NAMES=(
   'finance confirms the payment schedule of a legacy blank row'
   'management confirms the payment schedule of a legacy blank row'
   'the value edit of a delivered load with an expired policy is refused'
+  'the confirmation of the legacy blank row that was already confirmed is cleared'
+  'the legacy blank row that was already confirmed is confirmable again'
 )
 
 # the number of the result lines this file prints
@@ -386,7 +398,9 @@ values ('${BLANK_EMPTY_ID}', 'Legacy Blank Empty', 'TR-B1',
        ('${BLANK_MIX_ID}', 'Legacy Blank Mixed', 'TR-B6',
         'Legacy Blank Mixed', 'draft', E'\t  ' || U&'\00a0' || '  '),
        ('${REAL_SCHEDULE_ID}', 'Legacy Real Schedule', 'TR-B7',
-        'Legacy Real Schedule', 'draft', 'Net 30')
+        'Legacy Real Schedule', 'draft', 'Net 30'),
+       ('${CONFIRMED_BLANK_ID}', 'Legacy Blank Confirmed', 'TR-B8',
+        'Legacy Blank Confirmed', 'draft', E'\t  ')
 on conflict (id) do nothing;
 
 -- the delivered load whose policy lapses BEFORE the delivery date (the
@@ -431,6 +445,18 @@ if ! "${PSQL[@]}" -d "$SCRATCH_DB" -c "$fixture_sql" >/dev/null 2>&1; then
   fail_all "the fixture of the upgrade path could not be written"
 fi
 
+# the LEGACY row that was ALREADY CONFIRMED before the upgrade (the
+# should-fix S1): the confirmation of a blank schedule is stored by the
+# superuser (the triggers of the transporters are switched off for that one
+# statement - the confirmation belongs to the server and no client may write
+# it)
+"${PSQL[@]}" -d "$SCRATCH_DB" -c "alter table public.transporters disable trigger user;
+update public.transporters
+   set payment_schedule_confirmed_by = '${FINANCE_ID}',
+       payment_schedule_confirmed_at = now()
+ where id = '${CONFIRMED_BLANK_ID}';
+alter table public.transporters enable trigger user;" >/dev/null 2>&1
+
 # the two approval requests of the confirmations (the must-fix N6) - they are
 # raised by the administration user, so the confirmer is somebody else
 if ! raise_request "$FINANCE_REQUEST_ID" "$BLANK_EMPTY_ID" "$ADMINISTRATION_ID"; then
@@ -439,6 +465,12 @@ fi
 
 if ! raise_request "$MANAGEMENT_REQUEST_ID" "$BLANK_SPACES_ID" "$ADMINISTRATION_ID"; then
   fail_all "the approval request of the confirmation of management could not be raised"
+fi
+
+# the approval request of the confirmation of the legacy row that was ALREADY
+# confirmed before the upgrade (the should-fix S1)
+if ! raise_request "$CONFIRMED_REQUEST_ID" "$CONFIRMED_BLANK_ID" "$ADMINISTRATION_ID"; then
+  fail_all "the approval request of the confirmation of the confirmed legacy row could not be raised"
 fi
 
 # the fixture really exists - the load and BOTH of its legs
@@ -846,6 +878,49 @@ else
     reason="$reason and the value of the load changed (${expired_value_before:-none} -> ${expired_value_after:-none})"
   fi
   result_not_ok 17 "$reason"
+fi
+
+# ---------------------------------------------------------------------------
+# 18 - 19 - the LEGACY blank row that was ALREADY CONFIRMED before the
+# upgrade (the should-fix S1 of the review round 3)
+#
+# The upgrade turns the blank schedule of that row into a MISSING one, so the
+# schedule CHANGED and the confirmation of the row is CLEARED: the
+# confirmation of a blank schedule was never a confirmation of a schedule.
+# The row is confirmable again: finance approves its own request, the
+# confirmation is stored and the request is consumed.
+# ---------------------------------------------------------------------------
+confirmed_cleared="$(query "select count(*) from public.transporters
+                               where id = '${CONFIRMED_BLANK_ID}'
+                                 and payment_schedule_confirmed_by is null
+                                 and payment_schedule_confirmed_at is null;")"
+if [ "$confirmed_cleared" = "1" ]; then
+  result_ok 18
+else
+  result_not_ok 18 "the confirmation of the legacy blank row that was already confirmed was not cleared (${confirmed_cleared:-0}/1)"
+fi
+
+confirm_schedule "$FINANCE_ID" "$CONFIRMED_REQUEST_ID" "$CONFIRMED_BLANK_ID"
+confirmed_status=$?
+confirmed_error="$(server_error "$RUN_OUTPUT")"
+confirmed_confirmation="$(query "select count(*) from public.transporters
+                                  where id = '${CONFIRMED_BLANK_ID}'
+                                    and payment_schedule_confirmed_by = '${FINANCE_ID}'
+                                    and payment_schedule_confirmed_at is not null;")"
+confirmed_consumed="$(query "select count(*) from public.approval_requests
+                              where id = '${CONFIRMED_REQUEST_ID}'
+                                and consumed_at is not null
+                                and consumed_by = '${FINANCE_ID}';")"
+
+if [ "$confirmed_status" -eq 0 ] && [ "$confirmed_confirmation" = "1" ] \
+   && [ "$confirmed_consumed" = "1" ]; then
+  result_ok 19
+else
+  reason="the confirmation of the confirmed legacy row is not stored (${confirmed_confirmation:-0}/1) and the request is not consumed (${confirmed_consumed:-0}/1)"
+  if [ "$confirmed_status" -ne 0 ]; then
+    reason="$reason: the confirmation was refused: ${confirmed_error:-no message of the server}"
+  fi
+  result_not_ok 19 "$reason"
 fi
 
 # ---------------------------------------------------------------------------

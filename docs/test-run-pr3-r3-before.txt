@@ -1091,13 +1091,13 @@ ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
 ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds
 ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)
 ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed
-ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)
+ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)
 ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
 ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)
 ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state
 ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state
 
--- running tests/upgrade.sh (planned 17)
+-- running tests/upgrade.sh (planned 19)
 ok - the PR3 migrations apply to the upgraded database
 ok - the backfill delivers the legs of the load that was delivered before PR3
 ok - the backfill takes the snapshot of the vehicle of the leg
@@ -1115,6 +1115,8 @@ ok - the real payment schedule of the legacy rows is unchanged
 ok - finance confirms the payment schedule of a legacy blank row
 ok - management confirms the payment schedule of a legacy blank row
 ok - the value edit of a delivered load with an expired policy is refused
+ok - the confirmation of the legacy blank row that was already confirmed is cleared
+ok - the legacy blank row that was already confirmed is confirmable again
 
-SUMMARY: planned=1007 passed=977 failed=30
+SUMMARY: planned=1009 passed=979 failed=30
 RESULT: FAIL

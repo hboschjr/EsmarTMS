@@ -586,8 +586,9 @@ pre-existing public bucket is private and the upgrade leaves the load and its le
 
 **Skipped in this round (with the reason)**
 
-* the scope of an override after a swap - Herman has to confirm whether an override of a leg carries a later
-  swap onto a truck without a policy;
+* ~~the scope of an override after a swap~~ - DONE in the review round 2: the override is bound to the truck, the
+  day and the amount it was granted for (the must-fix N2 below).  Herman's question is answered by the owner
+  design of the round 2.
 * Hermes reads the new customer columns (VAT, address, registration) - Herman has to confirm;
 * `git_policy_start` and the policy history - a later PR (a policy that started after the delivery date is
   accepted today, because there is no start date);
@@ -750,5 +751,144 @@ psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  c
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
 
 SUMMARY: planned=862 passed=862 failed=0
+RESULT: PASS
+```
+
+## Review round 2 (Dennis, head ebd19d8)
+
+**The verdict of Dennis**: FAIL with six must-fixes (N1, N2, N3, N4, N5, N6) - every one of them reproduced by
+him on his own scratch clusters.  The fixes are in ONE new migration,
+`supabase/migrations/20261122100700_pr3_review_r2.sql` - the migrations of PR3 are now **8** (100000, 100100,
+100200, 100300, 100400, 100500, 100600, 100700).
+
+**The commits of the round**
+
+| commit | what it is |
+|---|---|
+| `687a853` | the failing tests of the round 2 (the tests FIRST): `tests/22_pr3_review_r2.sql` (34 assertions), the races `P3R2-C4`/`P3R2-C5` in `tests/concurrency.sh` and the upgrade fixtures `P3R2-6x` in `tests/upgrade.sh` |
+| `4aaf605` | two assertions of the failing tests that proved nothing (P3R2-1f and P3R1-C3) |
+| `6bf2f2e` | the fixes of the must-fixes N1, N2, N3, N4 and N6 (the migration) and the two fixtures of the old tests that followed N1 |
+
+### The six must-fixes
+
+| # | the root cause (one line) | the fix | the tests | before -> after |
+|---|---|---|---|---|
+| **N1** | `private.legs_delivered_lock()` fires on the UPDATE and the DELETE ONLY: the INSERT path checked neither the status of the leg nor the three `git_snapshot_*` columns, so a leg could be born `delivered` (or `cancelled`) with a FORGED snapshot (99 999 999) that carried a raise of the value of the load | `private.legs_insert_guard()` - a BEFORE INSERT guard of the legs: a leg may not be born closed, an insert that carries one of the three snapshot columns is refused and the three are NULL on every insert (the snapshot is taken at the close and re-taken on a swap).  The refusal of a new leg on a CLOSED load is already there (`private.legs_no_new_leg()` of 100300) and it is kept | `P3R2-1a` .. `P3R2-1k` (11 assertions, `tests/22_pr3_review_r2.sql`) | 7 red -> green |
+| **N2** | an override was a PRESENCE FLAG and not a BINDING: `private.delivered_leg_git_check()` returned early when ANY row of `public.git_overrides` existed for the leg and the check of the closed load skipped the leg as well - one override (600k on a 500k-cover truck) carried a swap onto a truck without a policy, a raise to 50M and a move of the date by 400 days | a row of `public.git_overrides` records what it was GRANTED FOR - `granted_vehicle_id`, `granted_value_zar`, `granted_delivery_date` - set by the SERVER at the insert (the values of the client are overwritten) and FROZEN afterwards; the existing rows are backfilled at the upgrade.  ONE shared function `private.git_override_covers(p_leg_id, p_vehicle_id, p_value, p_delivery_date)` decides whether an override covers a leg for a truck, an amount and a day, and EVERY place that honours an override uses it (`private.git_check_leg`, `private.delivered_leg_git_check`, `private.loads_delivered_lock`) | `P3R2-2a` .. `P3R2-2q` (17 assertions) | 15 red -> green |
+| **N3** | `private.loads_delivered_lock()` kept its OWN copy of the GIT rule and compared only the cover of the snapshot: it never compared the EXPIRY of the snapshot with the delivery date of the leg (the backfill of the pre-PR3 data can leave such a snapshot) | ONE shared function `private.git_check_leg_cover(p_leg_id, p_delivery_date, p_value)` judges the cover of the snapshot (it is present, its expiry is not before the delivery date, the value is under the cover) and BOTH the leg path and the load path use it - the duplicate cover-only copy is GONE and a NULL snapshot fails closed | `P3R2-3a` .. `P3R2-3f` (6 assertions) + the upgrade fixture (a pre-PR3 delivered load whose policy expires before the delivery date) | 2 red + 1 red in the upgrade -> green |
+| **N4** | `private.compliance_document_guard()` read the transporter of the vehicle (or of the driver) WITHOUT a row lock: under READ COMMITTED a concurrent move and a concurrent insert of a document BOTH committed and the document landed on the OLD transporter | the guard takes a ROW LOCK on the vehicle (and on the driver) BEFORE it reads the transporter - `FOR SHARE` (it conflicts with the `FOR NO KEY UPDATE` of a move, so the move and the document are serialised); the move guard re-checks the documents AFTER its own row lock (every statement of a plpgsql function takes a fresh snapshot under READ COMMITTED) | `P3R2-C4` and `P3R2-C5` (`tests/concurrency.sh`, both race orders, the order is proven and never slept on) | 2 red -> green |
+| **N5** | the tests of the review round 1 asserted nothing: `P3R1-1` never set the flag `tms.delivering` and `P3R1-C3` ran the cover cut as the operations user (which has no vehicle UPDATE policy - 0 rows, the race never ran) | a fix of the TESTS (no migration): the flag is set in the same transaction as the edit, the cover cut runs as administration and the stored state is asserted.  The proof of red on the pre-fix code is in `docs/test-run-pr3-r2-n5-old-code.txt` (the scratch DBs of `c4d87cd`) | `P3R1-1` and `P3R1-C3` | green, with the proof of red on the old code |
+| **N6** | the migration 100600 normalises only the NEW writes and has NO backfill (and the upgrade test stopped at 100500): a legacy blank payment schedule (a tab, a no-break space) stayed blank after the upgrade and could not be confirmed any more | the ONE line backfill `update public.transporters set payment_schedule = null where payment_schedule is not null and private.visible_text(payment_schedule) = ''` - the SAME blank test as 100600.  An EXISTING CONFIRMATION on such a row is CLEARED by the rule of the guard of the transporters ("a changed payment schedule has to be confirmed again"): the confirmation of a blank schedule was never a confirmation of a schedule.  A row with a REAL schedule is not touched and keeps its confirmation | the upgrade fixtures `P3R2-6x` (`tests/upgrade.sh`: six legacy blank schedules, the confirmation by finance, the confirmation by management and the real schedule as the positive control) | 4 red -> green |
+
+### The rule of the amount of an override (N2) - the point that needs the re-review of Dennis
+
+The owner design of the round 2: *an override counts only while the truck of the leg is the truck of the grant,
+the delivery date of the leg is the delivery date of the grant and the value of the load is at most the value of
+the grant.*  The amount is bound the way it is bound because the pre-PR3 tests of the override (`P3-06p`,
+`P3R1-3e` and `P3R1-X15b`) assert that an override lets a CORRECTION of the value of a load through, and those
+three assertions stay green:
+
+* where the cargo was ALREADY above the cover of the leg at the grant - that is the case that the override is
+  about (a load that is worth more than the cover of the day) - the amount is capped at the granted amount: a
+  raise above it needs a fresh override (`P3R2-2h`, `P3R2-2l`);
+* where the cargo was within the cover at the grant, the override was granted for the TRUCK or for the DAY and
+  the amount of the load stays what the load says (`P3R2-2n`, `P3R2-2o` are the positive controls);
+* a leg without a cover of its own (no snapshot) carries no bound on the amount either: the override of that leg
+  is its only cover.
+
+A grant on a leg WITHOUT a truck covers the assignment of a truck (that is the override of the PR1 test "a
+management override lets the blocked assignment through"); a swap of a leg that HAS a truck is never covered by
+the override of the old truck (`P3R2-2f`, `P3R2-2p`).
+
+### The two fixtures of the old tests that followed N1
+
+No assertion was weakened, skipped or deleted.  Two SETUPS of the old tests created a leg that was born closed
+and the must-fix N1 refuses that:
+
+* `tests/11_pr2_should_fixes.sql`, `P2-11c`: the assertion of the PR2 round expected a leg to be born
+  `delivered` and `cancelled` - it now covers the two OPEN statuses (they are still accepted) and the REFUSAL
+  of the two closed ones (they are refused and they are not stored);
+* `tests/21_pr3_cancelled_lock.sql`: the fixture created the delivered leg of L7 as a leg that was born
+  `delivered` - the fixture now creates it OPEN and the SERVER closes it (the same path as the close of a load).
+
+### The should-fixes of the round 2
+
+**Done**
+
+| # | what | the result |
+|---|---|---|
+| S2 | the timestamp fallback of `P3R1-C1` (the `B_TS`/`A_TS` comparison) is dropped: "leg delivered + a new date" is a consistent serial outcome by construction | the outcomes 1-3 stay, without any clock comparison - the race is no longer flaky (`P3R1-C1` is green in four runs of the round 2, and the 40-round stress run of the round 1 is no longer needed) |
+| S3 | `P3R1-7d` asserted with an OR - it is split into one assertion per field | four assertions, one per field |
+| S4 | the RED run of the upgrade test showed only that the migration was missing | the upgrade fixture of the round 2 shows the OLD behaviour: the legacy blank schedules are still blank after the upgrade and the confirmation of finance and of management is refused (`P3R2-6x`, red before the fix) |
+
+**Skipped (with the reason)**
+
+| # | what | the reason |
+|---|---|---|
+| S1 | Hermes reads the new customer columns (VAT, address, registration) | business data - Herman's call, note only |
+| S5 | the policy history (`git_policy_start`) | accepted for a later PR (the snapshot is taken at the close) |
+| S6 | the real Supabase Storage checks (the owner of `storage.objects`, the effect of the REVOKEs on the real project, the policies of the platform, an upload, a read, an update and a delete per role) | after the merge, read only, with Herman's OK - the build project is test-only |
+
+The should-fix "the scope of an override after a swap" of the round 1 is **not** skipped any more: it is the
+must-fix N2 above.
+
+### The deadlock of P3R1-C1
+
+**Accepted by Dennis** (KISS, it fails closed): one side gets the deadlock error and its whole transaction rolls
+back, there is no partial state and no lock bypass, and retrying the loser succeeds.  There is no cheap
+consistent lock order inside the trigger design - the leg UPDATE locks the leg row before the BEFORE trigger can
+lock the load and the close locks the load and then the legs.  A real fix needs a controlled entry point that
+locks the load first.
+
+### The counts
+
+The suite has **907** assertions: the 739 of the old suite (one assertion more in `tests/11_pr2_should_fixes.sql`
+- the new `P2-03c2` - and `P2-11c` is still ONE assertion), the 87 of `tests/20_pr3_review_r1.sql`, the 22 of
+`tests/21_pr3_cancelled_lock.sql`, the 34 of `tests/22_pr3_review_r2.sql`, the 13 of `tests/upgrade.sh` and the 12
+races of `tests/concurrency.sh`.
+
+### Before and after (15r) of the round 2
+
+```
+before the fixes (the new tests against the code of ebd19d8):
+SUMMARY: planned=907 passed=875 failed=32
+RESULT: FAIL
+
+after the fixes:
+SUMMARY: planned=907 passed=907 failed=0
+RESULT: PASS
+```
+
+The full output of the after run is in `docs/test-run-pr3-r2-after.txt`.
+
+**The proof (15r), after the last code commit** (`6bf2f2e` - the description is a document, the code is that
+commit):
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+6bf2f2ef5dc5cb720e97fc467e7ab0f5c1d0eb55
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+
+SUMMARY: planned=907 passed=907 failed=0
+RESULT: PASS
+```
+
+**The extra runs of the round 2** (three full runs and one with the timezone of the runner forced to UTC - the
+dates of the GIT rules are the dates of Johannesburg, so a run in UTC has to be green as well):
+
+```
+SUMMARY: planned=907 passed=907 failed=0
+RESULT: PASS
+
+SUMMARY: planned=907 passed=907 failed=0
+RESULT: PASS
+
+SUMMARY: planned=907 passed=907 failed=0
+RESULT: PASS
+
+PGTZ=UTC bash scripts/test.sh:
+SUMMARY: planned=907 passed=907 failed=0
 RESULT: PASS
 ```

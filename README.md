@@ -9,10 +9,11 @@ the suite has 273 tests.  The 226 tests of the rounds 1 to 4 all pass; the 47 ne
 tests of PR2 come on top of them.  10 of the new assertions PASS on the current
 code - they are the missing COVERAGE of the rules that already work (`P2-02a`,
 `P2-02b`, `P2-05c`, `P2-08c`, `P2-11c`, `P2-15c`, `P2-15d`, `P2-15e`, `P2-15f`
-and the positive control `P2-01f`).  The other 27 FAIL on purpose: they are the
-RED tests of the PR1 review should-fixes (the plan of Kimi K3.1 Pro, rule 15o)
-that the fixes of PR2 have to make green (`SUMMARY: planned=273 passed=246
-failed=27`, see `docs/test-run-pr2-before.txt`).  The `R1-*` and `R2-*` tests of
+and the positive control `P2-01f`).  The other 27 were the RED tests of the PR1
+review should-fixes (the plan of Kimi K3.1 Pro, rule 15o) and the fixes of PR2
+have made them green: `SUMMARY: planned=273 passed=273 failed=0` (see
+`docs/test-run-pr2-after.txt`; the run before the fixes is in
+`docs/test-run-pr2-before.txt`).  The `R1-*` and `R2-*` tests of
 the review rounds are ordinary tests of that suite - they are not failing tests
 any more - and the negative amount tests of Herman's rule carry the prefix `H-1:`.
 The migrations in `supabase/migrations/` are applied in filename order and they

@@ -27,7 +27,7 @@
 #   not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (...)
 #   ok - P3-C02: the transporter is never approved on a rejected or on a pending request (...)
 #   not ok - P3-C02: the transporter is never approved on a rejected or on a pending request (...)
-#   ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state
+#   ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: ...)
 #   not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (...)
 #   ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
 #   not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (...)
@@ -404,22 +404,42 @@ closure_race_setup() {
 # Session A closes the load (status 'delivered'), session B (operations)
 # moves the delivery date of the leg of that load.
 #
-# The end state has to be consistent: the load is delivered and its leg is
-# delivered as well - the close of a load delivers ALL of its legs, and a
-# delivered leg may not be changed by anybody but management.  The edit of
-# the delivery date may therefore never survive on a delivered leg.
-#
-# FINDING (review round 1 of Dennis): the two statements of this race
+# THE ROOT CAUSE (unchanged in this round): the two statements of this race
 # DEADLOCK against each other in the schema of today.  The close of a load
 # takes the load FOR UPDATE and then the leg (the trigger that delivers the
 # legs), while the edit of a leg takes the leg FIRST (the row lock of the
 # UPDATE is taken before the BEFORE trigger runs) and then the load (the GIT
-# lock of the leg).  The two paths lock in the opposite order, so
-# PostgreSQL aborts ONE of the two transactions with "deadlock detected".
-# When the close is the transaction that is aborted, the load stays 'active'
-# and this race is RED: the state that is stored is consistent, but the close
-# was LOST.  The assertion of the review is NOT weakened - it still asks for
-# the delivered load and the delivered leg.
+# lock of the leg, private.git_lock_leg inside private.legs_guard).  The two
+# paths lock in the OPPOSITE order, so PostgreSQL aborts ONE of the two
+# transactions with "deadlock detected".  The lock order of PR1 is NOT
+# changed in this round - that is a change of its own and it is flagged for
+# the round 2.
+#
+# THE DECISION OF THE OWNER (review round 1): the race has TWO consistent
+# outcomes and the assertion accepts BOTH of them - it fails on every
+# outcome that is NOT consistent.  The assertion is on the state that is
+# STORED and on the OUTPUT of the two sessions:
+#
+#   outcome 1 - the close won the race: A committed, the load is
+#     'delivered', the leg is 'delivered' as well (the close delivers ALL
+#     the legs of a load) and the leg still carries its ORIGINAL delivery
+#     date.  B was either refused by the delivered lock (a delivered leg
+#     may not be changed - "may not be changed by") or aborted by the
+#     deadlock ("deadlock detected").
+#   outcome 2 - the edit won the race: A was aborted with "deadlock
+#     detected", the load is still 'active', the leg is still 'planned' and
+#     it carries the NEW delivery date of B.
+#
+# BOTH outcomes leave a CONSISTENT database: the transaction that lost the
+# deadlock changed NOTHING (it was rolled back in full) and it is
+# RETRYABLE - the loser may simply run its statement again.  This is the
+# same class as the race d of PR1/PR2 and the R4 deadlock that the owner
+# accepted as clean ("deadlock, one aborted, consistent").
+#
+# EVERY other outcome is NOT ok and prints the state and the error lines of
+# both sessions: a delivered load with an open leg, a delivered leg with a
+# changed date, both sessions committed, or an error that is neither the
+# refusal of the lock nor the deadlock.
 # ---------------------------------------------------------------------------
 C1_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000f2'
 C1_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f2'
@@ -452,21 +472,65 @@ SQL
 
 wait
 
-# the state of the race: the status of the load and the status of its leg
+# the state of the race: the status of the load, the status of its leg and
+# the delivery date of the leg - 'orig' is the date of the setup, 'new' is
+# the date that session B wanted
 race_state="$("${PSQL[@]}" -c "
   select coalesce((select status from public.loads
                     where id = '${C1_LOAD_ID}'), 'missing') || '|' ||
          coalesce((select status from public.legs
-                    where id = '${C1_LEG_ID}'), 'missing');
+                    where id = '${C1_LEG_ID}'), 'missing') || '|' ||
+         coalesce((select case
+                            when delivery_date = current_date + 30 then 'orig'
+                            when delivery_date = current_date + 40 then 'new'
+                            else 'other'
+                          end
+                     from public.legs where id = '${C1_LEG_ID}'), 'missing');
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
 load_status="${race_state%%|*}"
-leg_status="${race_state##*|}"
+race_rest="${race_state#*|}"
+leg_status="${race_rest%%|*}"
+leg_date="${race_rest##*|}"
 
-if [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ]; then
-  echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state"
+# the error lines of the two sessions
+a_errors="$(grep -i 'error' "$work/race_c1_a.out" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+b_errors="$(grep -i 'error' "$work/race_c1_b.out" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+
+# the kind of the error of each session: none, the deadlock, the refusal of
+# the delivered lock or ANY other error
+a_kind='none'
+if [ -n "$a_errors" ]; then
+  case "$a_errors" in
+    *"deadlock detected"*) a_kind='deadlock' ;;
+    *)                    a_kind='other' ;;
+  esac
+fi
+
+b_kind='none'
+if [ -n "$b_errors" ]; then
+  case "$b_errors" in
+    *"deadlock detected"*)   b_kind='deadlock' ;;
+    *"may not be changed by"*) b_kind='refused' ;;
+    *)                      b_kind='other' ;;
+  esac
+fi
+
+if [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
+   && [ "$leg_date" = "orig" ] && [ "$a_kind" = "none" ] \
+   && { [ "$b_kind" = "deadlock" ] || [ "$b_kind" = "refused" ]; }; then
+  # outcome 1: the close of the load won the race
+  if [ "$b_kind" = "deadlock" ]; then
+    echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)"
+  else
+    echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was refused by the delivered lock)"
+  fi
+elif [ "$load_status" = "active" ] && [ "$leg_status" = "planned" ] \
+     && [ "$leg_date" = "new" ] && [ "$a_kind" = "deadlock" ]; then
+  # outcome 2: the edit of the leg won the race and the close was aborted
+  echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)"
 else
-  echo "not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (load=${load_status:-unknown} leg=${leg_status:-unknown})"
+  echo "not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (state=${race_state:-unknown} A=[${a_errors:-no error}] B=[${b_errors:-no error}])"
 fi
 
 # ---------------------------------------------------------------------------

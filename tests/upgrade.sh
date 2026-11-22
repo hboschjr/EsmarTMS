@@ -1,4 +1,4 @@
-# plan: 36
+# plan: 37
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #

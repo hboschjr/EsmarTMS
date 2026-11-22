@@ -1403,13 +1403,13 @@ ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
 ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds
 ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)
 ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed
-ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)
+ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)
 ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state
 ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)
 ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state
 ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state
 
--- running tests/upgrade.sh (planned 36)
+-- running tests/upgrade.sh (planned 37)
 ok - the PR3 migrations apply to the upgraded database
 ok - the backfill delivers the legs of the load that was delivered before PR3
 ok - the backfill takes the snapshot of the vehicle of the leg
@@ -1448,5 +1448,5 @@ ok - the raise of a main-era load with a delivered truckless leg is refused afte
 ok - the blank policy number of a main-era truck is stored as missing after the upgrade,
 not ok - the filler policy number of a main-era truck is stored as missing after the upgrade (the filler policy number of the main-era truck is still stored as it was (0/1 stored as NULL))
 
-SUMMARY: planned=1316 passed=1298 failed=19
+SUMMARY: planned=1317 passed=1298 failed=19
 RESULT: FAIL

@@ -1,4 +1,4 @@
--- plan: 22
+-- plan: 23
 -- tests/21_pr3_cancelled_lock.sql
 --
 -- PR3 - ROUND 1 (Herman, 22 Nov 12:56 SAST): the CANCELLED LOCK and the
@@ -834,8 +834,11 @@ select tap.is_true($sql$
     v_err text;
     v_val numeric;
   begin
-    -- the override of THAT leg is the way through (a reason of ten visible
-    -- characters and a letter - the rule of the overrides)
+    -- ROUND 6 (Max, ONE final invariant): the override of THAT leg has NO
+    -- truck (the leg has none) and NO policy, so it NEVER matches: the raise
+    -- of a cancelled load is refused and the value of the load stays as it
+    -- was.  (The old rule of this assertion said the opposite - it used the
+    -- override of a truckless leg as the cover of a truckless leg.)
     perform tap.p3_try($s$
       insert into public.git_overrides (leg_id, reason, granted_value_zar)
       values ('20000000-0000-4000-8000-000000000906',
@@ -852,14 +855,40 @@ select tap.is_true($sql$
       from public.loads
      where id = '10000000-0000-4000-8000-000000000905';
 
-    if v_val is distinct from 2000.00 then
-      raise exception 'the raise with the override of that leg was not stored (the value is % now): %',
+    if v_val is distinct from 1000.00 then
+      raise exception 'the raise with an override that has no truck was stored (the value is % now): %',
         v_val, coalesce(v_err, 'no error');
+    end if;
+    if v_err is null or not tap.p3_refused(v_err) then
+      raise exception 'the raise with an override that has no truck was not refused: %',
+        coalesce(v_err, 'no error');
     end if;
   end $$;
 
   select true;$sql$,
-  'P3R1-X15b: the override of that leg lets the raise of a cancelled load through');
+  'P3R1-X15b: an override that has NO truck never matches - the raise of a cancelled load is refused');
+
+-- the POSITIVE CONTROL of the new rule on a COVERED leg (L1, the cancelled load
+-- 901 with the leg 901 that has the truck f0000000-...-901 of the cover
+-- 500 000): an override that MATCHES the leg approves the raise.
+do $$ begin perform tap.p3_try($s$
+  insert into public.git_overrides (leg_id, reason, granted_value_zar)
+  values ('20000000-0000-4000-8000-000000000901',
+          'The load was cancelled after the cargo value was agreed',
+          600000.00);$s$); end $$;
+
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004',
+  'update public.loads
+      set load_value_zar = 600000.00,
+          edit_reason = ''Corrected the cargo value after the cancellation''
+    where id = ''10000000-0000-4000-8000-000000000901'''); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '10000000-0000-4000-8000-000000000901'
+     and load_value_zar = 600000.00;$sql$,
+  1,
+  'P3R1-X15c: a raise of a cancelled load with a COVERED leg passes with a MATCHING override (the positive control of the new rule)');
 
 -- ===========================================================================
 -- P3R1-X16: a cancelled LEG may not be DELETED by anybody - the owner of the

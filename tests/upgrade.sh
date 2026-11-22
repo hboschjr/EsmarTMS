@@ -1369,10 +1369,11 @@ run_as_r5 "$OPERATIONS_ID" "update public.loads set status = 'delivered' where i
 r5_deliver_status=$?
 r5_deliver_error="$(server_error "$RUN_OUTPUT")"
 
-if [ "$r5_deliver_status" -ne 0 ]; then
+if [ "$r5_deliver_status" -ne 0 ] \
+   && printf '%s\n' "$r5_deliver_error" | grep -q 'GIT: load value exceeds cover'; then
   result_ok 26
 else
-  result_not_ok 26 "the delivery of the active load over the cover was NOT refused"
+  result_not_ok 26 "the delivery of the active load over the cover was NOT refused with the message of the cover (${r5_deliver_error:-no message of the server})"
 fi
 
 # ---------------------------------------------------------------------------

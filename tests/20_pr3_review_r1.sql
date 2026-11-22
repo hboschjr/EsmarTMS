@@ -1,4 +1,4 @@
--- plan: 91
+-- plan: 93
 -- tests/20_pr3_review_r1.sql
 --
 -- PR3 - REVIEW ROUND 1 (Dennis, head 77647925): the nine MUST-FIXES and the
@@ -360,19 +360,42 @@ select tap.is_count($sql$
   1,
   'P3R1-3d: the value of the load of item 3 is unchanged');
 
+-- ROUND 6 (Max, ONE final invariant): an override that has NO truck and NO
+-- policy NEVER matches.  The leg has no vehicle, so the grant has no vehicle
+-- either and there is no policy of any truck to approve: the raise is refused
+-- and the value of the load stays as it was.  (The old rule of this assertion
+-- said the opposite - it used the override of a truckless leg as the cover of
+-- a truckless leg.  That was the hole of the round 5.)
 do $$ begin perform tap.p3_try($sql$
   insert into public.git_overrides (leg_id, reason, granted_value_zar)
   values ('20000000-0000-4000-8000-000000000821',
           'A reason long enough for the override rule', 500000.00);$sql$); end $$;
-do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', 'update public.loads set load_value_zar = 500000.00, edit_reason = ''A reason long enough for the override rule'' where id = ''10000000-0000-4000-8000-000000000801'''); end $$;
 
+select tap.ok(tap.p3_refused(tap.p3_run('a0000000-0000-4000-8000-000000000004', 'update public.loads set load_value_zar = 500000.00, edit_reason = ''A reason long enough for the override rule'' where id = ''10000000-0000-4000-8000-000000000801''')), 'P3R1-3e: the raise with an override that has NO truck is refused (an override without a truck never matches)');
 
 select tap.is_count($sql$
   select count(*) from public.loads
    where id = '10000000-0000-4000-8000-000000000801'
-     and load_value_zar = 500000.00;$sql$,
+     and load_value_zar = 400000.00;$sql$,
   1,
-  'P3R1-3e: the same raise passes with the override of the leg');
+  'P3R1-3e2: the value of the load of item 3 is still 400000.00 after the refused raise');
+
+-- the POSITIVE CONTROL of the new rule on a COVERED leg (L2, the leg 822 with
+-- the truck f0000000-...-807 of the cover 500 000): an override that MATCHES
+-- the leg - the truck, the policy of that truck, the day and the amount -
+-- approves a raise that the snapshot alone does not.
+do $$ begin perform tap.p3_try($sql$
+  insert into public.git_overrides (leg_id, reason, granted_value_zar)
+  values ('20000000-0000-4000-8000-000000000822',
+          'A reason long enough for the override rule', 600000.00);$sql$); end $$;
+do $$ begin perform tap.p3_run('a0000000-0000-4000-8000-000000000004', 'update public.loads set load_value_zar = 600000.00, edit_reason = ''A reason long enough for the override rule'' where id = ''10000000-0000-4000-8000-000000000802'''); end $$;
+
+select tap.is_count($sql$
+  select count(*) from public.loads
+   where id = '10000000-0000-4000-8000-000000000802'
+     and load_value_zar = 600000.00;$sql$,
+  1,
+  'P3R1-3f: a raise above the cover of a covered leg passes with a MATCHING override (the positive control of the new rule)');
 
 -- ===========================================================================
 -- P3R1-4: the three `git_snapshot_*` columns belong to the server

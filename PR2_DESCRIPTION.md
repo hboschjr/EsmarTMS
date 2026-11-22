@@ -179,6 +179,128 @@ new migrations; item 2 is coverage-only because its guard already works.
   expected to PASS today - it is missing coverage, not a bug - and the test
   comment says so.
 
+## Root causes and fixes
+
+| # | Item | Root cause (one line) | Fix (file) | Test(s) | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Exclude invisible characters from override-reason length | the length constraint stripped the whitespace but COUNTED U+00AD, U+180E, U+200C, U+200D and U+2060 | `20261122090100_constraints_and_audit.sql` | `P2-01a`..`P2-01e` | fixed - the five characters are stripped as well, `P2-01f` (positive control) stayed green |
+| 2 | Cover clearing of approval consumption | NO BUG - a coverage gap: the guard of the approval requests already refuses the write | none - coverage only | `P2-02a`, `P2-02b` | passes as it did before (the documented red-first exception) |
+| 3 | Re-check GIT on delivered and cancelled loads | BOTH GIT re-check loops explicitly skipped a load whose status is `delivered` or `cancelled` | `20261122090000_workflow_guards.sql` (`private.loads_guard`, `private.vehicles_guard`) | `P2-03a`..`P2-03d` | fixed - the loops run for every load, the locks are unchanged |
+| 4 | Clear stale approval decisions on reset | there was NO pending-reset branch, so a status-only reset kept the `decided_by` / `decided_at` of the state that is gone | `20261122090000_workflow_guards.sql` (`private.approval_requests_guard`) | `P2-04` | fixed - the reset clears both fields, the client-write refusal and the decider checks stay |
+| 5 | Prevent delivery with zero legs | the leg count was validated on the way to `active` only | `20261122090000_workflow_guards.sql` (`private.loads_guard`) | `P2-05a`, `P2-05b` | fixed - `P2-05c` (delivery WITH a leg) stayed green |
+| 6 | Make Operations' unlock attempt raise | the RLS `USING` clause hid the locked row before the row trigger could raise, so the UPDATE changed zero rows and raised NOTHING | `20261122090000_workflow_guards.sql` (the policy `leg_financials_update` is replaced, `private.leg_financials_guard` refuses a locked row) | `P2-06` | fixed - the own rows of Operations pass the `USING` clause, the `WITH CHECK` clause stays restrictive |
+| 7 | Use Johannesburg's date for GIT expiry | the expiry was compared with `current_date`, which follows the TIME ZONE of the session (UTC on Supabase) | `20261122090000_workflow_guards.sql` (`private.git_check_leg`) | `P2-07` | fixed - `(now() at time zone 'Africa/Johannesburg')::date` |
+| 8 | Deny future default table/function grants | the default privileges left `authenticated` on the tables of the schema public and the schema private had NO default privilege at all, so a new function kept the PUBLIC EXECUTE | `20261122090200_security_hardening.sql` | `P2-08a`..`P2-08d` | fixed - see the note on the global default privileges below |
+| 9 | Server-stamp creator and creation time | `created_by` / `created_at` were filled in by the DEFAULT of the column, and a default fires only when the client leaves the value out | `20261122090000_workflow_guards.sql` (`private.loads_guard`, the new `private.git_overrides_guard`) | `P2-09a`, `P2-09b` | fixed - `auth.uid()` / `now()`, the fixture creators stay when no user is logged in |
+| 10 | Block audit-log truncation | the append-only trigger covered UPDATE and DELETE only | `20261122090100_constraints_and_audit.sql` | `P2-10` | fixed - a BEFORE TRUNCATE statement trigger uses the same function |
+| 11 | Constrain leg statuses | `legs.status` was unrestricted text apart from its default | `20261122090100_constraints_and_audit.sql` | `P2-11a`, `P2-11b` | fixed - `P2-11c` (the four approved statuses) stayed green |
+| 12 | Remove unrealistic anon membership from tests | the LOCAL stub granted `anon` to `authenticated`, so every privilege of anon was a privilege of authenticated | `supabase/local/00_supabase_stub.sql` (no migration) | `P2-12` | fixed - the membership is revoked (guarded and idempotent, the cluster roles survive between two runs) |
+| 13 | Make the margin view security-invoker | the view used the default owner-security behaviour of PostgreSQL | `20261122090200_security_hardening.sql` | `P2-13` | fixed - `security_invoker = true` HELD, no fallback needed (see below) |
+| 14 | Pin the append-only function's search path | `private.audit_log_append_only()` had no `set search_path = ''` | `20261122090100_constraints_and_audit.sql` | `P2-14` | fixed - the function names no relation, so the empty search path costs it nothing |
+| 15 | Enable RLS on private mutable tables | the two mutable tables of the schema private relied on the grants of the schema alone | `20261122090200_security_hardening.sql` | `P2-15a`..`P2-15f` | fixed - see below |
+
+### Item 13 - the margin view
+
+`security_invoker = true` **held**: `alter view public.leg_margins set (security_invoker = true)`
+took, and every margin assertion of `tests/03_money.sql` passes unchanged after the
+change - finance and management still see the margin of the rows they may see
+(`17500.00` for the mixed USD/ZAR leg), and operations, administration and hermes
+still get **0 rows** out of `public.leg_margins`.  The definer view with the
+explanatory `comment on view` was therefore **not** needed.
+
+### Item 15 - the RLS of the private tables
+
+The row level security is enabled on `private.loadcon_counters` and
+`private.approval_consumption_writes` and there is **no policy** on either of
+them (`P2-15c` / `P2-15d`).  The definer functions still work: `P2-15e` (the
+loadcon is still issued and the counter of the month is still updated) and
+`P2-15f` (the consumption of an approval request still works and its marker is
+still cleaned up) are green.  The reason is that the RLS is enabled **without
+FORCE** and both tables stay owned by the migration owner (postgres), and the
+owner bypasses the row level security - `private.loadcon_assign()` and
+`private.consume_approval_request()` are SECURITY DEFINER functions owned by
+postgres, so they reach the tables.  An application role reaches nothing: there
+is no policy at all, and the schema private has no grants for the application
+roles.
+
+### Item 8 - the default privileges of PostgreSQL
+
+The plan says "revokes for tables and functions in both schemas from all three
+grantees".  That alone does **not** remove the PUBLIC EXECUTE of a new function
+in PostgreSQL 17: a schema wide default privilege MERGES with the built in
+default of the object type, and only a **global** entry replaces it.  The
+migration therefore revokes the global default privileges as well as the ones of
+both schemas.  The global entry takes the PUBLIC EXECUTE away from every new
+function - and that includes the functions of the test toolkit of this
+repository, which live in the schema `tap` and which the roles of the
+application call.  The migration therefore creates the schema `tap` (it is EMPTY
+in a deployed project) and gives that schema its own default privileges, so that
+the toolkit keeps working.
+
+## Test runs
+
+Before the fixes (`docs/test-run-pr2-before.txt`):
+
+```
+SUMMARY: planned=273 passed=246 failed=27
+RESULT: FAIL
+```
+
+After the fixes (`docs/test-run-pr2-after.txt`):
+
+```
+SUMMARY: planned=273 passed=273 failed=0
+RESULT: PASS
+```
+
+Stability: the suite was run three more times after the fixes (the output of the
+two extra runs was not saved).  Every run ended with
+`SUMMARY: planned=273 passed=273 failed=0` / `RESULT: PASS`.
+
+Time zone of the psql client: the suite was run with `PGTZ` unset, with
+`PGTZ=UTC` and with `PGTZ=Africa/Johannesburg`.  Every run ended with
+`SUMMARY: planned=273 passed=273 failed=0` / `RESULT: PASS`.
+
+Proof of rule 15r, at the head of the last code commit
+(`ae93a2df2fd9295d1e75010b64457361b5a83934`) - the command and its real output:
+
+```
+$ git rev-parse HEAD && bash scripts/test.sh | tail -3
+ae93a2df2fd9295d1e75010b64457361b5a83934
+psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
+psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
+
+SUMMARY: planned=273 passed=273 failed=0
+RESULT: PASS
+```
+
+(The three NOTICEs are the `drop ... if exists` of the idempotent migrations -
+the runner applies the migrations to a fresh database, so there is nothing to
+drop.)
+
+## Deployment note
+
+The new migrations are applied to the Supabase build project **only after the
+merge** - this PR does NOT deploy anything.  The five applied migrations are
+untouched; the three new files sort after `20261121090400_grants.sql`:
+
+| file | items |
+| --- | --- |
+| `supabase/migrations/20261122090000_workflow_guards.sql` | 3, 4, 5, 6, 7, 9 |
+| `supabase/migrations/20261122090100_constraints_and_audit.sql` | 1, 10, 11, 14 |
+| `supabase/migrations/20261122090200_security_hardening.sql` | 8, 13, 15 |
+
+Item 12 is the LOCAL stub only (`supabase/local/00_supabase_stub.sql`) - it is
+never deployed.
+
+Two things to know before the migrations run on the build project:
+
+1. `20261122090100_constraints_and_audit.sql` adds the CHECK of the leg
+   statuses - the rows that carry another status have to be fixed first.
+2. `20261122090200_security_hardening.sql` creates the EMPTY schema `tap` (see
+   the note of item 8 above).
+
 ## Out of scope
 
 - **Hermes base-table reads -> PR6.**  Nothing of the hermes access matrix
@@ -191,19 +313,16 @@ new migrations; item 2 is coverage-only because its guard already works.
 
 ## Status
 
-Tests first committed, fixes next.
+**The fixes are in and the suite is green**: `SUMMARY: planned=273 passed=273
+failed=0` (`docs/test-run-pr2-after.txt`).
 
-This PR contains **only the tests** - no change under `supabase/` at all.  The
-suite grew from 226 to 273 tests: the 226 old tests all pass and 27 of the 47
-new `P2-*` assertions fail on purpose - they are the RED tests of the 15 items
-above.  The other 10 new assertions pass today; they are the missing coverage
-of the rules that already work (`P2-01f`, `P2-02a`, `P2-02b`, `P2-05c`,
-`P2-08c`, `P2-11c`, `P2-15c`, `P2-15d`, `P2-15e`, `P2-15f`).
-
-The fixes come next, in three new migrations
-(`20261122090000_workflow_guards.sql`, `20261122090100_constraints_and_audit.sql`,
-`20261122090200_security_hardening.sql`) plus the one-line change of the local
-stub for item 12.  The five applied migrations stay untouched.
+This PR carries the 47 new `P2-*` assertions of the tests commit **and** the
+fixes of the 15 items: three new migrations (the five applied migrations stay
+untouched) plus the one line of the local stub for item 12.  All 27 assertions
+that failed on purpose before are green; the 10 assertions that were the
+missing coverage of the rules that already work (`P2-01f`, `P2-02a`, `P2-02b`,
+`P2-05c`, `P2-08c`, `P2-11c`, `P2-15c`, `P2-15d`, `P2-15e`, `P2-15f`) stayed
+green.
 
 Before run (`docs/test-run-pr2-before.txt`):
 
@@ -211,3 +330,11 @@ Before run (`docs/test-run-pr2-before.txt`):
 SUMMARY: planned=273 passed=246 failed=27
 RESULT: FAIL
 ```
+
+After run (`docs/test-run-pr2-after.txt`):
+
+```
+SUMMARY: planned=273 passed=273 failed=0
+RESULT: PASS
+```
+

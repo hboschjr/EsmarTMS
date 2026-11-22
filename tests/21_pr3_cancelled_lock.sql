@@ -149,9 +149,6 @@ begin
            ('20000000-0000-4000-8000-000000000907', '10000000-0000-4000-8000-000000000906', 1,
             'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000901',
             current_date + 10, 'planned'),
-           ('20000000-0000-4000-8000-000000000908', '10000000-0000-4000-8000-000000000907', 1,
-            'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000901',
-            current_date + 10, 'delivered'),
            ('20000000-0000-4000-8000-000000000909', '10000000-0000-4000-8000-000000000907', 2,
             'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000901',
             current_date + 11, 'planned'),
@@ -159,6 +156,22 @@ begin
             'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000901',
             current_date + 10, 'planned')
     on conflict (id) do nothing;$s$);
+
+  -- the DELIVERED leg of L7
+  --
+  -- REVIEW ROUND 2 (must-fix N1): a leg may not be BORN closed - the status
+  -- of a leg belongs to the server on the INSERT.  The fixture creates the
+  -- leg OPEN and the SERVER closes it (the same path as the close of a
+  -- load: the status changes and the server takes the snapshot).
+  perform tap.p3_try($s$
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+    values ('20000000-0000-4000-8000-000000000908', '10000000-0000-4000-8000-000000000907', 1,
+            'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000901',
+            current_date + 10, 'planned');$s$);
+
+  perform tap.p3_try($s$
+    update public.legs set status = 'delivered'
+     where id = '20000000-0000-4000-8000-000000000908';$s$);
 
   -- the DELIVERED load (L6) and the delivered leg of L7
   perform tap.p3_try($s$

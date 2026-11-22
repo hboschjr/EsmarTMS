@@ -953,28 +953,67 @@ select tap.throws($sql$
 -- ---------------------------------------------------------------------------
 -- P2-11c: every approved status is accepted
 --
---          This one PASSES today: it is the coverage of the rule that the fix
---          has to keep (the fix may not refuse one of the four statuses).
+--          REVIEW ROUND 2 (must-fix N1 of Dennis): the status of a leg
+--          belongs to the SERVER on the INSERT as well - a leg may not be
+--          BORN 'delivered' or 'cancelled' (an application client may never
+--          write the closed statuses of a leg, and the snapshot is taken by
+--          the server at the close).  The two OPEN statuses are still
+--          accepted and the two CLOSED ones are refused and are NOT stored -
+--          the coverage of that refusal is P3R2-1a and P3R2-1c of the review
+--          round 2.
 -- ---------------------------------------------------------------------------
-select tap.is_count($sql$
-  insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
-  values ('20000000-0000-4000-8000-000000000103', '10000000-0000-4000-8000-000000000101', 3,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'planned'),
-         ('20000000-0000-4000-8000-000000000104', '10000000-0000-4000-8000-000000000101', 4,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'active'),
-         ('20000000-0000-4000-8000-000000000105', '10000000-0000-4000-8000-000000000101', 5,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'delivered'),
-         ('20000000-0000-4000-8000-000000000106', '10000000-0000-4000-8000-000000000101', 6,
-          'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'cancelled');
+select tap.throws($sql$
+  do $$
+  declare
+    v_err text;
+    v_n   bigint;
+  begin
+    -- the two OPEN statuses are accepted
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+    values ('20000000-0000-4000-8000-000000000103', '10000000-0000-4000-8000-000000000101', 3,
+            'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'planned'),
+           ('20000000-0000-4000-8000-000000000104', '10000000-0000-4000-8000-000000000101', 4,
+            'b0000000-0000-4000-8000-000000000001', null, current_date + 10, 'active');
 
-  select count(*)
-    from public.legs
-   where id in ('20000000-0000-4000-8000-000000000103',
-                '20000000-0000-4000-8000-000000000104',
-                '20000000-0000-4000-8000-000000000105',
-                '20000000-0000-4000-8000-000000000106');$sql$,
-  4,
-  'P2-11c: every approved leg status is accepted (planned, active, delivered, cancelled)');
+    select count(*) into v_n
+      from public.legs
+     where id in ('20000000-0000-4000-8000-000000000103',
+                  '20000000-0000-4000-8000-000000000104');
+    if v_n <> 2 then
+      raise exception 'FAILED: the two OPEN leg statuses were not accepted (% rows)', v_n;
+    end if;
+
+    -- a leg may not be BORN delivered
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
+      'insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+       values (''20000000-0000-4000-8000-000000000105'', ''10000000-0000-4000-8000-000000000101'', 5,
+               ''b0000000-0000-4000-8000-000000000001'', null, current_date + 10, ''delivered'')');
+    if v_err is null then
+      raise exception 'FAILED: a leg was born delivered without an error';
+    end if;
+
+    -- a leg may not be BORN cancelled
+    v_err := tap.p2_run('a0000000-0000-4000-8000-000000000003',
+      'insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status)
+       values (''20000000-0000-4000-8000-000000000106'', ''10000000-0000-4000-8000-000000000101'', 6,
+               ''b0000000-0000-4000-8000-000000000001'', null, current_date + 10, ''cancelled'')');
+    if v_err is null then
+      raise exception 'FAILED: a leg was born cancelled without an error';
+    end if;
+
+    -- and neither of them is stored
+    select count(*) into v_n
+      from public.legs
+     where id in ('20000000-0000-4000-8000-000000000105',
+                   '20000000-0000-4000-8000-000000000106');
+    if v_n <> 0 then
+      raise exception 'FAILED: % leg(s) were born closed', v_n;
+    end if;
+
+    raise exception 'refused: %', v_err;
+  end $$;$sql$,
+  'refused',
+  'P2-11c: the two OPEN leg statuses are accepted and a leg may not be BORN closed (N1)');
 
 -- ===========================================================================
 -- P2-13: the margin view runs with the rights of the caller

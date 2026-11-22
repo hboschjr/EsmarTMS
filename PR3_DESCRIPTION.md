@@ -310,7 +310,7 @@ Not in this PR, on purpose:
 | 4 | Trucks (`transporter_vehicles`) | the vehicle had no `git_contingent_expiry` and no server stamp, and the registration was not unique inside the transporter (D4) | `20261122100000_onboarding_records.sql` (the column, the unique index) | P3-01, P3-02 | green |
 | 5 | Drivers | `public.transporter_drivers` did not exist, so a transporter had no driver and the licence of a driver was not unique | `20261122100000_onboarding_records.sql` (the table, the partial unique index) | P3-01, P3-02, P3-03-09, P3-03-13 | green |
 | 6 | Compliance documents | `public.compliance_documents` did not exist: the object in the bucket had no evidence in the database, the vehicle of another transporter could be named and the ownership fields of a document could be moved | `20261122100000_onboarding_records.sql` (the table, the FKs, the check of the path), `20261122100100_onboarding_rules.sql` (the guard of the integrity, the guard of the ownership) | P3-01, P3-02, P3-03-15..18, P3-03-25..30 | green |
-| 7 | Payment schedules + approvals | a payment schedule that holds nothing but whitespace could be confirmed - there was nothing to approve | `20261122100100_onboarding_rules.sql` (`private.transporters_payment_schedule_guard()`) | P3-04n, R1-2, R1-S3b/c, R3-7/9 | green |
+| 7 | Payment schedules + approvals | a payment schedule that holds nothing but whitespace could be confirmed - there was nothing to approve | `20261122100100_onboarding_rules.sql` (`private.transporters_payment_schedule_guard()`), `20261122100600_blank_schedule_null.sql` (**the decision of 22 Nov 13:03 SAST reverses the rule of the plan**: a blank schedule is not an error - the server stores it as MISSING (NULL) and it confirms like any other) | P3-04n, R1-2, R1-S3b/c, R3-7/9, P3R1-9 | green |
 | 8 | Storage | there was no bucket, no policy on `storage.objects` and the platform handed the storage tables to `anon` and to `authenticated` with EVERY privilege | `20261122100200_onboarding_storage.sql` (the bucket, the policies, the removal of the privileges, and the immutability for the APPLICATION through the GRANTS and the POLICIES - NO UPDATE grant, NO DELETE grant, NO UPDATE policy, NO DELETE policy and **NO trigger on `storage.objects`**, see the owner review) | P3-05a..at | green |
 | 9 | The leg lock (D7) | a leg whose status is `delivered` could be updated, deleted and reopened by every role, the owner of the table included | `20261122100300_delivered_lock.sql` (`private.legs_delivered_lock()`, `private.legs_no_new_leg()`) | P3-06a..d, P3-06j | green |
 | 10 | The close of a load | closing a load did not deliver its legs and did not snapshot the GIT data of the vehicle of the legs | `20261122100300_delivered_lock.sql` (`private.loads_close_legs()`, the flag `tms.delivering`) | P3-06e, P3-06f | green |
@@ -396,8 +396,15 @@ consecutive runs of the suite of 800 assertions, every one of them `planned=800 
 Stability of the run after the decisions of Herman of 22 Nov 12:56 SAST (the cancelled lock and the missing
 payment schedule): the run before the migration of the cancelled lock is RED on purpose -
 `planned=823 passed=805 failed=18` (`docs/test-run-pr3-r1-cancelled-before.txt`) - and after the migration the
-suite is GREEN: `planned=826 passed=826 failed=0` (`docs/test-run-pr3-r1-after.txt`), in five consecutive runs
-(four of them with the default time zone and one with `PGTZ=UTC`).
+suite is GREEN: `planned=826 passed=826 failed=0`, in five consecutive runs (four of them with the default time
+zone and one with `PGTZ=UTC`).  That run is in the HISTORY of the repository - the file
+`docs/test-run-pr3-r1-after.txt` holds the run of the latest round.
+
+Stability of the run after the decision of Dennis and Herman of 22 Nov 13:03 SAST (a BLANK payment schedule is a
+MISSING one): the run before the migration is RED on purpose - `planned=862 passed=825 failed=37`
+(`docs/test-run-pr3-r1-blank-before.txt`, the 37 red assertions are the blank payment schedule) - and after the
+migration the suite is GREEN: `planned=862 passed=862 failed=0` (`docs/test-run-pr3-r1-after.txt`), in five
+consecutive runs (four of them with the default time zone and one with `PGTZ=UTC`).
 
 The upgrade path (a fresh database, the local stub, the storage stub, the nine migrations of PR1/PR2, the seed
 and then ONLY the new migrations with `ON_ERROR_STOP=1`):
@@ -440,15 +447,19 @@ RESULT: PASS
 
 ## Status
 
-**The migrations are built and pushed.** The six new migrations of PR3 are in `supabase/migrations/`:
+**The migrations are built and pushed.** The seven new migrations of PR3 are in `supabase/migrations/`:
 `20261122100000_onboarding_records.sql`, `20261122100100_onboarding_rules.sql`, `20261122100200_onboarding_storage.sql`,
-`20261122100300_delivered_lock.sql`, `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis) and
-`20261122100500_cancelled_lock.sql` (the decisions of Herman of 22 Nov 12:56 SAST).
-The suite is GREEN: `planned=826 passed=826 failed=0` (see `## Test runs` and the review round 1 section) - and
+`20261122100300_delivered_lock.sql`, `20261122100400_pr3_review_r1.sql` (the review round 1 of Dennis),
+`20261122100500_cancelled_lock.sql` (the decisions of Herman of 22 Nov 12:56 SAST) and
+`20261122100600_blank_schedule_null.sql` (the decision of Dennis and Herman of 22 Nov 13:03 SAST: a blank
+payment schedule is a MISSING one).
+The suite is GREEN: `planned=862 passed=862 failed=0` (see `## Test runs` and the review round 1 section) - and
 it is GREEN in the consecutive runs of the round 1 and of the decisions of Herman.  The closure race `P3R1-C1` is CLOSED for this round by a DECISION of the
 owner: the deadlock it finds is the same clean class as the race d of PR1/PR2 and the R4 deadlock ("deadlock, one
-aborted, consistent"), the assertion accepts BOTH of its consistent outcomes and the loser of the deadlock changed
-nothing - it is retryable.  The lock order of PR1 is NOT changed in this round; that is flagged for the round 2.
+aborted, consistent"), the assertion accepts ALL of its consistent outcomes (the two of the deadlock and the third
+one: the edit of operations was committed BEFORE the close of the load started - a legitimate serial order and not
+a bug) and the loser of the deadlock changed nothing - it is retryable.  The lock order of PR1 is NOT changed in
+this round; that is flagged for the round 2.
 
 **The migrations are applied to the Supabase build project only after the merge and the check of Dennis on
 `main`** - not before.  The Storage rules of PR3 can not be proved locally: the local stub imitates the tables,
@@ -472,6 +483,8 @@ green.  It is NOT merged - the merge is the decision of Dennis and Herman.
 | `c4d87cd` | the failing tests of the round: the nine must-fixes, the should-fixes S1, S2, S3 and S5, the three closure races and the upgrade test (the run against the old schema is RED: `planned=800 passed=755 failed=45`) |
 | `c36e755` | the fixes: the new migration, the README and the run against the fixes (`planned=800 passed=800 failed=0`) |
 | `c505955` | the decision of the owner on the closure race `P3R1-C1`: the assertion accepts both consistent outcomes of the close/leg-edit deadlock (the lock order of PR1 is not changed) - eight consecutive runs, each `planned=800 passed=800 failed=0` |
+| `4e41d39` | the failing tests of the decision of Dennis and Herman of 22 Nov 13:03 SAST: a BLANK payment schedule is a MISSING one (the run against the old code is RED: `planned=862 passed=825 failed=37`) and the THIRD consistent outcome of the closure race `P3R1-C1` (the edit of operations was committed BEFORE the close of the load started - a legitimate serial order and not a bug) |
+| `e38b690` | the fix of that decision: the new migration `20261122100600_blank_schedule_null.sql`, the test of the plan that the decision changed (`P3-04n`) and the run against the fix (`planned=862 passed=862 failed=0`) |
 
 **Before and after (15r)**
 
@@ -499,7 +512,7 @@ ones of this round (and the 17 of the new ones that already held).
 | 6 | the check of a delivered leg compares the expiry of the policy with `current_date` | the policy of today was the test of a delivery that already happened | the expiry is judged against the DELIVERY DATE only (a swap onto a truck whose policy covered the delivery date and has expired since is stored and audited) | `P3R1-6a`, `P3R1-6b` | green |
 | 7 | finance can change the new transporter columns | `transporters_guard` listed only the columns that existed when it was written | finance may change NOTHING but the two payment schedule confirmation fields - the whitelist is the whole row, so a column of the future is refused as well | `P3R1-7a` .. `P3R1-7e` | green |
 | 8 | a driver or a truck may be moved to another transporter while a compliance document references it | the move was not checked against the compliance documents | the move is REFUSED while a document references the driver or the truck (the documents are the evidence of one transporter); a move without documents is still allowed | `P3R1-8a` .. `P3R1-8f` | green |
-| 9 | the blank payment schedule rule only trims the spaces | the rule used `btrim()`, which strips the spaces only | the rule uses the same VISIBLE characters test as the reasons: the whitespace (a tab, a newline, U+0085, NBSP, ...) and the invisible characters (U+200B, U+FEFF, U+2060, U+180E, U+200C, U+200D, U+00AD) do not count and a letter or a digit has to be left.  The NULL schedule keeps the behaviour of PR1 | `P3R1-9a` .. `P3R1-9d` | green |
+| 9 | a BLANK payment schedule is REFUSED at the confirmation | the must-fix 9 of this round treated a blank schedule as an ERROR (`payment schedule refused: a blank payment schedule can not be confirmed`), but per Herman a MISSING schedule is allowed (a schedule is an estimate and it may change) - so a blank schedule has to MEAN a missing one, not be an error | the refusal is REMOVED (`private.transporters_payment_schedule_guard()` is replaced) and the SERVER stores a blank schedule as MISSING (NULL) - on the INSERT and on the UPDATE, for every role.  The test of "blank" is the visible characters test of the reasons: no VISIBLE character is left after the whitespace and the invisible characters are stripped.  A change of a real schedule to a blank one is a change of the schedule (the confirmation that belonged to the old schedule is cleared) and a missing schedule confirms exactly like before (`P3R1-Y1`) | `P3R1-9` (36 assertions), `P3-04n` | green |
 
 **The should-fixes of this round**
 
@@ -516,7 +529,7 @@ ones of this round (and the 17 of the new ones that already held).
 
 | race | what it races | result |
 |---|---|---|
-| `P3R1-C1` | the close of a load against an operations edit of its leg | green - the assertion accepts BOTH consistent outcomes of the deadlock (see below) |
+| `P3R1-C1` | the close of a load against an operations edit of its leg | green - the assertion accepts ALL THREE consistent outcomes of the race (see below) |
 | `P3R1-C2` | the close of a load against a raise of the cargo value | green (the raise is refused, the load ends delivered with the old value) |
 | `P3R1-C3` | the close of a load against a cut of the cover of the truck | green (the cut changes no row, the load ends delivered with the old cover) |
 
@@ -537,13 +550,25 @@ sessions:
 |---|---|---|
 | 1 - the close won the race | the load is `delivered`, the leg is `delivered` and it keeps its ORIGINAL delivery date | A committed; B was either REFUSED by the delivered lock (`the leg ... is delivered and may not be changed by operations`) or ABORTED by the deadlock (`deadlock detected`) |
 | 2 - the edit won the race | the load is still `active`, the leg is still `planned` and it carries the NEW delivery date of B | A was ABORTED with `deadlock detected`; B committed |
+| 3 - the edit was committed FIRST and the close ran after it | the load is `delivered`, the leg is `delivered` and it carries the NEW delivery date of B | A committed; B committed; neither session failed |
 
-**Both outcomes leave a CONSISTENT database**: the transaction that lost the deadlock changed NOTHING (it was
+**The third outcome (owner, rule 15s, 22 Nov 2026).**  Both sessions of the race start in the BACKGROUND, so
+sometimes the edit of B runs and COMMITS before the close of A even starts.  That is a legitimate SERIAL order (B
+first, A second) and not a bug: the close of A then closes the leg that already carries the new delivery date of
+B.  The order is PROVED by the output of the two sessions, not guessed:
+  * `A_PRE` - the close reads the leg WITHOUT a lock before it starts; the value is `new` only when the commit of
+    B has already happened (a reader sees only the committed rows);
+  * `B_TS` and `A_TS` - the clock at the end of the edit of B (its commit follows immediately) and the clock at
+    the start of the close of A; a `B_TS` that is earlier than the `A_TS` proves the same order.
+A delivered load with a changed date and NO proof of that order is still NOT ok.
+
+**ALL THREE outcomes leave a CONSISTENT database**: the transaction that lost the deadlock changed NOTHING (it was
 rolled back in full) and it is **RETRYABLE** - the loser may simply run its statement again.  This is the same
 class as the race d of PR1/PR2 and the R4 deadlock that the owner accepted as clean ("deadlock, one aborted,
 consistent").  Every other outcome is NOT ok and prints the state and the error lines of both sessions: a
-delivered load with an open leg, a delivered leg with a changed date, both sessions committed, or an error that is
-neither the refusal of the lock nor the deadlock.  The ok line names the outcome that happened.
+delivered load with an open leg, a delivered leg with a changed date that was not committed first, both sessions
+committed without that order, or an error that is neither the refusal of the lock nor the deadlock.  The ok line
+names the outcome that happened.
 
 **The stability of the suite (eight consecutive runs, `docs/test-run-pr3-r1-after.txt` is the last one):** every
 one of the eight runs was `planned=800 passed=800 failed=0` / `RESULT: PASS`, and the race ended in a consistent
@@ -616,7 +641,8 @@ action name is NOT renamed, so the audit of a locked row reads the same in both 
 
 A schedule is an estimate and it may change, so a transporter whose `payment_schedule` is NULL may be confirmed:
 the confirmation is stored and the request is consumed.  The refusal of a BLANK schedule (the must-fix 9 of the
-review round 1) stays as it is - only the whitespace and the invisible characters are refused.
+review round 1) is REMOVED by the decision of 22 Nov 13:03 SAST (see the next section): a blank schedule is
+stored as MISSING and it confirms like any other.
 
 | rule | test | result |
 |---|---|---|
@@ -645,19 +671,84 @@ cancelled LC: the lock refuses it (the legs of a cancelled load are closed).  Th
 the legs in a CONTROLLED server function that the lock knows about - the same way the close of a load closes its
 legs.  This PR does NOT build that function.
 
-**The counts** - the suite has 826 assertions now: the 739 of the old suite (one assertion more in
-`tests/11_pr2_should_fixes.sql` - the new `P2-03c2`), the 51 of `tests/20_pr3_review_r1.sql`, the 22 of
+### The decision of Dennis and Herman (22 Nov 13:03 SAST): a BLANK payment schedule is a MISSING one
+
+Herman answered the third question of the review round 1: the must-fix 9 refused a BLANK payment schedule at the
+confirmation.  Herman said NO to the refusal: a schedule is an ESTIMATE and it may change, so a MISSING schedule
+is allowed - and a blank schedule has to MEAN a missing one.  The change is built in ONE new migration -
+`supabase/migrations/20261122100600_blank_schedule_null.sql` - and the tests of the decision are in
+`tests/20_pr3_review_r1.sql` (the block of `P3R1-9`, 36 assertions) and in `tests/16_pr3_approvals.sql` (the
+`P3-04n`, which the decision changed).  The nine old migrations of PR1 and PR2 and the six migrations of PR3
+are NOT touched.
+
+**The rule**
+
+* a `payment_schedule` that is BLANK is stored as MISSING (NULL) - on the INSERT and on the UPDATE, for EVERY
+  role (the server does it, the client may not write a blank one);
+* the test of "blank" is the visible characters test of the reasons (`private.visible_text()`): no VISIBLE
+  character is left after the whitespace (the ordinary spaces, the tabs, the newlines, the carriage returns,
+  U+0085) and the invisible characters (the no-break space U+00A0, the zero width space U+200B, U+FEFF, U+2060,
+  U+180E, U+200C, U+200D, U+00AD) are stripped.  A schedule that holds a visible character that is not a letter
+  or a digit ('-') is NOT blank and it stays as it is;
+* the confirmation of a MISSING schedule is NOT refused - it is stored and it consumes the request (exactly like
+  before, `P3R1-Y1`);
+* a change of a REAL schedule to a blank one IS a change of the schedule: the schedule that is stored is MISSING
+  and the confirmation that belonged to the old schedule is cleared.
+
+**The root cause** - the must-fix 9 of the review round 1 replaced the rule of PR3 ("a blank payment schedule can
+not be confirmed") with the visible characters test, so a schedule of nothing but whitespace was an ERROR at the
+confirmation.  Per Herman a missing schedule is ALLOWED, so the error was the wrong rule: a blank schedule is not
+an error, it is a missing one.  The refusal is removed (`private.transporters_payment_schedule_guard()` is
+replaced) and the normalisation is done by the SERVER - a BEFORE trigger of its own
+(`transporters_trg_blank_schedule`) that runs BEFORE the guard of the transporters, so the guard works on the
+values that are STORED.
+
+**The tests** (the nine cases: three spaces, a tab, a newline, a CRLF, a no-break space, a zero width space, a
+byte order mark, a mix of them and an empty string - every case is proved FOUR times: the INSERT stores NULL, the
+UPDATE of a real schedule stores NULL, a confirmation by ANOTHER user (finance or management) is stored and the
+request is consumed):
+
+| rule | test | result |
+|---|---|---|
+| a blank payment schedule is stored as MISSING (NULL) on the INSERT and on the UPDATE | `P3R1-9` (36 assertions) | green |
+| the confirmation of the MISSING schedule by another user succeeds (the confirmation is stored) and the request is consumed | `P3R1-9` | green |
+| the POSITIVE CONTROL: a real schedule ('Net 30') is stored unchanged and it confirms | `P3R1-9` | green |
+| a change of a real schedule to a blank one stores MISSING and clears the confirmation that belonged to the old schedule | `P3R1-9` | green |
+| the schedule of the transporter of the plan test is MISSING and it may be confirmed | `P3-04n` | green - the test CHANGED (it asserted the refusal that Herman removed) |
+
+**The tests that the decision changed**
+
+| test | what it asserted before | what it asserts now |
+|---|---|---|
+| `P3R1-9a` .. `P3R1-9d` | a blank schedule may NOT be confirmed (the refusal) and a real schedule is confirmed | the 36 assertions of the block: a blank schedule is stored as MISSING and it confirms; a real schedule is stored unchanged and it confirms |
+| `P3-04n` | a blank payment schedule can NOT be confirmed (the confirmation is refused and nothing is stored) | a blank payment schedule MEANS a MISSING one: it is stored as NULL, it may be confirmed and the request is consumed |
+
+`P3R1-Y1` (a missing schedule confirms) needed NO change: it is green before and after the migration.
+
+**Before and after (15r) of the decision**
+
+```
+before the fix (the new tests against the old code):
+SUMMARY: planned=862 passed=825 failed=37
+
+after the fix:
+SUMMARY: planned=862 passed=862 failed=0
+RESULT: PASS
+```
+
+**The counts** - the suite has 862 assertions now: the 739 of the old suite (one assertion more in
+`tests/11_pr2_should_fixes.sql` - the new `P2-03c2`), the 87 of `tests/20_pr3_review_r1.sql`, the 22 of
 `tests/21_pr3_cancelled_lock.sql`, the 11 of `tests/upgrade.sh` and the 3 closure races of `tests/concurrency.sh`.
 
 **The proof (15r), after the last code commit**
 
 ```
 $ git rev-parse HEAD && bash scripts/test.sh | tail -3
-734e6d96268bcf6da85412f6a01c141d101ab608
+e38b690ad6132491572d4b135e95a415bf6eb33f
 psql:supabase/migrations/20261122090000_workflow_guards.sql:475: NOTICE:  trigger "git_overrides_trg_guard" for relation "public.git_overrides" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:54: NOTICE:  constraint "legs_status_check" of relation "legs" does not exist, skipping
 psql:supabase/migrations/20261122090100_constraints_and_audit.sql:89: NOTICE:  trigger "audit_log_trg_append_only_truncate" for relation "public.audit_log" does not exist, skipping
 
-SUMMARY: planned=826 passed=826 failed=0
+SUMMARY: planned=862 passed=862 failed=0
 RESULT: PASS
 ```

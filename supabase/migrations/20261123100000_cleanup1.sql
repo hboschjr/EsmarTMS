@@ -237,4 +237,72 @@ create index if not exists loads_related_load_id_idx
 create index if not exists transporter_drivers_transporter_id_idx
   on public.transporter_drivers (transporter_id);
 
+
+-- ===========================================================================
+-- 3 - B4: the six policies of the advisor call the stable functions in a
+--      SELECT subquery
+-- ===========================================================================
+--
+-- The access of the application DOES NOT CHANGE: the boolean logic of the six
+-- policies is the logic of today, word for word.  Only the FORM of the two
+-- calls changes: auth.uid() and private.current_app_role() are STABLE and
+-- their value does not change during the statement, so the planner may cache
+-- it - but only when the call sits in a SELECT subquery.  Called directly in
+-- the row expression, the planner may evaluate them once per ROW.
+--
+-- The six policies:
+--   app_users_select, app_users_insert, app_users_update,
+--   leg_financials_select, leg_financials_update and approval_requests_select.
+--
+-- The definition of leg_financials_update is the LATER one (the migration of
+-- the workflow guards): its USING clause does NOT test locked_at on purpose.
+-- ===========================================================================
+drop policy if exists app_users_select on public.app_users;
+
+create policy app_users_select on public.app_users for select
+  using ((select private.current_app_role()) in ('finance', 'administration',
+                                                 'operations', 'management', 'hermes')
+         and (user_id = (select auth.uid())
+              or (select private.current_app_role()) = 'management'));
+
+drop policy if exists app_users_insert on public.app_users;
+
+create policy app_users_insert on public.app_users for insert
+  with check ((select private.current_app_role()) = 'management'
+              and user_id <> (select auth.uid()));
+
+drop policy if exists app_users_update on public.app_users;
+
+create policy app_users_update on public.app_users for update
+  using ((select private.current_app_role()) = 'management'
+         or user_id = (select auth.uid()))
+  with check ((select private.current_app_role()) = 'management'
+              and user_id <> (select auth.uid()));
+
+drop policy if exists leg_financials_select on public.leg_financials;
+
+create policy leg_financials_select on public.leg_financials for select
+  using ((select private.current_app_role()) in ('finance', 'management')
+         or ((select private.current_app_role()) = 'operations'
+             and entered_by = (select auth.uid())));
+
+drop policy if exists leg_financials_update on public.leg_financials;
+
+create policy leg_financials_update on public.leg_financials for update
+  using ((select private.current_app_role()) in ('finance', 'management')
+         or ((select private.current_app_role()) = 'operations'
+             and entered_by = (select auth.uid())))
+  with check ((select private.current_app_role()) in ('finance', 'management')
+         or ((select private.current_app_role()) = 'operations'
+             and entered_by = (select auth.uid())
+             and locked_at is null and locked_by is null));
+
+drop policy if exists approval_requests_select on public.approval_requests;
+
+create policy approval_requests_select on public.approval_requests for select
+  using ((select private.current_app_role()) in ('finance', 'administration',
+                                                 'operations', 'management')
+         or ((select private.current_app_role()) = 'hermes'
+             and requested_by = (select auth.uid())));
+
 commit;

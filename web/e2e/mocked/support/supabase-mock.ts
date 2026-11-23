@@ -17,29 +17,86 @@
 //
 // WHAT THE FAKE ANSWERS
 //   * POST /auth/v1/token?grant_type=password   the fake session
+//   * POST /auth/v1/token?grant_type=refresh_token
+//                                               the fake session again - the
+//                                               call is RECORDED, so that a
+//                                               test may prove that the SDK
+//                                               refreshed the token (C2)
+//   * POST /auth/v1/token?grant_type=pkce       the exchange of the code of
+//                                               the reset - the fake session
+//                                               or the refusal of the switch
+//                                               pkceError (K1, K3, K5)
+//   * PUT  /auth/v1/user                        the new password - the call
+//                                               is RECORDED (K1)
 //   * POST /auth/v1/logout                       the end of the session - the
 //                                               URL is kept, so that a test
 //                                               may ask whether the logout of
 //                                               the idle carried the scope
 //                                               "local" (S2)
 //   * GET  /rest/v1/app_users                    the ONE row of the caller
-//   * GET  /rest/v1/loads                        the list of the loads
+//   * GET  /rest/v1/loads                        the list of the loads - the
+//                                               reads are COUNTED, so that a
+//                                               test may prove that a render
+//                                               happened (C3, C4, C5)
 //   * GET  /rest/v1/loads?id=eq.<uuid>           one load
 //   * GET  /rest/v1/legs                         the legs of a load
 //   * GET  /rest/v1/transporter_vehicles         the trucks of the legs
-//   * PATCH /rest/v1/loads and /rest/v1/legs     the closing of a record
+//   * PATCH /rest/v1/loads and /rest/v1/legs     the closing of a record -
+//                                               every call is RECORDED with
+//                                               its Authorization header, so
+//                                               that a test may prove that
+//                                               NO write was sent (D1, D2)
 //
 // THE SWITCHES - a test may break the fake on purpose:
 //   profileStatus      the answer of the read of app_users (500 = broken)
 //   patchChangesNoRow  the PATCH answers 200 with [] - a write that changed
 //                      no row (S3)
+//   patchRefusal       the PATCH answers 4xx with this message - the refusal
+//                      of the GIT invariant (C4)
 //   zeroRows           the list of the loads answers [] - a table with no row
+//   sessionExpiresIn   the life of the fake session in seconds - a session
+//                      that expires soon makes the SDK refresh it (C2)
+//   pkceError          the exchange of the code of the reset answers 4xx
+//                      with this message (K3, K5)
 // ---------------------------------------------------------------------------
 
 import type { BrowserContext, Page, Route } from '@playwright/test';
 
 /** The address of the FAKE project - no project of Supabase is ever reached. */
 export const SUPABASE_ORIGIN = 'https://example.supabase.co';
+
+/**
+ * The key of the storage that carries the session of the FAKE project.
+ *
+ * The SDK builds it from the address of the project: "sb-" and the first
+ * part of the host and "-auth-token" (the default of supabase-js).  For the
+ * fake project it is "sb-example-auth-token".
+ */
+export const STORAGE_KEY = 'sb-example-auth-token';
+
+/**
+ * The key of the storage that carries the code VERIFIER of the flow of PKCE.
+ *
+ * The SDK writes the verifier of a flow under the key of the session, the
+ * name of the flow and "-code-verifier" - and the verifier of a reset of the
+ * password carries "/recovery" behind it, so that the SDK knows that the
+ * session is a recovery.  The name of the flow travels in the address of the
+ * browser behind "sb_flow_id".
+ */
+export const PKCE_FLOW_ID = 'fakeflowid1234';
+
+/** The key of the storage that carries the code VERIFIER of the flow of PKCE. */
+export const PKCE_VERIFIER_KEY = `${STORAGE_KEY}-flow-${PKCE_FLOW_ID}-code-verifier`;
+
+/**
+ * The key of the storage that carries the code VERIFIER of the flow of PKCE
+ * in the old way - without the name of the flow.  The SDK still looks for it
+ * when it reads the address of the browser.
+ */
+export const PKCE_VERIFIER_OLD_KEY = `${STORAGE_KEY}-code-verifier`;
+
+/** The verifier of a reset of the password - the "/recovery" is the tell. */
+export const PKCE_VERIFIER = 'fake-code-verifier-of-the-test/recovery';
 
 /** The id of the fake user - a fixed UUID, never a real one. */
 export const USER_ID = 'e2e0000-0000-4000-8000-000000000001';
@@ -82,6 +139,18 @@ export interface MockVehicle {
   registration: string | null;
 }
 
+/** A write that the browser sent - the record of it. */
+export interface PatchCall {
+  /** The table that was written - "loads" or "legs". */
+  table: string;
+  /** The whole URL of the call. */
+  url: string;
+  /** The value of the Authorization header - null when there was none. */
+  authorization: string | null;
+  /** The body of the write. */
+  body: unknown;
+}
+
 /** The state of the fake - a test may change it while it runs. */
 export interface MockState {
   /** The role of the ONE row of app_users of the caller. */
@@ -98,10 +167,35 @@ export interface MockState {
   profileStatus: number;
   /** When it is true, the PATCH answers 200 with [] - a write of no row. */
   patchChangesNoRow: boolean;
+  /**
+   * When it is set, the PATCH answers 4xx with this message - the refusal
+   * of the GIT invariant (C4).
+   */
+  patchRefusal: string | null;
   /** When it is true, the list of the loads answers with no row at all. */
   zeroRows: boolean;
+  /**
+   * The life of the fake session in seconds - a session that expires soon
+   * makes the SDK refresh it by itself (C2).
+   */
+  sessionExpiresIn: number;
+  /**
+   * When it is set, the exchange of the code of the reset answers 4xx with
+   * this message - the link of the reset has expired (K3, K5).
+   */
+  pkceError: string | null;
   /** The URLs of the calls of the logout - the scope is in them. */
   logoutCalls: string[];
+  /** Every write that the browser sent - with its Authorization header. */
+  patchCalls: PatchCall[];
+  /** The URLs of the calls of the refresh of the token. */
+  refreshCalls: string[];
+  /** The URLs of the calls of the exchange of the code of the reset. */
+  pkceCalls: string[];
+  /** The number of the writes of the new password. */
+  userUpdates: number;
+  /** The number of the reads of the list of the loads. */
+  loadReads: number;
   /** The gate of the held answer of the reads of the loads - null when none. */
   holdLoads: Promise<void> | null;
   /** The gate of the held answer of the reads of the legs - null when none. */
@@ -165,8 +259,16 @@ export function freshState(): MockState {
     vehicles: [VEHICLE_ONE],
     profileStatus: 200,
     patchChangesNoRow: false,
+    patchRefusal: null,
     zeroRows: false,
+    sessionExpiresIn: 86_400,
+    pkceError: null,
     logoutCalls: [],
+    patchCalls: [],
+    refreshCalls: [],
+    pkceCalls: [],
+    userUpdates: 0,
+    loadReads: 0,
     holdLoads: null,
     holdLegs: null,
     holdVehicles: null,
@@ -203,9 +305,9 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
 }
 
 /** The fake session of the fake user. */
-function fakeSession(): Record<string, unknown> {
+function fakeSession(state: MockState): Record<string, unknown> {
   const now = Math.floor(Date.now() / 1000);
-  const expiresAt = now + 86_400;
+  const expiresAt = now + state.sessionExpiresIn;
 
   const encode = (value: unknown): string =>
     Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
@@ -223,7 +325,7 @@ function fakeSession(): Record<string, unknown> {
   return {
     access_token: `${header}.${payload}.fake-signature-not-real`,
     token_type: 'bearer',
-    expires_in: 86_400,
+    expires_in: state.sessionExpiresIn,
     expires_at: expiresAt,
     refresh_token: 'fake-refresh-token',
     user: {
@@ -286,11 +388,44 @@ async function json(route: Route, status: number, body: unknown): Promise<void> 
  * @param state the state of the fake
  */
 async function answerAuth(route: Route, state: MockState): Promise<void> {
-  const url = new URL(route.request().url());
+  const request = route.request();
+  const url = new URL(request.url());
   const path = url.pathname;
 
   if (path === '/auth/v1/token') {
-    await json(route, 200, fakeSession());
+    const grant = url.searchParams.get('grant_type') ?? '';
+
+    // The refresh of the token - the SDK asks for it when the session is
+    // about to expire (C2).  The call is recorded, so that the test may prove
+    // that the token really was refreshed.
+    if (grant === 'refresh_token') {
+      state.refreshCalls.push(url.toString());
+
+      await json(route, 200, fakeSession(state));
+
+      return;
+    }
+
+    // The exchange of the code of the reset - the flow of PKCE (K1, K3, K5).
+    if (grant === 'pkce') {
+      state.pkceCalls.push(url.toString());
+
+      if (state.pkceError) {
+        await json(route, 400, {
+          code: 'flow_state_expired',
+          error: state.pkceError,
+          msg: state.pkceError,
+        });
+
+        return;
+      }
+
+      await json(route, 200, fakeSession(state));
+
+      return;
+    }
+
+    await json(route, 200, fakeSession(state));
 
     return;
   }
@@ -306,7 +441,12 @@ async function answerAuth(route: Route, state: MockState): Promise<void> {
   }
 
   if (path === '/auth/v1/user') {
-    await json(route, 200, fakeSession().user);
+    // The new password - the write of the user (K1).
+    if (request.method() === 'PUT') {
+      state.userUpdates += 1;
+    }
+
+    await json(route, 200, fakeSession(state).user);
 
     return;
   }
@@ -327,7 +467,35 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
   const id = idOf(url.searchParams.get('id'));
 
   if (request.method() === 'PATCH') {
-    const payload = (JSON.parse(request.postData() ?? '{}')) as { status?: string };
+    // EVERY write is recorded - with the header that carries the session.
+    // A test may then prove that NO write was sent at all (D1, D2).
+    let body: unknown = {};
+
+    try {
+      body = JSON.parse(request.postData() ?? '{}') as unknown;
+    } catch {
+      body = null;
+    }
+
+    state.patchCalls.push({
+      table,
+      url: request.url(),
+      authorization: request.headers()['authorization'] ?? null,
+      body,
+    });
+
+    // The refusal of the server - the GIT invariant (C4).  The message of the
+    // server is shown UNCHANGED, so the fake answers it as PostgREST does.
+    if (state.patchRefusal) {
+      await json(route, 409, {
+        code: 'P0001',
+        message: state.patchRefusal,
+        details: null,
+        hint: null,
+      });
+
+      return;
+    }
 
     // A write that changed NO row: the server answers 200 with an empty
     // list - the interface must not call it a success (S3).
@@ -336,6 +504,8 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
       return;
     }
+
+    const payload = (body ?? {}) as { status?: string };
 
     const rows = table === 'loads' ? state.loads : state.legs;
     const row = rows.find((candidate) => candidate.id === id);
@@ -375,6 +545,10 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       state.heldReads += 1;
       await state.holdLoads;
     }
+
+    // EVERY read of the list is counted: a test may prove that a render
+    // really happened while the pop-up was open (C3, C4, C5).
+    state.loadReads += 1;
 
     if (state.zeroRows) {
       await json(route, 200, []);
@@ -486,6 +660,60 @@ export function loadRows(page: Page) {
 }
 
 /**
+ * Writes a session of the fake user into the storage of the browser.
+ *
+ * The life of the session is counted from the clock of the BROWSER - the test
+ * may make a session that expires soon, so that the SDK refreshes it by
+ * itself (C2).
+ *
+ * @param page              the page of the browser
+ * @param expiresInSeconds  the life of the session in seconds
+ */
+export async function writeSession(page: Page, expiresInSeconds: number): Promise<void> {
+  await page.evaluate(
+    ({ seconds, key, userId, email }) => {
+      const now = Math.floor(Date.now() / 1000);
+      const expiresAt = now + seconds;
+
+      const encode = (value: unknown): string =>
+        btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+      const header = encode({ alg: 'HS256', typ: 'JWT' });
+      const payload = encode({
+        sub: userId,
+        aud: 'authenticated',
+        role: 'authenticated',
+        email,
+        iat: now,
+        exp: expiresAt,
+      });
+
+      const session = {
+        access_token: `${header}.${payload}.fake-signature-not-real`,
+        token_type: 'bearer',
+        expires_in: seconds,
+        expires_at: expiresAt,
+        refresh_token: 'fake-refresh-token',
+        user: {
+          id: userId,
+          aud: 'authenticated',
+          role: 'authenticated',
+          email,
+          app_metadata: { provider: 'email', providers: ['email'] },
+          user_metadata: {},
+          identities: [],
+          created_at: new Date(now * 1000).toISOString(),
+          updated_at: new Date(now * 1000).toISOString(),
+        },
+      };
+
+      window.localStorage.setItem(key, JSON.stringify(session));
+    },
+    { seconds: expiresInSeconds, key: STORAGE_KEY, userId: USER_ID, email: USER_EMAIL },
+  );
+}
+
+/**
  * The row of the load with the given notes.
  *
  * @param page  the page of the browser
@@ -493,4 +721,15 @@ export function loadRows(page: Page) {
  */
 export function rowWithNotes(page: Page, notes: string) {
   return page.getByRole('row').filter({ hasText: notes });
+}
+
+/**
+ * The writes that the browser sent to the table of the records.
+ *
+ * @param state the state of the fake
+ * @param table the table - "loads" or "legs"
+ * @returns the writes
+ */
+export function patchCallsOf(state: MockState, table: string): PatchCall[] {
+  return state.patchCalls.filter((call) => call.table === table);
 }

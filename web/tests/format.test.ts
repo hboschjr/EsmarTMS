@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 // ---------------------------------------------------------------------------
 
 /** The planned signature of src/format.ts. */
-type FormatZar = (value: number | string | null) => string;
+type FormatZar = (value: number | string | null | undefined) => string;
 
 /**
  * The name of the planned module - the compiler may not follow it.
@@ -79,5 +79,89 @@ describe('the value of a load', () => {
     expect(formatZar(Number.POSITIVE_INFINITY)).toBe('-');
     expect(formatZar(Number.NEGATIVE_INFINITY)).toBe('-');
     expect(formatZar('not a number')).toBe('-');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S-d of the review of Dennis (round 2) - THE LIMITS OF THE VALUE.
+//
+// THE BUG
+//   The value of a load comes from the database as a NUMBER or as a STRING.
+//   A string that carries a comma is NOT a number: "1,234" is a thousand two
+//   hundred and thirty-four in the writing of some people and it is NOT a
+//   number in JavaScript.  The module of S6 cleans the string and reads it -
+//   and the clean of a string with a comma turns "1,234" into the number
+//   1.234, which the interface then shows as "R 1,23": a value that was
+//   never in the database.
+//
+// WHAT THE TEST ASKS
+//   * the limits of the money: a round hundred of thousands, a big value, no
+//     value at all, a half cent that rounds up and a value below zero;
+//   * a string with a comma is NOT a number: it is a dash, and never a
+//     number that the interface made up;
+//   * nothing at all is a dash: the empty string, the blank string, a word,
+//     the infinities and the values that are not there.
+//
+// THE SPACE - the space between the "R" and the number is a NO-BREAK SPACE
+// (U+00A0) and the one between the thousands is a NO-BREAK SPACE as well.
+// ---------------------------------------------------------------------------
+
+describe('the limits of the value of a load', () => {
+  it('shows the round hundreds of thousands', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar(400000)).toBe('R\u00A0400\u00A0000,00');
+    expect(formatZar('400000')).toBe('R\u00A0400\u00A0000,00');
+  });
+
+  it('shows a value with cents', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('1234567.5')).toBe('R\u00A01\u00A0234\u00A0567,50');
+  });
+
+  it('shows a big value', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('999999999999.99')).toBe('R\u00A0999\u00A0999\u00A0999\u00A0999,99');
+  });
+
+  it('shows no value at all', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar(0)).toBe('R\u00A00,00');
+    expect(formatZar('0')).toBe('R\u00A00,00');
+  });
+
+  it('rounds a half cent up', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('0.005')).toBe('R\u00A00,01');
+  });
+
+  it('shows a value below zero', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('-1500.5')).toBe('-R\u00A01\u00A0500,50');
+  });
+
+  it('is a dash when the string carries a comma - a comma is not a number', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('1,234')).toBe('-');
+    expect(formatZar('1.234,56')).toBe('-');
+  });
+
+  it('is a dash when there is no value at all', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('')).toBe('-');
+    expect(formatZar('   ')).toBe('-');
+    expect(formatZar('abc')).toBe('-');
+    expect(formatZar(Number.NaN)).toBe('-');
+    expect(formatZar(Number.POSITIVE_INFINITY)).toBe('-');
+    expect(formatZar(Number.NEGATIVE_INFINITY)).toBe('-');
+    expect(formatZar(null)).toBe('-');
+    expect(formatZar(undefined)).toBe('-');
   });
 });

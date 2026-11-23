@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-1.
@@ -304,6 +304,49 @@ async function openLoad(page: Page, notes: string): Promise<void> {
   await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
 }
 
+
+// ---------------------------------------------------------------------------
+// the screen of no access - the EXACT text of it
+//
+// The assertion is exact on purpose: a loose pattern would also match the
+// screen of S4 ("Could not load your access - Try again"), which says
+// something else altogether.  When the assertion fails, the heading of the
+// page and the alerts of the page are written down - and nothing else of the
+// page and no value of the environment - so that a flake of the future shows
+// which of the two screens was really there.
+// ---------------------------------------------------------------------------
+
+/**
+ * The screen of no access.
+ *
+ * @param page     the page of the browser
+ * @param testInfo the information of the test
+ */
+async function expectNoAccess(page: Page, testInfo: TestInfo): Promise<void> {
+  const screen = page.getByText('No access - contact Management.', { exact: true });
+
+  try {
+    await expect(screen).toBeVisible();
+  } catch (error) {
+    const heading = await page
+      .locator('h1')
+      .first()
+      .innerText()
+      .catch(() => '');
+    const alerts = await page
+      .locator('[role="alert"]')
+      .allInnerTexts()
+      .catch(() => []);
+
+    const note = `h1="${heading}" alerts=${JSON.stringify(alerts)}`;
+
+    testInfo.annotations.push({ type: 'no-access-screen', description: note });
+    console.log(`[no-access] ${note}`);
+
+    throw error;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // the roles and the screens
 // ---------------------------------------------------------------------------
@@ -320,7 +363,7 @@ test.describe('the roles', () => {
       if (role === 'NOACCESS') {
         // a user without a usable app_users row lands on the no-access page
         await login(page, role);
-        await expect(page.getByText(/no access/i)).toBeVisible();
+        await expectNoAccess(page, test.info());
         return;
       }
 
@@ -331,12 +374,14 @@ test.describe('the roles', () => {
     });
   }
 
-  test('a user without a usable app_users row sees no access and no data', async ({ page }) => {
+  test('a user without a usable app_users row sees no access and no data', async ({
+    page,
+  }, testInfo) => {
     skipWithout('NOACCESS');
 
     await login(page, 'NOACCESS');
 
-    await expect(page.getByText(/no access/i)).toBeVisible();
+    await expectNoAccess(page, testInfo);
     await expect(page.getByRole('row', { name: /E2E / })).toHaveCount(0);
   });
 

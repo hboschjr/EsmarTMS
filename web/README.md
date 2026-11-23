@@ -135,6 +135,14 @@ loads with their legs - one that may be delivered, one that may be cancelled
 and one whose truck is below the cover of the load, so that the refusal of
 the database (`GIT: load value exceeds cover`) can be shown unchanged.
 
+The seed must be **idempotent**: it has to top up and not double.  The
+script `scripts/test-seed.sh` (from the root of the repository) applies the
+seed of the browser tests three times to a scratch database and says so:
+
+```
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=12 passed=12 failed=0"
+```
+
 ---
 
 ## What UI-1 does not do

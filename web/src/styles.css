@@ -205,6 +205,16 @@ label {
 
 /* the tables ------------------------------------------------------------ */
 
+/*
+   The table of the loads has six columns and a width of forty rem: at the
+   width of a phone it would push the whole page sideways and the buttons of
+   the closing would be out of reach.  The table therefore scrolls inside its
+   OWN box and the page itself never scrolls sideways.
+*/
+.table-wrap {
+  overflow-x: auto;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--line);

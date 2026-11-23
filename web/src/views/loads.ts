@@ -146,6 +146,9 @@ export function renderLoads(context: LoadsContext): HTMLElement {
     'main',
     { class: 'page' },
     el('div', { class: 'page-head' }, el('h1', {}, 'Loads'), el('div', { class: 'actions' }, logOut)),
-    table,
+    // The table scrolls inside its own box: the page of a phone of 375
+    // pixels does not scroll sideways and the buttons of the closing stay in
+    // reach.
+    el('div', { class: 'table-wrap' }, table),
   );
 }

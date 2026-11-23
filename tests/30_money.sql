@@ -515,20 +515,33 @@ grant select, insert, update, delete on tap.m_columns to anon, authenticated, pu
 -- THE TWO GAP QUERIES
 --
 --   tap.m_gap()          - the money-like numeric columns of the schema
---                          public that have NO check of the two decimals AND
---                          NO trigger of the rounding - the gap of M-3a, as a
---                          list of "table.column" (empty when there is no
---                          gap);
+--                          public that have NO check of the two decimals OR
+--                          NO trigger of the rounding THAT RUNS - the gap of
+--                          M-3a, as a list of "table.column" (empty when
+--                          there is no gap);
 --   tap.m_no_negatives()  - the money columns of the descriptors (the table
---                          tap.m_columns) whose table carries NO check with a
---                          ">=" in it - the gap of M-2-14, as a list of
---                          "table.column" (empty when there is no gap).
+--                          tap.m_columns) that carry NO rule of the
+--                          no-negatives OF THEIR OWN - the gap of M-2-14, as
+--                          a list of "table.column" (empty when there is no
+--                          gap).
 --
 --   The assertions and their DECOYS ask the SAME question through the SAME
 --   function: the decoy drops a trigger or a check of the schema and the
 --   gap query has to report the column that lost it.  A query that only
 --   looks at the table of the column would not report it - and the decoy
 --   would pass.
+--
+--   THE TWO PREDICATES ARE TIGHT (the root cause of the decoys):
+--     * a column is a gap when it has NO check of the two decimals OR NO
+--       trigger of the rounding - the two rules are two rules: a column
+--       whose trigger was switched off does NOT round any more, even when
+--       its check is still there (and a DISABLED trigger is a trigger that
+--       does not run);
+--     * the rule of the no-negatives is the rule of THAT column: the
+--       constraint has to DEPEND on the column (pg_attribute.attnum in
+--       pg_constraint.conkey) and it has to compare THAT column with a
+--       ">=".  The rule of another column of the same table is not the rule
+--       of this one.
 -- ---------------------------------------------------------------------------
 create or replace function tap.m_gap() returns text
 language sql
@@ -545,21 +558,24 @@ as $$
       and format_type(a.atttypid, a.atttypmod) like 'numeric%'
       and a.attname ~ '(_zar|_cost|_share|amount|price|value)$'
       and a.attname <> 'usd_zar_rate'
-      and not exists (
-            select 1 from pg_constraint con
-             where con.conrelid = c.oid
-               and con.conname = c.relname || '_' || a.attname || '_2dp'
-               and con.contype = 'c')
-      and not exists (
-            select 1 from pg_trigger t
-              join pg_proc p on p.oid = t.tgfoid
-             where t.tgrelid = c.oid
-               and not t.tgisinternal
-               and (t.tgtype & 2) = 2
-               and (t.tgtype & 1) = 1
-               and (t.tgtype & 4) = 4
-               and (t.tgtype & 16) = 16
-               and pg_get_functiondef(p.oid) ilike '%round_zar%')
+      and (
+            not exists (
+                  select 1 from pg_constraint con
+                   where con.conrelid = c.oid
+                     and con.conname = c.relname || '_' || a.attname || '_2dp'
+                     and con.contype = 'c')
+         or not exists (
+                  select 1 from pg_trigger t
+                    join pg_proc p on p.oid = t.tgfoid
+                   where t.tgrelid = c.oid
+                     and not t.tgisinternal
+                     and t.tgenabled <> 'D'
+                     and (t.tgtype & 2) = 2
+                     and (t.tgtype & 1) = 1
+                     and (t.tgtype & 4) = 4
+                     and (t.tgtype & 16) = 16
+                     and pg_get_functiondef(p.oid) ilike '%round_zar%')
+      )
 $$;
 
 grant execute on all functions in schema tap to anon, authenticated, public;
@@ -572,13 +588,19 @@ as $$
      from tap.m_columns m
     where not exists (
             select 1
-              from pg_constraint con
-              join pg_class c on c.oid = con.conrelid
+              from pg_attribute a
+              join pg_class c on c.oid = a.attrelid
               join pg_namespace n on n.oid = c.relnamespace
              where n.nspname = 'public'
                and c.relname = m.tbl
-               and con.contype = 'c'
-               and pg_get_constraintdef(con.oid) ilike '%>= %')
+               and a.attname = m.col
+               and exists (
+                     select 1
+                       from pg_constraint con
+                      where con.conrelid = c.oid
+                        and con.contype = 'c'
+                        and con.conkey @> array[a.attnum]
+                        and strpos(pg_get_constraintdef(con.oid), m.col || ' >= ') > 0))
 $$;
 
 grant execute on all functions in schema tap to anon, authenticated, public;
@@ -697,6 +719,13 @@ select tap.m_refused(
 -- that were COPIES of a checked money column (the snapshot of a leg and the
 -- granted cover of an override) had NO rule of their own: that is the root
 -- cause of the section M-7.
+--
+-- THE RULE IS THE RULE OF THE COLUMN
+--   The constraint has to DEPEND on the column (pg_attribute.attnum is in
+--   pg_constraint.conkey) and it has to compare THAT column with a ">=".
+--   The rule of another column of the same table is not the rule of this
+--   one - a table-wide question would say that every column of a table is
+--   covered as soon as ONE of them carries a rule.
 -- ---------------------------------------------------------------------------
 select tap.ok(
   tap.m_no_negatives() = '',
@@ -1027,11 +1056,15 @@ select tap.ok(
 
 -- ---------------------------------------------------------------------------
 -- M-3 - THE CATALOG: NO money-like numeric column is left without the check
--- and without the trigger
+-- or without the trigger
 --
 -- The money-like columns are the ones whose name ends with _zar, _cost,
 -- _share, amount, price or value - the rate of the currency (usd_zar_rate)
 -- is not money and is left out on purpose.
+--
+-- The two rules are TWO rules: the check of the two decimals and the trigger
+-- of the rounding.  A column that has lost ONE of them is a gap - the query
+-- asks for the columns with NO check OR NO trigger of the rounding.
 -- ---------------------------------------------------------------------------
 select tap.ok(
   tap.m_gap() = '',
@@ -1048,11 +1081,14 @@ select tap.ok(
 --
 --   The column of the snapshot of the leg still carries its check of the
 --   two decimals - so a query that asks for "the column has NO check AND NO
---   trigger" says nothing and the damage is invisible.
+--   trigger" says nothing and the damage is invisible.  A query that counts
+--   a trigger that was switched off as a trigger says nothing either.
 --
 -- THE RULE
 --   A column whose trigger of the rounding is gone IS a gap, even when its
---   check is still there: the gap query has to report it.
+--   check is still there: the gap query has to report it.  A trigger that is
+--   DISABLED does not round any more - so it is not a trigger of the
+--   rounding.
 -- ---------------------------------------------------------------------------
 savepoint m_3b_decoy;
 alter table public.legs disable trigger a00_round_money;

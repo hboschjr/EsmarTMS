@@ -280,6 +280,19 @@ label {
 
 .facts dd {
   margin: 0;
+  /*
+     A WORD THAT DOES NOT FIT - the note of a load may be three hundred
+     characters without a space, and such a word never breaks itself: it
+     pushed the box of the note, the page and the buttons of the closing out
+     of the screen of the phone.
+
+     The cell of the table of the list breaks the word where it has to
+     ("overflow-wrap: anywhere") - the note of the DETAIL was forgotten, and
+     the "word-break" is the safety net of the browsers that do not know it
+     yet.  A word that fits is not broken in the middle.
+  */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* the confirm step ------------------------------------------------------ */

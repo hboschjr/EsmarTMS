@@ -763,6 +763,11 @@ begin
   --       milestones of the timeline.  It is ACTIVE, so that a test may edit
   --       it and so that the fields of BE-1 survive a reload.
   --
+  --       A test that edited the reference or the loadcon-sent instants
+  --       leaves that load active, so the seed looks for a load that STILL
+  --       has the fixture values and inserts a NEW one when it does not.
+  --       The load that was edited is not touched.
+  --
   --       The milestones are made only when the leg has none - the seed never
   --       touches a milestone that a test has added.
   -- -------------------------------------------------------------------------
@@ -770,6 +775,9 @@ begin
     from public.loads l
    where l.notes = 'E2E ui2a open'
      and l.status = 'active'
+     and l.customer_reference = 'E2E-REF-001'
+     and l.loadcon_sent_to_transporter_at is null
+     and l.loadcon_sent_to_customer_at is null
    order by l.created_at desc
    limit 1;
 

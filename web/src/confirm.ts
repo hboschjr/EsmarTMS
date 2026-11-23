@@ -86,3 +86,19 @@ export function confirmClose(status: CloseStatus): Promise<boolean> {
     no.focus();
   });
 }
+
+/**
+ * Answers every open confirm step with NO.
+ *
+ * The pop-up of the closing lives in the body of the page and not in the
+ * interface itself, and it would survive a sign out: its YES could then
+ * write under the NEXT session, and it would keep the sign in of the page
+ * inert.  The sign out answers every open pop-up NO - the "cancel" event
+ * runs the settle of the pop-up, which takes the dialog off the page and
+ * resolves the promise of the closing with false.  NO write is sent at all.
+ */
+export function closeOpenConfirms(): void {
+  document.querySelectorAll('dialog.confirm').forEach((dialog) => {
+    dialog.dispatchEvent(new Event('cancel'));
+  });
+}

@@ -24,7 +24,7 @@ import type { Session } from '@supabase/supabase-js';
 import { fetchLegs, fetchLoad, fetchLoads, fetchProfile, fetchRegistrations } from './api';
 import type { LegRow, LoadRow } from './api';
 import { closeRecord, type CloseClient, type CloseStatus, type CloseTable } from './close';
-import { confirmClose } from './confirm';
+import { closeOpenConfirms, confirmClose } from './confirm';
 import { clear, el } from './dom';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import { canClose, routeFor, type Profile } from './roles';
@@ -204,6 +204,10 @@ function writeActivity(now: number = Date.now()): void {
 async function handleIdle(): Promise<void> {
   idleNotice = 'You were logged out after 30 minutes without activity.';
 
+  // The pop-ups of the closing die with the session: their YES may not
+  // write under the next session and they may not block the sign in.
+  closeOpenConfirms();
+
   await supabase.auth.signOut({ scope: 'local' });
 
   // The paints that are on their way may not paint over the sign in.
@@ -215,6 +219,10 @@ async function handleIdle(): Promise<void> {
  * logout.
  */
 async function handleLogout(): Promise<void> {
+  // The pop-ups of the closing die with the session: their YES may not
+  // write under the next session and they may not block the sign in.
+  closeOpenConfirms();
+
   await supabase.auth.signOut({ scope: 'local' });
 
   // The paints that are on their way may not paint over the sign in.
@@ -617,6 +625,10 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   // the work happens in the next tick of the clock.
   window.setTimeout(() => {
     if (event === 'SIGNED_OUT') {
+      // The pop-ups of the closing die with the session: their YES may not
+      // write under the next session and they may not block the sign in.
+      closeOpenConfirms();
+
       // The paints that are on their way may not paint over the sign in.
       renderCount += 1;
 

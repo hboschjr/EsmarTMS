@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { CANCEL_TEXT, DELIVER_TEXT, confirmClose } from '../src/confirm';
+import { CANCEL_TEXT, DELIVER_TEXT, closeOpenConfirms, confirmClose } from '../src/confirm';
 
 // Herman's wording, byte for byte.  The interface may not change a word of it.
 const DELIVER = 'Are you sure you would like to mark this as delivered? As this cannot be edited.';
@@ -181,5 +181,56 @@ describe('confirmClose - the dialog after the answer', () => {
     await flush();
 
     expect(document.querySelector('dialog')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// N2 of the review of Dennis - THE POP-UP NEVER SURVIVES A SIGN OUT.
+//
+// The pop-up of the closing is a dialog in the body of the page and nothing
+// closed it when the session ended: its YES could then write under the NEXT
+// session and it kept the sign in of the page inert.  closeOpenConfirms()
+// answers every open pop-up NO - the promise of the closing resolves false
+// and the dialog leaves the page.
+// ---------------------------------------------------------------------------
+
+describe('closeOpenConfirms - the pop-up and the sign out', () => {
+  it('answers an open pop-up with No', async () => {
+    const promise = confirmClose('delivered');
+
+    expect(document.querySelector('dialog.confirm')).not.toBeNull();
+
+    closeOpenConfirms();
+
+    await expect(promise).resolves.toBe(false);
+  });
+
+  it('takes the open pop-up off the page', async () => {
+    const promise = confirmClose('delivered');
+
+    closeOpenConfirms();
+
+    await promise;
+    await flush();
+
+    expect(document.querySelector('dialog.confirm')).toBeNull();
+  });
+
+  it('answers EVERY open pop-up', async () => {
+    const first = confirmClose('delivered');
+    const second = confirmClose('cancelled');
+
+    expect(document.querySelectorAll('dialog.confirm')).toHaveLength(2);
+
+    closeOpenConfirms();
+
+    await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
+
+    expect(document.querySelector('dialog.confirm')).toBeNull();
+  });
+
+  it('does nothing when there is no open pop-up', () => {
+    expect(() => closeOpenConfirms()).not.toThrow();
   });
 });

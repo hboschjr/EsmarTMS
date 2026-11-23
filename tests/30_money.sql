@@ -487,7 +487,10 @@ select tap.ok(
       and (t.tgtype & 2) = 2          -- BEFORE
       and (t.tgtype & 1) = 1          -- FOR EACH ROW
       and (t.tgtype & 4) = 4          -- INSERT
-      and (t.tgtype & 8) = 8          -- UPDATE
+      and (t.tgtype & 16) = 16        -- UPDATE (the bits of pg_trigger.tgtype:
+                                      -- 1 = ROW, 2 = BEFORE, 4 = INSERT,
+                                      -- 8 = DELETE and 16 = UPDATE - see
+                                      -- src/include/catalog/pg_trigger.h)
       and pg_get_functiondef(p.oid) ilike '%round_zar%'
       and not exists (
             select 1 from pg_trigger other
@@ -535,7 +538,7 @@ select tap.ok(
                and (t.tgtype & 2) = 2
                and (t.tgtype & 1) = 1
                and (t.tgtype & 4) = 4
-               and (t.tgtype & 8) = 8
+               and (t.tgtype & 16) = 16
                and pg_get_functiondef(p.oid) ilike '%round_zar%')),
   'M-3a: every money-like numeric column of the schema public has its check and its trigger');
 

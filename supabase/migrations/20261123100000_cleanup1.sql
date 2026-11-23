@@ -401,4 +401,304 @@ begin
 end
 $$;
 
+
+-- ===========================================================================
+-- 5 - M: THE RULE OF THE ROUNDING OF HERMAN LIVES IN ONE PLACE
+-- ===========================================================================
+--
+-- THE RULE (Herman, the 23rd of November): an amount is ROUNDED - never
+-- refused - to two decimals, and ONLY THE THIRD DECIMAL DECIDES: five or
+-- more rounds up, anything below five is dropped, and NOTHING AFTER THE
+-- THIRD DECIMAL COUNTS.
+--
+--   1.005   -> 1.01        2.675  -> 2.68        1.045  -> 1.05
+--   400000.125 -> 400000.13  1.00499 -> 1.00      1.00500 -> 1.01
+--
+-- THE ONE PLACE
+--   private.round_zar(v numeric) returns numeric
+--     = select round(trunc(v, 3), 2)
+--
+--   The trunc cuts the value at the THIRD decimal and the round takes that
+--   third decimal to the second - so the third decimal decides and the
+--   fourth and the fifth are dropped.  The function is IMMUTABLE (the same
+--   value always gives the same amount) and its search path is empty.
+--
+-- THE COLUMNS
+--   Every column of money becomes a PLAIN numeric.  Five of them carried
+--   numeric(14,2) - and the typmod of the column rounded the amount by
+--   itself with round(v, 2), which is NOT the rule of Herman (the rule was
+--   in the TYPE of the column and not in one place) - and the two columns of
+--   public.git_overrides carried a plain numeric, so they kept EVERY decimal
+--   (1.00499 stayed 1.00499).
+--
+--   The rows that are already there are rounded by the same rule - Herman
+--   approved the conversion of the values that are already stored.
+--
+--   Every column of money then carries a CHECK that holds the stored value
+--   to two decimals and to the range of the old column:
+--
+--     <table>_<column>_2dp:  <column> = round(<column>, 2)
+--                             and (abs(<column>) < 1000000000000
+--                                  or <column> = 'NaN'::numeric
+--                                  or <column> = 'Infinity'::numeric)
+--
+--   A NaN and an Infinity are NOT amounts - and the check may not refuse
+--   them: the invariant of the delivery reports a leg with such a cover as
+--   a breach (the audit of the delivered legs), so the column has to be
+--   able to hold them.
+--
+--   and a TRIGGER that rounds the value of NEW before every other trigger of
+--   the table - so that every guard of the table sees the ROUNDED value.
+--   The rule of the no-negatives keeps its meaning and gets sharper: a
+--   value that rounds to zero is not negative any more, and a value that
+--   rounds away from zero is refused by the check.
+--
+--   The trigger is named a00_round_money: PostgreSQL fires the triggers of
+--   a table in the order of their names and 'a' comes first.
+--
+-- THE VIEW
+--   public.leg_margins reads the columns of the money of leg_financials, so
+--   it is dropped before the type of the columns changes and it is created
+--   again with the SAME definition, the SAME grants, the SAME comment and
+--   the SAME security_invoker.
+--
+-- WHAT IS LEFT ALONE
+--   public.leg_financials.usd_zar_rate is a RATE and not an amount: it
+--   keeps its numeric(12,6) and it is NOT rounded.
+--   public.leg_margins.margin_zar is a VIEW and not a stored column: it is
+--   not rounded either - it is the result of the arithmetic of the view.
+-- ===========================================================================
+
+-- --- 5.1 the function of the rule -----------------------------------------
+create or replace function private.round_zar(v numeric)
+returns numeric
+language sql
+immutable
+set search_path = ''
+as $$
+  select round(trunc(v, 3), 2)
+$$;
+
+-- the privileges: the function is private to the server - no application
+-- role may execute it.  The triggers of the database call it.
+revoke all on function private.round_zar(numeric) from public, anon, authenticated;
+
+-- --- 5.2 the view of the margins is dropped (it reads the columns) --------
+drop view if exists public.leg_margins;
+
+-- --- 5.3 the columns become a plain numeric, rounded by the rule ----------
+alter table public.loads
+  alter column load_value_zar type numeric
+  using private.round_zar(load_value_zar);
+
+alter table public.transporter_vehicles
+  alter column git_cover_limit_zar type numeric
+  using private.round_zar(git_cover_limit_zar);
+
+alter table public.legs
+  alter column git_snapshot_cover_limit_zar type numeric
+  using private.round_zar(git_snapshot_cover_limit_zar);
+
+alter table public.leg_financials
+  alter column customer_rate_share type numeric
+  using private.round_zar(customer_rate_share);
+
+alter table public.leg_financials
+  alter column transporter_cost type numeric
+  using private.round_zar(transporter_cost);
+
+alter table public.git_overrides
+  alter column granted_value_zar type numeric
+  using private.round_zar(granted_value_zar);
+
+alter table public.git_overrides
+  alter column granted_cover_limit_zar type numeric
+  using private.round_zar(granted_cover_limit_zar);
+
+-- --- 5.4 the checks of the two decimals -----------------------------------
+alter table public.loads
+  drop constraint if exists loads_load_value_zar_2dp;
+
+alter table public.loads
+  add constraint loads_load_value_zar_2dp
+  check (load_value_zar = round(load_value_zar, 2)
+         and (abs(load_value_zar) < 1000000000000
+              or load_value_zar = 'NaN'::numeric
+              or load_value_zar = 'Infinity'::numeric));
+
+alter table public.transporter_vehicles
+  drop constraint if exists transporter_vehicles_git_cover_limit_zar_2dp;
+
+alter table public.transporter_vehicles
+  add constraint transporter_vehicles_git_cover_limit_zar_2dp
+  check (git_cover_limit_zar = round(git_cover_limit_zar, 2)
+         and (abs(git_cover_limit_zar) < 1000000000000
+              or git_cover_limit_zar = 'NaN'::numeric
+              or git_cover_limit_zar = 'Infinity'::numeric));
+
+alter table public.legs
+  drop constraint if exists legs_git_snapshot_cover_limit_zar_2dp;
+
+alter table public.legs
+  add constraint legs_git_snapshot_cover_limit_zar_2dp
+  check (git_snapshot_cover_limit_zar = round(git_snapshot_cover_limit_zar, 2)
+         and (abs(git_snapshot_cover_limit_zar) < 1000000000000
+              or git_snapshot_cover_limit_zar = 'NaN'::numeric
+              or git_snapshot_cover_limit_zar = 'Infinity'::numeric));
+
+alter table public.leg_financials
+  drop constraint if exists leg_financials_customer_rate_share_2dp;
+
+alter table public.leg_financials
+  add constraint leg_financials_customer_rate_share_2dp
+  check (customer_rate_share = round(customer_rate_share, 2)
+         and (abs(customer_rate_share) < 1000000000000
+              or customer_rate_share = 'NaN'::numeric
+              or customer_rate_share = 'Infinity'::numeric));
+
+alter table public.leg_financials
+  drop constraint if exists leg_financials_transporter_cost_2dp;
+
+alter table public.leg_financials
+  add constraint leg_financials_transporter_cost_2dp
+  check (transporter_cost = round(transporter_cost, 2)
+         and (abs(transporter_cost) < 1000000000000
+              or transporter_cost = 'NaN'::numeric
+              or transporter_cost = 'Infinity'::numeric));
+
+alter table public.git_overrides
+  drop constraint if exists git_overrides_granted_value_zar_2dp;
+
+alter table public.git_overrides
+  add constraint git_overrides_granted_value_zar_2dp
+  check (granted_value_zar = round(granted_value_zar, 2)
+         and (abs(granted_value_zar) < 1000000000000
+              or granted_value_zar = 'NaN'::numeric
+              or granted_value_zar = 'Infinity'::numeric));
+
+alter table public.git_overrides
+  drop constraint if exists git_overrides_granted_cover_limit_zar_2dp;
+
+alter table public.git_overrides
+  add constraint git_overrides_granted_cover_limit_zar_2dp
+  check (granted_cover_limit_zar = round(granted_cover_limit_zar, 2)
+         and (abs(granted_cover_limit_zar) < 1000000000000
+              or granted_cover_limit_zar = 'NaN'::numeric
+              or granted_cover_limit_zar = 'Infinity'::numeric));
+
+-- --- 5.5 the triggers that round, before every other trigger ---------------
+--
+-- The functions are SECURITY DEFINER: private.round_zar is private to the
+-- server, so the trigger has to run with the rights of the database and not
+-- with the rights of the client that wrote the row.
+--
+create or replace function private.loads_round_money() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.load_value_zar := private.round_zar(new.load_value_zar);
+  return new;
+end
+$$;
+
+create or replace function private.transporter_vehicles_round_money() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.git_cover_limit_zar := private.round_zar(new.git_cover_limit_zar);
+  return new;
+end
+$$;
+
+create or replace function private.legs_round_money() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.git_snapshot_cover_limit_zar := private.round_zar(new.git_snapshot_cover_limit_zar);
+  return new;
+end
+$$;
+
+create or replace function private.leg_financials_round_money() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.customer_rate_share := private.round_zar(new.customer_rate_share);
+  new.transporter_cost := private.round_zar(new.transporter_cost);
+  return new;
+end
+$$;
+
+create or replace function private.git_overrides_round_money() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.granted_value_zar := private.round_zar(new.granted_value_zar);
+  new.granted_cover_limit_zar := private.round_zar(new.granted_cover_limit_zar);
+  return new;
+end
+$$;
+
+drop trigger if exists a00_round_money on public.loads;
+create trigger a00_round_money
+  before insert or update on public.loads
+  for each row execute function private.loads_round_money();
+
+drop trigger if exists a00_round_money on public.transporter_vehicles;
+create trigger a00_round_money
+  before insert or update on public.transporter_vehicles
+  for each row execute function private.transporter_vehicles_round_money();
+
+drop trigger if exists a00_round_money on public.legs;
+create trigger a00_round_money
+  before insert or update on public.legs
+  for each row execute function private.legs_round_money();
+
+drop trigger if exists a00_round_money on public.leg_financials;
+create trigger a00_round_money
+  before insert or update on public.leg_financials
+  for each row execute function private.leg_financials_round_money();
+
+drop trigger if exists a00_round_money on public.git_overrides;
+create trigger a00_round_money
+  before insert or update on public.git_overrides
+  for each row execute function private.git_overrides_round_money();
+
+-- the privileges of the trigger functions: private to the server
+revoke all on function private.loads_round_money() from public, anon, authenticated;
+revoke all on function private.transporter_vehicles_round_money() from public, anon, authenticated;
+revoke all on function private.legs_round_money() from public, anon, authenticated;
+revoke all on function private.leg_financials_round_money() from public, anon, authenticated;
+revoke all on function private.git_overrides_round_money() from public, anon, authenticated;
+
+-- --- 5.6 the view of the margins is created again, exactly as it was ------
+create view public.leg_margins as
+  select f.leg_id,
+         l.load_id,
+         ( f.customer_rate_share
+           * (case when f.customer_currency = 'USD' then f.usd_zar_rate else 1 end)
+           - f.transporter_cost
+           * (case when f.cost_currency = 'USD' then f.usd_zar_rate else 1 end)
+         )::numeric as margin_zar
+    from public.leg_financials f
+    join public.legs l on l.id = f.leg_id
+   where private.current_app_role() in ('finance', 'management');
+
+alter view public.leg_margins set (security_invoker = true);
+
+comment on view public.leg_margins is
+  'The margin of a leg in ZAR - visible to finance and management only. The view runs with the rights of the reader (security_invoker), so the grants and the row level security of the base tables apply to the reader as well.';
+
+grant select on public.leg_margins to authenticated;
+
 commit;

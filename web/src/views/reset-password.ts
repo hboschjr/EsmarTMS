@@ -17,11 +17,14 @@
 //   'ok'            the link was exchanged for the session of the recovery
 //   'other-browser' the code VERIFIER is not in this browser: the link was
 //                   opened somewhere else and it can never be exchanged
-//   'expired'       the exchange failed: the link has expired or it was
+//   'expired'       the exchange was REFUSED: the link has expired or it was
 //                   used already
+//   'failed'        the exchange could not be CHECKED: the network is broken
+//                   or the server is down.  The link may be perfectly good -
+//                   it did not expire
 //
-// With 'other-browser' and with 'expired' the page shows the reason and NO
-// form - a form that could never work is worse than no form.
+// With 'other-browser', with 'expired' and with 'failed' the page shows the
+// reason and NO form - a form that could never work is worse than no form.
 // ---------------------------------------------------------------------------
 
 import { el } from '../dom';
@@ -29,7 +32,7 @@ import { el } from '../dom';
 /**
  * The state of the link of the reset of the password.
  */
-export type ResetLinkState = 'ok' | 'other-browser' | 'expired' | 'none';
+export type ResetLinkState = 'ok' | 'other-browser' | 'expired' | 'failed' | 'none';
 
 /**
  * The message of a link that was opened in another browser.
@@ -42,6 +45,13 @@ export const FOREIGN_MESSAGE =
  */
 export const EXPIRED_MESSAGE =
   'This reset link has expired or was already used. Ask for a new link on the sign-in page.';
+
+/**
+ * The message of a link that could not be checked - the network is broken or
+ * the server is down.  The link did NOT expire: it was never checked.
+ */
+export const FAILED_MESSAGE =
+  'The reset link could not be checked. Check your connection and open the link again.';
 
 /** What the new password needs. */
 export interface ResetPasswordContext {
@@ -60,13 +70,17 @@ export interface ResetPasswordContext {
  * @returns the page
  */
 export function renderResetPassword(context: ResetPasswordContext): HTMLElement {
-  if (context.link === 'other-browser' || context.link === 'expired') {
+  if (context.link === 'other-browser' || context.link === 'expired' || context.link === 'failed') {
     const back = el('button', { type: 'button', class: 'button' }, 'Back to the sign in');
 
     back.addEventListener('click', () => context.onBack());
 
     const message =
-      context.link === 'other-browser' ? FOREIGN_MESSAGE : EXPIRED_MESSAGE;
+      context.link === 'other-browser'
+        ? FOREIGN_MESSAGE
+        : context.link === 'failed'
+          ? FAILED_MESSAGE
+          : EXPIRED_MESSAGE;
 
     return el(
       'main',

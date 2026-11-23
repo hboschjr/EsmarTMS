@@ -202,6 +202,11 @@ function resetLinkState(error: AuthError | null, code: string | null): ResetLink
     // was opened in another browser and it can never be exchanged.
     if (isAuthPKCECodeVerifierMissingError(error)) return 'other-browser';
 
+    // The exchange could not be CHECKED - the network is broken or the
+    // server is down.  The link did NOT expire: it was never checked, and
+    // the user may open it again when the connection is back.
+    if (isRetryableResetError(error)) return 'failed';
+
     // Every other refusal of the exchange - the link has expired, it was
     // used already, or the server says no.
     return 'expired';
@@ -216,6 +221,51 @@ function resetLinkState(error: AuthError | null, code: string | null): ResetLink
   // the code VERIFIER is not in this browser - the link was opened
   // somewhere else.
   return 'other-browser';
+}
+
+/**
+ * Whether the exchange of the code of the link could not be CHECKED.
+ *
+ * The SDK says so itself when the fetch of the exchange failed:
+ * AuthRetryableFetchError is the error of a call that may be tried again.
+ * The same is true of an answer without a status (0 - the request never
+ * reached the server) and of the answer of a server that is in trouble
+ * (500 and more).
+ *
+ * A link that comes back with an error CODE was REFUSED by the server - the
+ * link expired, the link was used already - and the link may not be blamed
+ * for a broken network.  The SDK reports such a refusal with the status 500
+ * and with the code in the details of the error.
+ *
+ * @param error the error of the exchange
+ * @returns whether the link may not be blamed for the refusal
+ */
+function isRetryableResetError(error: AuthError): boolean {
+  // A refusal of the server with a code: the link is the problem.
+  if (hasErrorCode(error)) return false;
+
+  // The error of a fetch that failed may be tried again - the SDK says so.
+  if (error.name === 'AuthRetryableFetchError') return true;
+
+  const status = error.status ?? 0;
+
+  // No answer at all (0) or the answer of a server that is in trouble.
+  return status === 0 || status >= 500;
+}
+
+/**
+ * Whether the refusal of the server carries a code - the code of the link
+ * that expired, of the link that was used already.
+ *
+ * @param error the error of the exchange
+ * @returns whether the error carries a code
+ */
+function hasErrorCode(error: AuthError): boolean {
+  if (typeof error.code === 'string' && error.code !== '') return true;
+
+  const details = (error as AuthError & { details?: { code?: string } | null }).details;
+
+  return typeof details?.code === 'string' && details.code !== '';
 }
 
 /**

@@ -11,11 +11,18 @@
 //   4. every closing goes through closeRecord and the wording of Herman;
 //   5. after a write the record is read again from the server - the
 //      interface never believes its own state.
+//
+// THE COUNTER OF THE RENDERS
+//   Every render takes a number and every number is used once.  A read of
+//   the database is on its way for a while and the user may sign out in
+//   the meantime: a paint that belongs to an old render may never go over
+//   the sign in.  The sign out is there to clear an unattended screen.
 // ---------------------------------------------------------------------------
 
 import type { Session } from '@supabase/supabase-js';
 
 import { fetchLegs, fetchLoad, fetchLoads, fetchProfile, fetchRegistrations } from './api';
+import type { LegRow, LoadRow } from './api';
 import { closeRecord, type CloseClient, type CloseStatus, type CloseTable } from './close';
 import { confirmClose } from './confirm';
 import { clear, el } from './dom';
@@ -65,6 +72,51 @@ let resetError: string | null = null;
 
 /** The message of the last action that the server refused. */
 const errors = new Map<string, string>();
+
+/**
+ * The counter of the renders.
+ *
+ * EVERY render takes a number and every number is only used once: the
+ * number tells whether a render is still the current one.  A read of the
+ * database is on its way for a while - and the user may sign out in the
+ * meantime.  A paint that belongs to an old render may never go over the
+ * sign in: the sign out is there to clear an unattended screen.
+ */
+let renderCount = 0;
+
+/**
+ * The stamp of a render - a painter takes one when it starts and keeps it
+ * until it paints.
+ */
+interface RenderStamp {
+  /** The number of the render that took the stamp. */
+  readonly count: number;
+}
+
+/**
+ * Starts a render and takes its stamp.
+ *
+ * @returns the stamp of the render
+ */
+function beginRender(): RenderStamp {
+  renderCount += 1;
+
+  return { count: renderCount };
+}
+
+/**
+ * Whether the render of the stamp is still the current one.
+ *
+ * The render is current when no other render has started since the stamp
+ * was taken AND when there is still a session - the session that the
+ * onAuthStateChange of Supabase keeps, so that no question is asked again.
+ *
+ * @param stamp the stamp of the render
+ * @returns true when the render may still paint
+ */
+function isCurrent(stamp: RenderStamp): boolean {
+  return stamp.count === renderCount && session !== null;
+}
 
 /**
  * Puts a page on the screen.
@@ -127,6 +179,9 @@ async function handleIdle(): Promise<void> {
   idleNotice = 'You were logged out after 30 minutes without activity.';
 
   await supabase.auth.signOut();
+
+  // The paints that are on their way may not paint over the sign in.
+  renderCount += 1;
 }
 
 /**
@@ -134,6 +189,9 @@ async function handleIdle(): Promise<void> {
  */
 async function handleLogout(): Promise<void> {
   await supabase.auth.signOut();
+
+  // The paints that are on their way may not paint over the sign in.
+  renderCount += 1;
 }
 
 /**
@@ -234,6 +292,10 @@ async function handleClose(
   status: CloseStatus,
   button: HTMLButtonElement,
 ): Promise<void> {
+  // The stamp of the moment: the write takes time and the user may sign out
+  // in the meantime.
+  const stamp: RenderStamp = { count: renderCount };
+
   button.disabled = true;
   errors.delete(id);
 
@@ -245,6 +307,10 @@ async function handleClose(
       status,
       confirmClose,
     );
+
+    // The user may have signed out while the write was on its way: then the
+    // record is not read again and nothing is painted over the sign in.
+    if (!isCurrent(stamp)) return;
 
     if (!result.ok && result.message) {
       // The refusal of the server, unchanged, next to the record.
@@ -279,16 +345,26 @@ function paintFailure(error: unknown): void {
 
 /**
  * Paints the list of the loads.
+ *
+ * @param stamp the stamp of the render
  */
-async function paintLoads(): Promise<void> {
+async function paintLoads(stamp: RenderStamp): Promise<void> {
   let loads;
 
   try {
     loads = await fetchLoads();
   } catch (error) {
+    if (!isCurrent(stamp)) return;
+
     paintFailure(error);
+
     return;
   }
+
+  // The read took time.  The render may not be the current one any more and
+  // the user may have signed out in the meantime: then NOTHING is painted -
+  // the data of the business never goes over the sign in.
+  if (!isCurrent(stamp)) return;
 
   paint(
     renderLoads({
@@ -307,29 +383,51 @@ async function paintLoads(): Promise<void> {
 /**
  * Paints the detail of a load with its legs.
  *
- * @param id the id of the load
+ * @param id    the id of the load
+ * @param stamp the stamp of the render
  */
-async function paintLoad(id: string): Promise<void> {
-  let load;
-  let legs;
-  let registrations;
+async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
+  let load: LoadRow | null;
+  let legs: LegRow[];
 
   try {
-    load = await fetchLoad(id);
+    // The load and its legs are asked for together: the answer of the legs
+    // is on its way while the answer of the load is still on its way.
+    [load, legs] = await Promise.all([fetchLoad(id), fetchLegs(id)]);
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
 
-    if (!load) {
-      navigate('/loads');
-      return;
-    }
+    paintFailure(error);
 
-    legs = await fetchLegs(id);
+    return;
+  }
+
+  // The reads took time.  The render may not be the current one any more and
+  // the user may have signed out in the meantime: then NOTHING is painted -
+  // the data of the business never goes over the sign in.
+  if (!isCurrent(stamp)) return;
+
+  if (!load) {
+    navigate('/loads');
+
+    return;
+  }
+
+  let registrations: Map<string, string>;
+
+  try {
     registrations = await fetchRegistrations(
       legs.map((leg) => leg.vehicle_id).filter((value): value is string => typeof value === 'string'),
     );
   } catch (error) {
+    if (!isCurrent(stamp)) return;
+
     paintFailure(error);
+
     return;
   }
+
+  if (!isCurrent(stamp)) return;
 
   paint(
     renderLoadDetail({
@@ -348,6 +446,9 @@ async function paintLoad(id: string): Promise<void> {
  * Paints the screen that the route and the role of the caller ask for.
  */
 async function render(): Promise<void> {
+  // EVERY render takes a number: it tells the painters of an older render
+  // that their screen is not on the page any more.
+  const stamp = beginRender();
   const route = routeFromPath(window.location.pathname);
 
   // The page of the new password is shown with a session and without one.
@@ -393,12 +494,19 @@ async function render(): Promise<void> {
   }
 
   if (!profileLoaded) {
+    let loaded: Profile | null = null;
+
     try {
-      profile = await fetchProfile(session.user.id);
+      loaded = await fetchProfile(session.user.id);
     } catch {
-      profile = null;
+      loaded = null;
     }
 
+    // The read took time: the render may not be the current one any more and
+    // the user may have signed out in the meantime.
+    if (!isCurrent(stamp)) return;
+
+    profile = loaded;
     profileLoaded = true;
     startIdle();
   }
@@ -429,11 +537,11 @@ async function render(): Promise<void> {
   }
 
   if (route.name === 'load') {
-    await paintLoad(route.id);
+    await paintLoad(route.id, stamp);
     return;
   }
 
-  await paintLoads();
+  await paintLoads(stamp);
 }
 
 /**
@@ -444,6 +552,9 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   // the work happens in the next tick of the clock.
   window.setTimeout(() => {
     if (event === 'SIGNED_OUT') {
+      // The paints that are on their way may not paint over the sign in.
+      renderCount += 1;
+
       session = null;
       profile = null;
       profileLoaded = false;

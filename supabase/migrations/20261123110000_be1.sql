@@ -184,6 +184,15 @@ create index if not exists leg_milestones_leg_id_idx
 --
 -- The cap is a REFUSAL and not a truncation: a text of a thousand
 -- characters is refused and the row is not stored at all.
+--
+-- THE TRIM (Max's rule is "trimmed" - the review round of Dennis,
+-- 23 Nov 2026): the text is TRIMMED on both ends with the SAME set that
+-- private.visible_text() strips - the whitespace of every kind (a tab, a
+-- newline, a CRLF, a no-break space, an em space, U+0085, ...) and the
+-- characters that are invisible and no whitespace at all.  Only the ENDS
+-- are trimmed: a space in the MIDDLE of a text stays as it is, so
+-- private.visible_text() itself may NOT be used as the trim (it would
+-- delete the internal spaces as well).
 -- ===========================================================================
 create or replace function private.be1_clean_text(p_text text) returns text
 language plpgsql
@@ -194,13 +203,19 @@ as $$
 declare
   v_cap     constant int := 200;
   v_trimmed text;
+  -- the SET of the trim - the same set that private.visible_text() strips
+  v_set     constant text :=
+    U&'[[:space:]\00a0\0085\1680\2000-\200b\2028\2029\202f\205f\3000\feff\2060\180e\200c\200d\00ad]';
 begin
   if p_text is null then
     return null;
   end if;
 
-  -- the text is TRIMMED on both ends (the whitespace of every kind)
-  v_trimmed := btrim(p_text, E' \t\n\r\f\v');
+  -- the text is TRIMMED on both ends (the whitespace of every kind and the
+  -- invisible characters) - the run at the start and the run at the end go
+  -- away and nothing in the middle is touched
+  v_trimmed := regexp_replace(p_text,
+                              '^' || v_set || '+|' || v_set || '+$', '', 'g');
 
   -- a text that holds nothing visible is MISSING - never an empty string
   if private.visible_text(v_trimmed) = '' then
@@ -462,6 +477,26 @@ begin
     raise exception 'delete refused: a milestone is history and is never deleted';
   end if;
 
+  -- A MILESTONE BELONGS TO ITS LEG FOR EVER: on an UPDATE the leg, the
+  -- creator and the creation time are restored from the OLD row BEFORE the
+  -- parents are looked up and locked.
+  --
+  -- THE ROOT CAUSE OF THE BYPASS THAT THE REVIEW OF DENNIS FOUND (PR #7,
+  -- 23 Nov 2026): the guard looked up and locked the parents with
+  -- NEW.leg_id and only afterwards restored new.leg_id := old.leg_id.  A
+  -- statement that named an OPEN leg (the decoy) with a new comment, a new
+  -- type and a new instant was therefore judged against the DECOY - the
+  -- guard found an open parent and let the statement through - and the new
+  -- fields were then written onto the ORIGINAL milestone, which stayed
+  -- under its locked parent.  The guard has to judge the parent of the
+  -- milestone that is being written and NEVER the parent that the
+  -- statement names.
+  if tg_op = 'UPDATE' then
+    new.leg_id    := old.leg_id;
+    new.created_by := old.created_by;
+    new.created_at := old.created_at;
+  end if;
+
   -- the leg of the milestone
   select l.load_id into v_load_id
     from public.legs l
@@ -476,6 +511,18 @@ begin
   -- The FOR SHARE waits for the close of the parent and the close of the
   -- parent waits for the milestone: one of the two wins and the other one is
   -- judged against the state that won.
+  --
+  -- THE DEADLOCK OF THE LOCK ORDER (a known and accepted one): the path of
+  -- the milestone takes the LOAD first and the LEG after it, while a direct
+  -- UPDATE of a leg already holds the row lock of the leg and asks for the
+  -- load afterwards (private.git_lock_leg()).  The two paths can therefore
+  -- wait for each other.  The DEADLOCK fails CLOSED: the transaction that
+  -- loses it changes nothing (no bad state) and the caller may retry it.
+  -- The order here is DELIBERATE and it is not changed: a BEFORE trigger
+  -- of an UPDATE of a leg already holds the row of the leg, so that path
+  -- can never take the load first - the two orders can not be made
+  -- consistent without a rewrite of the lock of the leg, and the lock of
+  -- the leg is not a part of BE-1.
   perform 1 from public.loads lo where lo.id = v_load_id for share;
   perform 1 from public.legs l where l.id = new.leg_id for share;
 
@@ -503,13 +550,6 @@ begin
     -- the creator and the creation time belong to the SERVER
     new.created_by := auth.uid();
     new.created_at := now();
-  else
-    -- a milestone belongs to its leg for ever, and the creator and the
-    -- creation time of a milestone belong to the SERVER: they are restored
-    -- on every update
-    new.leg_id    := old.leg_id;
-    new.created_by := old.created_by;
-    new.created_at := old.created_at;
   end if;
 
   return new;

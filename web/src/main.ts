@@ -17,6 +17,13 @@
 //   the database is on its way for a while and the user may sign out in
 //   the meantime: a paint that belongs to an old render may never go over
 //   the sign in.  The sign out is there to clear an unattended screen.
+//
+// THE PAINT OF THE SAME PAGE
+//   A page that is already on the screen is not painted again: the words of
+//   a user who types into the form of the sign in are never thrown away by
+//   a paint that shows the same page.  The event INITIAL_SESSION of Supabase
+//   is NOT a change of the session - the start has read the session itself -
+//   and it may never paint over the sign in.
 // ---------------------------------------------------------------------------
 
 import { isAuthPKCECodeVerifierMissingError, type AuthError, type Session } from '@supabase/supabase-js';
@@ -187,9 +194,19 @@ function resetLinkState(error: AuthError | null, code: string | null): ResetLink
 /**
  * Puts a page on the screen.
  *
+ * A page that is ALREADY on the screen is not put on the screen again: the
+ * words of a user who types into the form of the sign in are not thrown away
+ * by a paint that shows the same page.  The page is built and compared with
+ * the one on the screen - and only a DIFFERENT page replaces the one that is
+ * there.
+ *
  * @param node the page
  */
 function paint(node: HTMLElement): void {
+  // The page on the screen and the page that is about to be painted are the
+  // SAME page - the user may be typing in it: the page stays as it is.
+  if (app.innerHTML === node.outerHTML) return;
+
   clear(app);
   app.appendChild(node);
 }
@@ -682,6 +699,23 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 
       navigate('/login');
       void render();
+
+      return;
+    }
+
+    // THE SESSION OF THE START IS NOT A CHANGE OF THE SESSION.
+    //   The event INITIAL_SESSION is the SDK saying: "this is the session
+    //   that the browser has".  The start of the interface has read that
+    //   session itself (start() -> getSession) and has painted the screen of
+    //   it.  A paint here paints the sign in a SECOND time - and a user who
+    //   typed in between the two paints loses every word: the second form is
+    //   empty, the click on "Sign in" finds nothing to send and NO request
+    //   ever leaves the browser.
+    //
+    //   The session is still taken (the SDK may know it before the start has
+    //   read it) but the page is left alone: the screen of the start stays.
+    if (event === 'INITIAL_SESSION') {
+      if (nextSession !== null) session = nextSession;
 
       return;
     }

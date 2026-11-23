@@ -374,14 +374,28 @@ select tap.is_true($sql$
                        and c.data_type    = e.data_type));$sql$,
   'P3-01: public.transporter_vehicles has the new PR3 columns');
 
--- Tommy's decision D2: PR3 adds NO customer-reference column to the loads (no
--- customer_reference, no request details, no commercial requirements).
+-- Tommy's decision D2: PR3 itself adds NO customer-reference column to the
+-- loads (no customer_reference, no request details, no commercial
+-- requirements).
 --
 -- The ONE column that PR3 adds to the loads is public.loads.edit_reason, and it
 -- is the column of D7 (the written reason of a management edit of a delivered
 -- load - P3-06k).  The owner has ruled (rule 15s, 22 Nov 2026): D2 bars the
 -- CUSTOMER-REFERENCE fields, D7 needs edit_reason, so the list of the columns
 -- of the loads allows EXACTLY that one column and nothing else.
+--
+-- BE-1 (the plan of 23 Nov 2026, Herman's OK, Max's decisions of 23 Nov 2026
+-- 10:07 SAST) adds SEVEN approved fields to the loads:
+--
+--   customer_reference, customer_request_details, commercial_requirements,
+--   depot, controller, loadcon_sent_to_transporter_at and
+--   loadcon_sent_to_customer_at.
+--
+-- This assertion stays an EXACT allowlist: it still refuses every column
+-- that nobody approved - it is the guard against a column that sneaks into
+-- the loads - and it now names the seven fields of BE-1 next to the
+-- edit_reason of D7.  The assertion is RED until the migration of BE-1 is
+-- applied (the seven columns do not exist yet).
 --
 -- The columns of D7 on the LEGS (public.legs.edit_reason and the three frozen
 -- GIT snapshot columns) are not in this list - this assertion is about the
@@ -391,9 +405,11 @@ select tap.is_true($sql$
             from information_schema.columns c
            where c.table_schema = 'public'
              and c.table_name   = 'loads')
-       = array['created_at','created_by','customer_id','edit_reason','id','kind',
-               'load_value_zar','loadcon','notes','related_load_id','status'];$sql$,
-  'P3-01: public.loads carries no new column but the edit_reason of D7 (decision D2)');
+       = array['commercial_requirements','controller','created_at','created_by','customer_id',
+               'customer_reference','customer_request_details','depot','edit_reason','id','kind',
+               'load_value_zar','loadcon','loadcon_sent_to_customer_at',
+               'loadcon_sent_to_transporter_at','notes','related_load_id','status'];$sql$,
+  'P3-01: public.loads carries exactly the approved columns - the edit_reason of D7 and the seven fields of BE-1 - and no other column');
 
 -- Tommy's decision D3: there is no "untrusted" column anywhere
 select tap.is_true($sql$

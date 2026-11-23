@@ -1,0 +1,68 @@
+name: db
+
+# ---------------------------------------------------------------------------
+# The suite of the DATABASE of a pull request that touches the database.
+#
+# It runs the plain-SQL suite (scripts/test.sh) against a PostgreSQL 17 of
+# the runner itself - a service container with the trust authentication.
+#
+# There is NO secret in this workflow: the database of the test is a
+# throwaway container of the runner, it holds nothing but the fixtures of the
+# tests and it is thrown away with the runner.  The workflow needs no
+# Supabase project and no key of any kind.
+#
+# The image of the runner (ubuntu-latest) already carries the client of
+# PostgreSQL (psql, createdb and dropdb), so no step installs anything.
+#
+# The suite needs the address of the container: PGHOST, PGPORT and PGUSER
+# are passed to it, so that scripts/test.sh does not fall back to its default
+# of /tmp:54329.  The port is the literal 5432, because the service publishes
+# 5432:5432 and the job context is NOT available in the env of a job.
+# ---------------------------------------------------------------------------
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/db.yml'
+  push:
+    paths:
+      - 'supabase/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/db.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  db:
+    name: the suite of the database
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+
+    steps:
+      - name: The code
+        uses: actions/checkout@v4
+
+      - name: The suite of the database
+        run: bash scripts/test.sh

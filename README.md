@@ -4,21 +4,26 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built** and the **clean-up PR 1** (the
+**PR3 (the onboarding records) is built**, the **clean-up PR 1** (the
 advisor of the database, the money of Herman and the words of the interface)
-is built with it: the suite has **1523 tests** - the **297** tests of the
-files 01 to 12 (PR1 and PR2), the **1164** tests of the files 13 to 30 (the
-onboarding records, the Storage objects, the delivered lock, the carried-over
-fixes, the review rounds 1 to 8 of Dennis - the must-fixes, the small
-should-fixes, the closure races, the decisions of Herman and the owner review
-of N2 - and the clean-up PR 1: the delivery lock, the indexes, the policies,
-the audit of the delivered legs and the money), the **10** tests of the
-concurrency test and the **52** tests of the upgrade test.  The migrations
-are **27** in all: the **nine** of PR1 and PR2, the **17** of PR3 (the
-records, the rules, the Storage objects, the delivered lock, the review round
-1, the cancelled lock, the blank payment schedule, the review round 2 and the
-review rounds 3 to 8) and the **one** of the clean-up PR 1
-(`20261123100000_cleanup1.sql`).
+is built with it and **BE-1** (the operational load fields, the leg addresses,
+the drivers and the milestones) is built with that: the suite has **1635
+tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1164**
+tests of the files 13 to 30 (the onboarding records, the Storage objects, the
+delivered lock, the carried-over fixes, the review rounds 1 to 8 of Dennis -
+the must-fixes, the small should-fixes, the closure races, the decisions of
+Herman and the owner review of N2 - and the clean-up PR 1: the delivery lock,
+the indexes, the policies, the audit of the delivered legs and the money), the
+**107** tests of the file 31 (BE-1: the seven new columns of the loads, the
+three new columns of the legs, the table of the milestones, the normalisation
+of the text, the access matrix, the locks of the milestones and the rules of
+the milestones), the **12** tests of the concurrency test and the **55** tests
+of the upgrade test.  The migrations are **28** in all: the **nine** of PR1
+and PR2, the **17** of PR3 (the records, the rules, the Storage objects, the
+delivered lock, the review round 1, the cancelled lock, the blank payment
+schedule, the review round 2 and the review rounds 3 to 8), the **one** of the
+clean-up PR 1 (`20261123100000_cleanup1.sql`) and the **one** of BE-1
+(`20261123110000_be1.sql`).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.
@@ -39,6 +44,17 @@ assertion accepts ALL of its consistent outcomes (the two of the deadlock and
 the third one: the edit of operations was committed BEFORE the close of the
 load started - a legitimate serial order and not a bug).  The write-up is in
 the review round 1 section of `PR3_DESCRIPTION.md`.
+
+**The lock order of the milestones (BE-1)** is the same shape: the guard of
+the milestones takes the LOAD first and the LEG after it, while a direct
+`UPDATE` of a leg already holds the row of the leg and asks for the load
+afterwards (`private.git_lock_leg()`).  The two paths can therefore wait for
+each other.  The DEADLOCK fails CLOSED - the transaction that loses it
+changes nothing (there is no bad state) and the caller may retry it - and
+the order of the milestone path is DELIBERATE: a BEFORE trigger of an UPDATE
+of a leg already holds the row of the leg, so that path can never take the
+load first.  Making the two orders the same would mean a rewrite of the lock
+of the leg, and the lock of the leg is not a part of BE-1.
 
 **The decisions of Herman of 22 Nov 12:56 SAST (the round 1 of PR3)**:
 * a CANCELLED load is finished history, exactly like a delivered one: it is
@@ -140,7 +156,7 @@ assertions were RED against the head 911a9c3:
 | --- | --- |
 | `supabase/local/00_supabase_stub.sql` | LOCAL ONLY imitation of Supabase (`anon` / `authenticated` / `service_role`, schema `auth`, `auth.users`, `auth.uid()`, `auth.jwt()`). Never deployed. |
 | `supabase/local/01_storage_stub.sql` | LOCAL ONLY imitation of the Supabase Storage (schema `storage`, `storage.buckets`, `storage.objects`, `storage.foldername()`, `storage.filename()`). Never deployed, and NEVER a migration - the storage schema belongs to the platform. |
-| `supabase/migrations/*.sql` | the real migrations, applied in filename order. They never touch the `auth` schema, so they stay valid on real Supabase. |
+| `supabase/migrations/*.sql` | the real migrations, applied in filename order. They never touch the `auth` schema, so they stay valid on real Supabase.  The last one is `20261123110000_be1.sql` (BE-1: the seven new columns of the loads, the three new columns of the legs, the table of the milestones and the rules of the driver). |
 | `tests/helpers.sql` | the `tap` helper toolkit (`tap.ok`, `tap.is_count`, `tap.throws`, `tap.lives`, `tap.login`, ...). |
 | `tests/seed.sql` | shared seed data (made-up users, customers, transporters, vehicles, loads, legs, leg financials). |
 | `tests/NN_*.sql` | the test files, one per area, each with `-- plan: N` in the first line. |
@@ -160,10 +176,12 @@ assertions were RED against the head 911a9c3:
 | `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
 | `tests/29_cleanup1.sql` | the RED tests of the clean-up PR 1 (the `CL2-*`, `CL3-*`, `CL4-*`, `CL6-*` and `CL7-*` assertions). |
 | `tests/30_money.sql` | the tests of the money of Herman (the `M-1*` to `M-7*` assertions): the function private.round_zar, every money column, the no-negatives of the two copied columns and the catalog of the money. |
+| `tests/31_be1.sql` | the tests of BE-1 (the `BE1-*` assertions): the catalog of the seven new columns of the loads, of the three new columns of the legs and of the table of the milestones, the normalisation of the text (trimmed, a blank is NULL, a cap of 200 characters), the sent timestamps, the driver of a leg, the access matrix, the locks of the milestones and the rules of the milestones (the server stamp, the immovable leg, the audit, the no-delete). |
 | `docs/money.md` | the rules of the money of Herman: the rounding by the third decimal, the conversion in SQL, the display and the note of the export of Sage. |
 | `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
+| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/` or `scripts/`.  There is NO secret in it and it never touches a Supabase project. |
 
 ## Running the tests
 
@@ -174,6 +192,15 @@ scripts/test.sh
 Needs a local PostgreSQL 17 on the socket `/tmp`, port `54329`, user `postgres`,
 trust authentication. Override with `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`
 (default database `tms_test`).
+
+**THE CI OF THE DATABASE**: `.github/workflows/db.yml` runs the very same
+`scripts/test.sh` on a pull request that touches `supabase/`, `tests/` or
+`scripts/`.  It runs against a `postgres:17` service container of the runner
+with `POSTGRES_HOST_AUTH_METHOD: trust` and it passes `PGHOST`, `PGPORT` and
+`PGUSER` to the runner, so that the script does not fall back to its default
+of `/tmp:54329`.  There is no secret in it: the database of the test is a
+throwaway container of the runner and it holds nothing but the fixtures of the
+tests.
 
 The runner drops and recreates `tms_test`, applies the local Supabase stubs
 (`supabase/local/00_supabase_stub.sql` and, since PR3,

@@ -174,11 +174,16 @@ function writeActivity(now: number = Date.now()): void {
 
 /**
  * The idle logout: the session goes and the sign in says why.
+ *
+ * The idle logout signs THIS device out only: the scope of the call is
+ * "local".  The explicit log out of the button keeps the default of the SDK
+ * ("global"): a user who logs out on purpose is out of his other devices as
+ * well.
  */
 async function handleIdle(): Promise<void> {
   idleNotice = 'You were logged out after 30 minutes without activity.';
 
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: 'local' });
 
   // The paints that are on their way may not paint over the sign in.
   renderCount += 1;

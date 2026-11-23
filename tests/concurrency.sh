@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 10
+# plan: 12
 # ---------------------------------------------------------------------------
 # tests/concurrency.sh
 #
@@ -16,7 +16,7 @@
 # The second test is the concurrent GIT race of the PR1 review (Dennis, must-fix
 # 8) - see the R1-8 section at the bottom of this file.
 #
-# Prints exactly ten result lines:
+# Prints exactly twelve result lines:
 #   ok - concurrent creation issues 100 unique loadcons
 #   not ok - concurrent creation issues 100 unique loadcons (...)
 #   ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
@@ -37,6 +37,10 @@
 #   not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (...)
 #   ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state
 #   not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (...)
+#   ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state
+#   not ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state (...)
+#   ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state
+#   not ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state (...)
 # ---------------------------------------------------------------------------
 set -u
 
@@ -1126,4 +1130,275 @@ if [ -z "${RACE_FAILURE:-}" ]; then
   echo "ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state"
 else
   echo "not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
+fi
+
+# ---------------------------------------------------------------------------
+# BE1-C1 and BE1-C2: the race of the DRIVER OF A LEG against the MOVE of the
+# driver to another transporter
+#
+# THE RULE of BE-1: the driver of a leg belongs to the transporter of the leg.
+# Two writes may not break that rule:
+#   session A assigns a driver to a leg (the operations user);
+#   session B moves the driver to another transporter (the administration).
+#
+# BOTH orders are raced:
+#   BE1-C1 - the assignment comes first: session A assigns the driver to the
+#     leg and holds its transaction open, session B moves the driver;
+#   BE1-C2 - the move comes first: session A moves the driver and holds its
+#     transaction open, session B assigns the driver to the leg.
+#
+# THE START ORDER IS PROVEN AND NEVER SLEPT ON: the script polls the
+# catalogue until the row lock of the row of session A is held by session A
+# (the xid of the row is the xid of the open transaction of A).  When the
+# order can not be proven the test FAILS LOUDLY and the second session is NOT
+# started on a guess.
+#
+# THE LOCKS are the point of the race: the guard of the leg locks the driver
+# FOR SHARE and the guard of the driver locks the row FOR NO KEY UPDATE, so
+# the two writes are serialised.  The assignment of a matching driver and the
+# move of a driver that a leg references are BOTH refused by the rules of
+# BE-1 - so EXACTLY ONE of the two writes may commit.
+#
+# THE ASSERTION is on the state that is STORED:
+#   * the driver of a leg always belongs to the transporter of the leg (the
+#     invariant is never broken - not in ONE of the two orders);
+#   * exactly one of the two writes committed.
+#
+# The rule of the driver of a leg is a rule of BE-1: on main the column
+# public.legs.driver_id does not exist, so the assignment fails and BOTH
+# tests are RED until the migration of BE-1 is applied.
+# ---------------------------------------------------------------------------
+BE1_T1_ID='b0000000-0000-4000-8000-0000000000d1'
+BE1_T2_ID='b0000000-0000-4000-8000-0000000000d2'
+BE1_DRV_ID='d0000000-0000-4000-8000-0000000000d1'
+BE1_LOAD_ID='10000000-0000-4000-8000-0000000000d1'
+BE1_LEG_ID='20000000-0000-4000-8000-0000000000d1'
+BE1_OPS_ID='a0000000-0000-4000-8000-0000000000d1'
+BE1_ADMIN_ID='a0000000-0000-4000-8000-0000000000d2'
+
+# the setup of the races: two transporters, a driver of the first one, a load
+# and a leg of the first one.  The setup runs as postgres (the rules under
+# test are the rules of the concurrency, not the RLS of the setup).
+"${PSQL[@]}" -c "
+  insert into auth.users (id, email) values
+    ('${BE1_OPS_ID}',   'race-ops-be1@test.local'),
+    ('${BE1_ADMIN_ID}', 'race-admin-be1@test.local')
+  on conflict (id) do nothing;
+
+  insert into public.app_users (user_id, role, active)
+  values ('${BE1_OPS_ID}',   'operations',     true),
+         ('${BE1_ADMIN_ID}', 'administration', true)
+  on conflict (user_id) do nothing;
+
+  insert into public.transporters (id, name, sage_code, sage_name, status)
+  values ('${BE1_T1_ID}', 'Test Race Transporter BE1 A', 'TR-RACE-BE1-1',
+          'Test Race Transporter BE1 A', 'draft'),
+         ('${BE1_T2_ID}', 'Test Race Transporter BE1 B', 'TR-RACE-BE1-2',
+          'Test Race Transporter BE1 B', 'draft')
+  on conflict (id) do nothing;
+
+  insert into public.transporter_drivers
+    (id, transporter_id, full_name, licence_number, licence_expiry)
+  values ('${BE1_DRV_ID}', '${BE1_T1_ID}', 'Test Race Driver BE1',
+          'LIC-RACE-BE1-01', current_date + 900)
+  on conflict (id) do nothing;
+
+  insert into public.loads (id, kind, customer_id, load_value_zar)
+  values ('${BE1_LOAD_ID}', 'LC', '${CUSTOMER_ID}', 1000.00)
+  on conflict (id) do nothing;
+
+  insert into public.legs (id, load_id, seq, transporter_id, delivery_date)
+  values ('${BE1_LEG_ID}', '${BE1_LOAD_ID}', 1, '${BE1_T1_ID}', current_date + 10)
+  on conflict (id) do nothing;" >/dev/null 2>&1
+
+# ---------------------------------------------------------------------------
+# be1_driver_race <order> - ONE race of BE-1
+#
+# The argument is the order of the two sessions:
+#   'assign' - session A assigns the driver to the leg, session B moves the
+#              driver;
+#   'move'   - session A moves the driver, session B assigns the driver.
+#
+# The globals of the caller that the function reads:
+#   BE1_T1_ID, BE1_T2_ID, BE1_DRV_ID, BE1_LEG_ID, BE1_OPS_ID, BE1_ADMIN_ID
+#
+# The function sets:
+#   BE1_FAILURE - the reason of the failure (empty when the race is
+#                 consistent);
+#   BE1_DETAIL  - the state and the errors of the sessions.
+# ---------------------------------------------------------------------------
+be1_driver_race() {
+  local order="$1"
+  local tag="be1_${order}"
+  local held proven a_out b_out a_pid b_pid
+  local leg_driver drv_trans broken
+
+  BE1_FAILURE=''
+  BE1_DETAIL=''
+
+  # the fixture is put back: the leg has NO driver and the driver is on the
+  # FIRST transporter
+  "${PSQL[@]}" -c "
+    update public.legs set driver_id = null where id = '${BE1_LEG_ID}';
+    update public.transporter_drivers set transporter_id = '${BE1_T1_ID}'
+     where id = '${BE1_DRV_ID}';" >/dev/null 2>&1
+
+  if [ "$order" = "assign" ]; then
+    # session A: the ASSIGNMENT of the driver (it holds its transaction open)
+    cat >"$work/${tag}_a.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${BE1_OPS_ID}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.legs set driver_id = '${BE1_DRV_ID}' where id = '${BE1_LEG_ID}';
+select pg_sleep(5);
+commit;
+SQL
+    # session B: the MOVE of the driver
+    cat >"$work/${tag}_b.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${BE1_ADMIN_ID}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.transporter_drivers set transporter_id = '${BE1_T2_ID}'
+ where id = '${BE1_DRV_ID}';
+commit;
+SQL
+    BE1_ROW_TABLE='legs'
+    BE1_ROW_ID="${BE1_LEG_ID}"
+  else
+    # session A: the MOVE of the driver (it holds its transaction open)
+    cat >"$work/${tag}_a.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${BE1_ADMIN_ID}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.transporter_drivers set transporter_id = '${BE1_T2_ID}'
+ where id = '${BE1_DRV_ID}';
+select pg_sleep(5);
+commit;
+SQL
+    # session B: the ASSIGNMENT of the driver
+    cat >"$work/${tag}_b.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${BE1_OPS_ID}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.legs set driver_id = '${BE1_DRV_ID}' where id = '${BE1_LEG_ID}';
+commit;
+SQL
+    BE1_ROW_TABLE='transporter_drivers'
+    BE1_ROW_ID="${BE1_DRV_ID}"
+  fi
+
+  PGAPPNAME="race_${tag}_a" "${PSQL[@]}" -f "$work/${tag}_a.sql" \
+    >"$work/${tag}_a.out" 2>&1 &
+  a_pid=$!
+
+  # the ORDER is PROVEN: the xid of the row of session A is the xid of the
+  # OPEN transaction of session A - A holds the row lock of the row
+  proven='no'
+  for _ in $(seq 1 100); do
+    held="$("${PSQL[@]}" -c "
+      select count(*)
+        from public.${BE1_ROW_TABLE} r, pg_stat_activity a
+       where r.id = '${BE1_ROW_ID}'
+         and a.application_name = 'race_${tag}_a'
+         and a.backend_xid is not null
+         and r.xmax::text::bigint = a.backend_xid::text::bigint;" 2>/dev/null \
+      | head -n 1 | tr -d '[:space:]')"
+    if [ "${held:-0}" = "1" ]; then
+      proven='yes'
+      break
+    fi
+    sleep 0.2
+  done
+
+  if [ "$proven" = "yes" ]; then
+    PGAPPNAME="race_${tag}_b" "${PSQL[@]}" -f "$work/${tag}_b.sql" \
+      >"$work/${tag}_b.out" 2>&1 &
+    b_pid=$!
+    wait "$b_pid" 2>/dev/null
+    wait "$a_pid" 2>/dev/null
+  else
+    wait "$a_pid" 2>/dev/null
+    BE1_FAILURE="the row lock of session A was never taken - the order of the race was NOT proven"
+    BE1_DETAIL="A=[$(grep -i 'error' "$work/${tag}_a.out" | head -n 2 | tr '\n' ' ')]"
+    return
+  fi
+
+  a_out="$(grep -i 'error' "$work/${tag}_a.out" | head -n 2 | tr '\n' ' ')"
+  b_out="$(grep -i 'error' "$work/${tag}_b.out" | head -n 2 | tr '\n' ' ')"
+
+  # the state of the race: the driver of the leg, the transporter of the
+  # driver and the legs whose driver belongs to another transporter
+  leg_driver="$("${PSQL[@]}" -c "
+    select coalesce((select driver_id::text from public.legs
+                      where id = '${BE1_LEG_ID}'), 'none');" 2>/dev/null \
+    | head -n 1 | tr -d '[:space:]')"
+  drv_trans="$("${PSQL[@]}" -c "
+    select coalesce((select transporter_id::text from public.transporter_drivers
+                      where id = '${BE1_DRV_ID}'), 'none');" 2>/dev/null \
+    | head -n 1 | tr -d '[:space:]')"
+  broken="$("${PSQL[@]}" -c "
+    select count(*)
+      from public.legs l
+      join public.transporter_drivers d on d.id = l.driver_id
+     where l.driver_id is not null
+       and d.transporter_id is distinct from l.transporter_id;" 2>/dev/null \
+    | head -n 1 | tr -d '[:space:]')"
+
+  BE1_DETAIL="the driver of the leg=[${leg_driver:-unknown}] the transporter of the driver=[${drv_trans:-unknown}] broken legs=[${broken:-unknown}] A=[${a_out:-no error}] B=[${b_out:-no error}]"
+
+  # the state has to be readable at all: the column of the driver of a leg is
+  # a column of BE-1 and it is RED until the migration of BE-1 is applied
+  if [ -z "${leg_driver:-}" ] || [ -z "${broken:-}" ]; then
+    BE1_FAILURE="the state of the race could not be read - public.legs.driver_id does not exist yet"
+    return
+  fi
+
+  # the INVARIANT: the driver of a leg belongs to the transporter of the leg
+  if [ "${broken:-1}" != "0" ]; then
+    BE1_FAILURE="${broken} legs carry a driver of another transporter"
+    return
+  fi
+
+  # exactly ONE of the two writes may commit
+  if [ "$order" = "assign" ]; then
+    if [ "${leg_driver}" != "${BE1_DRV_ID}" ]; then
+      BE1_FAILURE="the assignment of the driver did not commit (the leg has the driver [${leg_driver}])"
+      return
+    fi
+    if [ "${drv_trans}" != "${BE1_T1_ID}" ]; then
+      BE1_FAILURE="the move of the driver committed as well - the driver is on the transporter [${drv_trans}] and the leg still has it"
+      return
+    fi
+  else
+    if [ "${drv_trans}" != "${BE1_T2_ID}" ]; then
+      BE1_FAILURE="the move of the driver did not commit (the driver is on the transporter [${drv_trans}])"
+      return
+    fi
+    if [ "${leg_driver}" = "${BE1_DRV_ID}" ]; then
+      BE1_FAILURE="the assignment of the driver committed as well - the leg has the driver of another transporter"
+      return
+    fi
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# BE1-C1: the assignment of the driver comes first
+# ---------------------------------------------------------------------------
+be1_driver_race 'assign'
+
+if [ -z "${BE1_FAILURE:-}" ]; then
+  echo "ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state"
+else
+  echo "not ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state (${BE1_FAILURE} ${BE1_DETAIL})"
+fi
+
+# ---------------------------------------------------------------------------
+# BE1-C2: the move of the driver comes first
+# ---------------------------------------------------------------------------
+be1_driver_race 'move'
+
+if [ -z "${BE1_FAILURE:-}" ]; then
+  echo "ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state"
+else
+  echo "not ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state (${BE1_FAILURE} ${BE1_DETAIL})"
 fi

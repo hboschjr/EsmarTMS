@@ -1,4 +1,4 @@
-# plan: 52
+# plan: 55
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -29,6 +29,12 @@
 #     forced legacy snapshot carries a negative cover, the check of that row
 #     stays NOT VALID (and the NOTICE names it), the check of the granted
 #     cover is VALIDATED and a CLEAN upgrade ends with BOTH checks VALIDATED.
+#   * the UPGRADE OF BE-1 (the operational load fields, the leg addresses, the
+#     drivers and the milestones): the catalog of the upgraded database is the
+#     catalog of the clean upgrade (BE1-U1), the legs that were delivered and
+#     cancelled before BE-1 refuse a milestone (BE1-U2) and an open draft of
+#     the upgrade uses the new columns and the timeline of the milestones like
+#     a fresh database (BE1-U3).
 #
 # The migrations of PR3 are NOT a list in this file: the script globs
 # supabase/migrations/*.sql in filename order and applies every migration
@@ -299,7 +305,10 @@ NAMES=(
   'CL8-U2: the check of the snapshot of the leg stays NOT VALID (the legacy leg breaks it)',
   'CL8-U3: the NOTICE of the migration names the legacy leg that breaks the check of the snapshot',
   'CL8-U4: the check of the granted cover is VALIDATED after the upgrade (no row breaks it)',
-  'CL8-U5: the checks of the CLEAN upgrade are VALIDATED (the fresh path)'
+  'CL8-U5: the checks of the CLEAN upgrade are VALIDATED (the fresh path)',
+  'BE1-U1: the catalog of BE-1 of the upgraded database is the catalog of the fresh database',
+  'BE1-U2: the legs that were delivered and cancelled before BE-1 refuse a milestone',
+  'BE1-U3: an upgraded open draft uses the new columns and the timeline of the milestones like a fresh database'
 )
 
 # the number of the result lines this file prints
@@ -2032,6 +2041,113 @@ if [ "$c1_clean_validated" = "2" ]; then
   result_ok 52
 else
   result_not_ok 52 "the clean upgrade ends with ${c1_clean_validated:-0}/2 VALIDATED checks - they have to be VALIDATED (no row breaks them)"
+fi
+
+# ---------------------------------------------------------------------------
+# 53 - 55 - THE UPGRADE OF BE-1 (the operational load fields, the leg
+#            addresses, the drivers and the milestones)
+#
+# BE-1 adds the seven columns of the loads, the three columns of the legs and
+# the new table of the milestones.  The upgrade has to be as safe as a fresh
+# install:
+#   BE1-U1 - the catalog of the upgraded database is the catalog of the CLEAN
+#            upgrade (the fresh path): the same columns, with the same types,
+#            on the same tables;
+#   BE1-U2 - the legs that were DELIVERED and CANCELLED before BE-1 refuse a
+#            milestone: a milestone locks with its parent, and the parents of
+#            the upgrade are closed history;
+#   BE1-U3 - an OPEN DRAFT of the upgrade uses the new columns and the
+#            timeline of the milestones exactly like a fresh database.
+#
+# The ids of the fixtures (the seed of the suite - the open draft of the
+# upgrade):
+#   10000000-0000-4000-8000-000000000001  the open draft load of the seed
+#   20000000-0000-4000-8000-000000000001  its open leg
+#   20000000-0000-4000-8000-0000000000e1  the leg that was delivered before PR3
+#   20000000-0000-4000-8000-0000000000e3  the leg that was cancelled before PR3
+#   30000000-0000-4000-8000-0000000000d1  the milestone of the delivered leg
+#   30000000-0000-4000-8000-0000000000d2  the milestone of the cancelled leg
+#   30000000-0000-4000-8000-0000000000d3  the milestone of the open draft
+# ---------------------------------------------------------------------------
+
+# the catalog of BE-1: the seven columns of the loads, the three columns of
+# the legs and the whole table of the milestones
+BE1_CATALOG_SQL="select coalesce(string_agg(table_name || '.' || column_name || ':' || data_type, ',' order by table_name, column_name), '')
+                   from information_schema.columns
+                  where table_schema = 'public'
+                    and ((table_name = 'loads'
+                          and column_name in ('customer_reference','customer_request_details','commercial_requirements','depot','controller','loadcon_sent_to_transporter_at','loadcon_sent_to_customer_at'))
+                      or (table_name = 'legs'
+                          and column_name in ('loading_address','offloading_address','driver_id'))
+                      or (table_name = 'leg_milestones'))"
+
+be1_upgraded_catalog="$(query "$BE1_CATALOG_SQL")"
+be1_clean_catalog="$(query_clean "$BE1_CATALOG_SQL")"
+
+if [ -n "$be1_upgraded_catalog" ] && [ "$be1_upgraded_catalog" = "$be1_clean_catalog" ]; then
+  result_ok 53
+else
+  result_not_ok 53 "the catalog of BE-1 of the upgraded database is [${be1_upgraded_catalog:-gone}] and the catalog of the clean database is [${be1_clean_catalog:-gone}] - they have to be the same"
+fi
+
+# a MISSING object is NOT a refusal: the statement never reached the rule
+# under test
+be1_refused() {
+  case "$1" in
+    *"does not exist"*)                                  printf '0' ;;
+    *"undefined_table"*|*"undefined_column"*|*"undefined_function"*) printf '0' ;;
+    *ERROR*)                                             printf '1' ;;
+    *)                                                   printf '0' ;;
+  esac
+}
+
+# the milestone on the leg that was delivered before PR3
+run_as "${OPERATIONS_ID}" "insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
+  values ('30000000-0000-4000-8000-0000000000d1', '${LEG_WITH_VEHICLE}', 'offloaded', now());" || true
+be1_u2_delivered="$(be1_refused "${RUN_OUTPUT}")"
+
+# the milestone on the leg that was cancelled before PR3
+run_as "${OPERATIONS_ID}" "insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
+  values ('30000000-0000-4000-8000-0000000000d2', '${CANCELLED_LEG_WITH_VEHICLE}', 'offloaded', now());" || true
+be1_u2_cancelled="$(be1_refused "${RUN_OUTPUT}")"
+
+be1_u2_stored="$(query "select count(*) from public.leg_milestones
+                         where id in ('30000000-0000-4000-8000-0000000000d1',
+                                      '30000000-0000-4000-8000-0000000000d2');")"
+
+if [ "$be1_u2_delivered" = "1" ] && [ "$be1_u2_cancelled" = "1" ] && [ "$be1_u2_stored" = "0" ]; then
+  result_ok 54
+else
+  result_not_ok 54 "the delivered leg refused [${be1_u2_delivered:-unknown}] and the cancelled leg refused [${be1_u2_cancelled:-unknown}] and the stored milestones are [${be1_u2_stored:-not countable}] - the two has to be refused and none may be stored"
+fi
+
+# the open draft of the upgrade: the new columns of the load and the timeline
+# of the milestones
+run_as "${OPERATIONS_ID}" "update public.loads
+    set customer_reference = 'BE1-UPGRADED',
+        depot = 'Depot Upgraded',
+        controller = 'Controller Upgraded',
+        loadcon_sent_to_transporter_at = '2026-11-23 09:00:00+02'
+  where id = '10000000-0000-4000-8000-000000000001';" || true
+be1_u3_load="$(query "select count(*) from public.loads
+                       where id = '10000000-0000-4000-8000-000000000001'
+                         and customer_reference = 'BE1-UPGRADED'
+                         and depot = 'Depot Upgraded'
+                         and controller = 'Controller Upgraded'
+                         and loadcon_sent_to_transporter_at = '2026-11-23 09:00:00+02'::timestamptz;")"
+
+run_as "${OPERATIONS_ID}" "insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
+  values ('30000000-0000-4000-8000-0000000000d3', '20000000-0000-4000-8000-000000000001',
+          'loading', now(), 'the timeline of the upgraded draft');" || true
+be1_u3_milestone="$(query "select count(*) from public.leg_milestones
+                            where id = '30000000-0000-4000-8000-0000000000d3'
+                              and milestone_type = 'loading'
+                              and comment = 'the timeline of the upgraded draft';")"
+
+if [ "$be1_u3_load" = "1" ] && [ "$be1_u3_milestone" = "1" ]; then
+  result_ok 55
+else
+  result_not_ok 55 "the new columns of the open draft are [${be1_u3_load:-not countable}] (1 is expected) and the milestone is [${be1_u3_milestone:-not countable}] (1 is expected) - both of them have to be stored"
 fi
 
 # ---------------------------------------------------------------------------

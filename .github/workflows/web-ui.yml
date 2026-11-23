@@ -62,3 +62,16 @@ jobs:
 
       - name: The quiet scan of the built bundle
         run: npm run check:secrets
+
+      # -------------------------------------------------------------------------
+      # The MOCKED browser tests.
+      #
+      # They need NO secret and NO test user: the Supabase of every test is a
+      # fake that is written in web/e2e/mocked/.  The browser of Playwright is
+      # the only thing that is downloaded here.
+      # -------------------------------------------------------------------------
+      - name: The browser of the mocked tests
+        run: npx playwright install --with-deps chromium
+
+      - name: The mocked browser tests
+        run: npm run e2e:mocked

@@ -78,6 +78,21 @@ const GIT_COVER = 'GIT: load value exceeds cover';
 const ROLES = ['OPERATIONS', 'MANAGEMENT', 'FINANCE', 'ADMINISTRATION', 'NOACCESS'] as const;
 type Role = (typeof ROLES)[number];
 
+/**
+ * The name of the test of every role.
+ *
+ * S8 of the review of Dennis: the name of the test of the user without a
+ * usable app_users row said that it lands on the loads - it lands on the
+ * page of NO ACCESS.
+ */
+const ROLE_TITLES: Record<Role, string> = {
+  OPERATIONS: 'OPERATIONS signs in and lands on the loads',
+  MANAGEMENT: 'MANAGEMENT signs in and lands on the loads',
+  FINANCE: 'FINANCE signs in and lands on the loads',
+  ADMINISTRATION: 'ADMINISTRATION signs in and lands on the loads',
+  NOACCESS: 'NOACCESS signs in and lands on the no-access page',
+};
+
 /** The tables that the interface closes a record in. */
 type CloseTable = 'loads' | 'legs';
 
@@ -251,6 +266,44 @@ async function legRow(page: Page): Promise<Locator> {
   return row;
 }
 
+/**
+ * The card of the load - the first card of the page of the detail.
+ *
+ * @param page the page of the detail
+ * @returns the card of the load
+ */
+function loadCard(page: Page) {
+  return page.locator('section.card').first();
+}
+
+/**
+ * The button of the closing of the LOAD on the page of the detail.
+ *
+ * The page of the detail carries the buttons of the LOAD in the first card
+ * and the buttons of every LEG in the table of the legs - the two are not
+ * the same button.
+ *
+ * @param page  the page of the detail
+ * @param label the label of the button
+ * @returns the button
+ */
+function loadCloseButton(page: Page, label: 'Deliver' | 'Cancel') {
+  return loadCard(page).getByRole('button', { name: new RegExp(`^${label}$`, 'i') });
+}
+
+/**
+ * Opens the detail of the load that carries the given notes.
+ *
+ * @param page  the page of the list
+ * @param notes the notes of the load
+ */
+async function openLoad(page: Page, notes: string): Promise<void> {
+  const row = await newestRow(page, notes);
+
+  await row.getByRole('button', { name: /^open$/i }).click();
+  await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
+}
+
 // ---------------------------------------------------------------------------
 // the roles and the screens
 // ---------------------------------------------------------------------------
@@ -261,7 +314,7 @@ test.describe('the roles', () => {
   });
 
   for (const role of ROLES) {
-    test(`${role} signs in and lands on the loads`, async ({ page }) => {
+    test(ROLE_TITLES[role], async ({ page }) => {
       skipWithout(role);
 
       if (role === 'NOACCESS') {
@@ -469,6 +522,205 @@ test.describe('the cancellation of a load', () => {
     const after = rowWithLoadcon(page, loadcon);
     await expect(after).toBeVisible();
     await expect(after).toContainText(/cancelled/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the closing of a leg and of a load on the PAGE OF THE DETAIL
+//
+// M3 of the review of Dennis: no browser test drove a successful delivery of
+// a LEG, the cancellation of a LEG, or the closing of a LOAD from the page
+// of the detail.  These tests drive them - the exact wording of Herman, the
+// answer "yes", the write of the server and the state after a reload.
+// ---------------------------------------------------------------------------
+
+test.describe('the closing of a leg', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the LEG is delivered and it stays delivered after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E leg-deliver');
+
+    const leg = await legRow(page);
+
+    await leg.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    // the waiter is registered BEFORE the answer - see the delivery of the
+    // load above
+    const save = waitForSave(page, 'legs');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    // the interface reads the record again from the server
+    await expect(leg).toContainText(/delivered/i);
+
+    await page.reload();
+
+    const after = await legRow(page);
+    await expect(after).toContainText(/delivered/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+
+  test('the LEG is cancelled and it stays cancelled after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E leg-cancel');
+
+    const leg = await legRow(page);
+
+    await leg.getByRole('button', { name: /^cancel$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    const save = waitForSave(page, 'legs');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(leg).toContainText(/cancelled/i);
+
+    await page.reload();
+
+    const after = await legRow(page);
+    await expect(after).toContainText(/cancelled/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+});
+
+test.describe('the closing of a load from the page of the detail', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the LOAD is delivered and it stays delivered after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E detail-deliver');
+
+    await loadCloseButton(page, 'Deliver').click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(loadCard(page)).toContainText(/delivered/i);
+
+    await page.reload();
+
+    await expect(loadCard(page)).toContainText(/delivered/i);
+    await expect(loadCloseButton(page, 'Deliver')).toHaveCount(0);
+    await expect(loadCloseButton(page, 'Cancel')).toHaveCount(0);
+  });
+
+  test('the LOAD is cancelled and it stays cancelled after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E detail-cancel');
+
+    await loadCloseButton(page, 'Cancel').click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(loadCard(page)).toContainText(/cancelled/i);
+
+    await page.reload();
+
+    await expect(loadCard(page)).toContainText(/cancelled/i);
+    await expect(loadCloseButton(page, 'Deliver')).toHaveCount(0);
+    await expect(loadCloseButton(page, 'Cancel')).toHaveCount(0);
+  });
+});
+
+test.describe('the write of MANAGEMENT', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('MANAGEMENT delivers a load from the list and it stays delivered', async ({ page }) => {
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E mgmt-deliver');
+    const loadcon = await loadconOf(row);
+
+    await row.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(row).toContainText(/delivered/i);
+
+    await page.reload();
+
+    const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
+    await expect(after).toContainText(/delivered/i);
     await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
     await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
   });

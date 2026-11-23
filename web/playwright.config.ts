@@ -12,6 +12,11 @@ const baseURL = process.env.E2E_BASE_URL;
 export default defineConfig({
   testDir: './e2e',
   testMatch: /.*\.spec\.ts/,
+  // The MOCKED tests (e2e/mocked) run against a fake Supabase and against
+  // their own preview - they have their own configuration
+  // (playwright.mocked.config.ts) and they never run against the preview of
+  // the branch.
+  testIgnore: '**/mocked/**',
   // The tests share one synthetic dataset and they close rows, so they run
   // one after the other.
   fullyParallel: false,

@@ -16,6 +16,15 @@
 --                     the GIT invariant refuses the delivery with
 --                     'GIT: load value exceeds cover'
 --
+--   And five more loads for the closing of a leg and of a load on the page
+--   of the detail (M3 of the review of Dennis):
+--
+--     'E2E leg-deliver'    the LEG of the load may be delivered
+--     'E2E leg-cancel'     the LEG of the load may be cancelled
+--     'E2E detail-deliver' the LOAD may be delivered from the detail page
+--     'E2E detail-cancel'  the LOAD may be cancelled from the detail page
+--     'E2E mgmt-deliver'   MANAGEMENT delivers the LOAD from the list
+--
 -- WHAT IT IS NOT
 --   * no user and no auth row: the browser tests sign in with the test users
 --     of Herman/Tommy (E2E_<ROLE>_EMAIL / E2E_<ROLE>_PASSWORD);
@@ -44,6 +53,7 @@ declare
   v_load        uuid;
   v_leg         uuid;
   v_grant       uuid;
+  v_notes       text;
 begin
   -- -------------------------------------------------------------------------
   -- 1 - the shared rows: a customer, a transporter and two trucks
@@ -159,6 +169,40 @@ begin
 
   -- the grant is voided (see d above)
   delete from public.git_overrides where id = v_grant;
+
+  -- -------------------------------------------------------------------------
+  -- 5 - the five loads of the closing of a leg and of a load on the page of
+  --     the detail (M3 of the review of Dennis).
+  --
+  --   Every one of them is an active LC load with ONE active leg on the GOOD
+  --   truck - the cover of the truck (500000.00) is above the value of the
+  --   load (50000.00) and its policy is valid, so the GIT invariant lets
+  --   the delivery of the leg and of the load through.
+  --
+  --   The rows are fresh every time the seed is applied: the browser tests
+  --   take the NEWEST row that carries the notes and that is still open.
+  -- -------------------------------------------------------------------------
+  foreach v_notes in array array[
+    'E2E leg-deliver',
+    'E2E leg-cancel',
+    'E2E detail-deliver',
+    'E2E detail-cancel',
+    'E2E mgmt-deliver'
+  ] loop
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, v_notes)
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+
+    -- the leg is active (the database has no trigger that activates a leg)
+    update public.legs set status = 'active' where id = v_leg;
+
+    -- the load is active
+    update public.loads set status = 'active' where id = v_load;
+  end loop;
 end
 $$;
 

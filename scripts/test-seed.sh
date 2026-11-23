@@ -138,6 +138,11 @@ build_database() {
 
 # apply_seed <label> - the seed of the browser tests; the ERROR of a seed that
 # does not apply is printed as it is: the reason belongs in the report
+#
+# A SEED THAT DOES NOT APPLY IS A FAILURE OF THE PLAN - the exit status of the
+# apply is checked here and the plan grows with the failure, so that the
+# summary tells the truth about what was checked.  A scenario whose seed does
+# not apply may never be reported as a success.
 apply_seed() {
   local label="$1"
   local err
@@ -148,6 +153,11 @@ apply_seed() {
     echo
     echo "!! the seed did NOT apply ($label):"
     sed 's/^/   /' "$err"
+
+    number=$((number + 1))
+    planned=$((planned + 1))
+    failed=$((failed + 1))
+    echo "not ok $number - the seed applies ($label)"
   fi
   rm -f "$err"
   return $status
@@ -163,6 +173,11 @@ SCENARIO_NOTES_SQL="'E2E deliver', 'E2E cancel', 'E2E git-block', 'E2E leg-deliv
 build_database
 
 # --- the seed, twice -----------------------------------------------------
+#
+# The exit status of every apply is checked by apply_seed itself: a seed that
+# does not apply is a FAILURE of the plan, the plan grows with it and the
+# summary says so.  The scenario may never be reported as a success when one
+# of its applies failed - not even when the checks below happen to pass.
 
 echo
 echo "-- applying web/e2e/seed.sql (the first time)"

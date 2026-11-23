@@ -156,7 +156,7 @@ script `scripts/test-seed.sh` (from the root of the repository) applies the
 seed of the browser tests three times to a scratch database and says so:
 
 ```
-scripts/test-seed.sh      # the summary is "SUMMARY: planned=12 passed=12 failed=0"
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=29 passed=29 failed=0"
 ```
 
 ---

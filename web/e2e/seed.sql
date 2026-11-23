@@ -63,13 +63,25 @@
 --   The seed therefore takes the trucks of ITS OWN transporter and it makes
 --   one for that transporter when that transporter has none.
 --
--- IT IS INSERT ONLY
+-- IT TOUCHES ONLY THE ROWS THAT IT MAKES ITSELF
 --   The seed never UPDATES and never DELETES a row that is locked (a
 --   delivered or a cancelled row): a load that a test closed stays closed,
 --   and the seed adds a NEW load for the scenario instead of touching the
 --   closed one.  No trigger is disabled and the GIT invariant is never
 --   bypassed.  The browser tests find their rows by the notes and take the
 --   open one.
+--
+--   The rows that the seed makes itself, it finishes itself: the leg that
+--   it has just inserted is made ACTIVE (the database has no trigger that
+--   activates a leg) and the load that it has just inserted is made ACTIVE
+--   too.
+--
+--   ONE DELETE, AND IT IS THE GRANT OF THE SEED ITSELF.  The scenario 'E2E
+--   git-block' needs a grant that is VOIDED, and the voiding belongs to the
+--   server: the guard of the grant refuses a client that writes voided_at.
+--   The seed runs as postgres, the owner of the table, so it removes THE
+--   GRANT THAT IT HAS JUST INSERTED for the leg of that scenario - and
+--   nothing else.  No row of a test is ever deleted.
 -- ---------------------------------------------------------------------------
 
 begin;

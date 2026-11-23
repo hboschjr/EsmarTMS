@@ -11,10 +11,13 @@ name: db
 # tests and it is thrown away with the runner.  The workflow needs no
 # Supabase project and no key of any kind.
 #
-# The runner needs the client of PostgreSQL (psql, createdb and dropdb) and
-# the suite needs the address of the container: PGHOST, PGPORT and PGUSER
+# The image of the runner (ubuntu-latest) already carries the client of
+# PostgreSQL (psql, createdb and dropdb), so no step installs anything.
+#
+# The suite needs the address of the container: PGHOST, PGPORT and PGUSER
 # are passed to it, so that scripts/test.sh does not fall back to its default
-# of /tmp:54329.
+# of /tmp:54329.  The port is the literal 5432, because the service publishes
+# 5432:5432 and the job context is NOT available in the env of a job.
 # ---------------------------------------------------------------------------
 
 on:
@@ -46,20 +49,20 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
 
     env:
       PGHOST: localhost
-      PGPORT: ${{ job.services.postgres.ports[5432] }}
+      PGPORT: 5432
       PGUSER: postgres
 
     steps:
       - name: The code
         uses: actions/checkout@v4
-
-      - name: The client of PostgreSQL
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
 
       - name: The suite of the database
         run: bash scripts/test.sh

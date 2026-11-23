@@ -212,8 +212,14 @@ label {
 /*
    The table of the loads has six columns and a width of forty rem: at the
    width of a phone it would push the whole page sideways and the buttons of
-   the closing would be out of reach.  The table therefore scrolls inside its
-   OWN box and the page itself never scrolls sideways.
+   the closing would be out of reach.
+
+   On a WIDE screen the table stays a table and it scrolls inside its OWN
+   box, so that the page itself never scrolls sideways.  On a NARROW screen
+   the rows of the table become CARDS (see the breakpoint below): the table
+   keeps its elements - a row is still a row and a cell is still a cell, so
+   that a screen reader reads the table as a table - and the name of the
+   column stands in front of every cell.
 */
 .table-wrap {
   overflow-x: auto;
@@ -280,6 +286,19 @@ label {
 
 .facts dd {
   margin: 0;
+  /*
+     A WORD THAT DOES NOT FIT - the note of a load may be three hundred
+     characters without a space, and such a word never breaks itself: it
+     pushed the box of the note, the page and the buttons of the closing out
+     of the screen of the phone.
+
+     The cell of the table of the list breaks the word where it has to
+     ("overflow-wrap: anywhere") - the note of the DETAIL was forgotten, and
+     the "word-break" is the safety net of the browsers that do not know it
+     yet.  A word that fits is not broken in the middle.
+  */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* the confirm step ------------------------------------------------------ */

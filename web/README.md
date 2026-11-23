@@ -57,6 +57,31 @@ production and of the preview - never secrets.
 
 ---
 
+## The money
+
+The value of a load is **money of South Africa** and it is shown as
+`R400 000.00` - no space after the `R`, a **no-break space** between the
+thousands, a **full stop** as the decimal point and **always two decimals**.
+
+**The interface NEVER rounds an amount.**  The rounding is the work of the
+**database** (the function `private.round_zar` - only the third decimal
+decides) and the interface only shows what the database sends.  A value with
+**more than two decimals** is not a stored amount: the browser shows a
+**dash** and it never makes up a number.
+
+**THE RULE FOR THE FORMS THAT COME** (the interface has no money input yet):
+the amount is sent **as it was typed, as a string** - and the database rounds
+it.  The form may not round, may not use `toFixed`, may not use
+`Intl.NumberFormat` and may not parse the amount into a float: the test
+`web/tests/no-js-rounding.test.ts` watches every file of `web/src` for those
+names and there is **no allow-list**.
+
+The whole rule of the money - the rounding, the conversion of a currency, the
+display and the note of the export of Sage - is in
+[`../docs/money.md`](../docs/money.md).
+
+---
+
 ## Dennis's three rules
 
 1. **The roles choose the screens, RLS guards the data.**  The role is read
@@ -101,20 +126,33 @@ browser where the reset was asked for, or for a new link - and it never
 shows a form that could not work.
 
 The page of the new password does not **guess** why a link does not work: it
-reads the result of the exchange of the code, and the two reasons are told
-apart.
+reads the result of the exchange of the code, and the reasons are told
+apart.  The decision is a **pure function** (`src/reset-link.ts`) - it is
+tested without a browser (`web/tests/reset-link-state.test.ts`).
 
 * The **code verifier is not in this browser** - the link was opened
   somewhere else: the page asks for the link to be opened in the browser
   where the reset was asked for, or for a new link.
+* The **link is not a link of PKCE** - an **implicit** link with
+  `#access_token` in the address, for instance.  The SDK refuses it with
+  `AuthPKCEGrantCodeExchangeError` ("Not a valid PKCE flow url.") - and that
+  error carries the status 500, so the old rule of the retryable errors read
+  it as a server in trouble.  The link can never be exchanged, whatever the
+  state of the connection is: the page says "This reset link is invalid or
+  expired. Request a new one."
 * The **exchange failed** - the link has expired or it was used already
   (the server refuses the code, or the link comes back with an
   `error_code`): the page says "This reset link has expired or was already
   used. Ask for a new link on the sign-in page."
+* The **exchange could not be checked** - the network is broken or the server
+  is down (`AuthRetryableFetchError`, or an answer without a status): the
+  page says "The reset link could not be checked. Check your connection and
+  open the link again."  The link did **not** expire - it was never checked.
+  The message of the connection is ONLY for a real failure of the network.
 
-With either of the two the page shows **no form** - a form that could never
-work is worse than no form - and it shows no form even when another session
-is signed in on the same browser.
+With any of them the page shows **no form** - a form that could never work
+is worse than no form - and it shows no form even when another session is
+signed in on the same browser.
 
 The event `PASSWORD_RECOVERY` of the SDK is handled like every other event
 of the session: the page of the new password is shown with the session of
@@ -146,14 +184,41 @@ printed, never written to a file and never kept in the traces, the
 screenshots or the logs** - the Playwright configuration turns the trace, the
 screenshot and the video off.
 
-The seed (`web/e2e/seed.sql`) holds the synthetic data of the tests: three
-loads with their legs - one that may be delivered, one that may be cancelled
-and one whose truck is below the cover of the load, so that the refusal of
-the database (`GIT: load value exceeds cover`) can be shown unchanged.
+The seed (`web/e2e/seed.sql`) holds the synthetic data of the tests: **eight
+load scenarios** with their legs.
 
-The seed must be **idempotent**: it has to top up and not double.  The
-script `scripts/test-seed.sh` (from the root of the repository) applies the
-seed of the browser tests three times to a scratch database and says so:
+* `E2E deliver` - an active LC load with one active leg that CAN be
+  delivered (a valid GIT cover above the value of the load);
+* `E2E cancel` - an active LC load with one active leg that CAN be
+  cancelled;
+* `E2E git-block` - an active LC load whose leg CANNOT be delivered: the
+  cover of its truck is below the value of the load, so the GIT invariant
+  refuses the delivery with `GIT: load value exceeds cover`;
+* `E2E leg-deliver` and `E2E leg-cancel` - the LEG of the load may be
+  delivered or cancelled on the page of the detail;
+* `E2E detail-deliver` and `E2E detail-cancel` - the LOAD may be delivered
+  or cancelled from the page of the detail;
+* `E2E mgmt-deliver` - MANAGEMENT delivers the LOAD from the list.
+
+The seed must be **idempotent**: it has to top up and not double.
+
+* the shared rows - the customer, the transporter and the two trucks - are
+  LOOKED UP first and are inserted only when they are missing (the customer
+  by its name and its sage_code, the transporter by its name and its
+  sage_code - the one with the LOWEST id, and the trucks by their
+  registration AND by the transporter of the seed);
+* every scenario inserts its load and its leg only when there is no ACTIVE
+  load with those notes whose legs are all active;
+* the seed never UPDATES and never DELETES a row that is locked (a
+  delivered or a cancelled row): a load that a test closed stays closed and
+  the seed adds a NEW load for the scenario instead of touching the closed
+  one - so the tests find their rows by the notes and take the open one.
+
+There are **two seed-test scenarios**: the seed of a **fresh** database (the
+rows are inserted) and the seed of a **legacy** database (the rows are
+already there - the seed tops them up and changes nothing).  The script
+`scripts/test-seed.sh` (from the root of the repository) applies the seed of
+the browser tests three times to a scratch database and says so:
 
 ```
 scripts/test-seed.sh      # the summary is "SUMMARY: planned=29 passed=29 failed=0"

@@ -17,8 +17,16 @@ import { expect, test, type Page } from '@playwright/test';
 //   on the screen kept the OLD id: the Deliver of the row closed a load that
 //   was not the load of that row any more.
 //
-//   This is a REAL case with VALID data: both loads are ordinary rows of the
-//   table of the loads and both of them may be closed.
+//   This is a REAL case with SYNTHETIC data: both loads are ordinary rows of
+//   the table of the loads and both of them may be closed.
+//
+//   BUT THE FIXTURE IS NOT VALID PRODUCTION DATA: the two loads share the
+//   loadcon 'E2E-SAME-0001' and the loadcon of a load is UNIQUE.  The
+//   duplication is DELIBERATE and it is the point of the test: the rows of
+//   the list carry no id, so two loads with the very same loadcon, notes,
+//   kind, status and value have the very same HTML - and the bug (a list
+//   that is not painted again, because the HTML did not change) needs two
+//   loads whose text is IDENTICAL.  The test stays as it is.
 //
 // THE TEST
 //   The list is painted with one load, the database swaps that load for

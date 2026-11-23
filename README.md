@@ -4,24 +4,33 @@ Database layer for PR1 of the Esmar TMS (transport management system) of a freig
 broker: the schema, the row-level-security framework, the loadcon numbering, the
 GIT hard block and a plain-SQL test suite that proves the rules.
 
-**PR3 (the onboarding records) is built**: the suite has 936 tests - the 292
-tests of PR1 and PR2 (the files 01 to 12), 617 tests of PR3 (the onboarding
-records, the Storage objects, the delivered lock, the carried-over fixes and
-the review round 1 of Dennis - the nine must-fixes, the small should-fixes,
-the three closure races and the decisions of Herman - and the review round 2
-of Dennis in the file 22, the six must-fixes N1 to N6 and the owner review of
-N2), the 10 tests of the concurrency test and the 17 tests of the upgrade
-test.  The migrations of
-PR3 are the nine new files of `supabase/migrations/` (the records, the rules,
-the Storage objects, the delivered lock, the review round 1, the cancelled
-lock, the blank payment schedule and the two files of the review round 2 - the
-fixes of the must-fixes and the binding of the GIT override).
+**PR3 (the onboarding records) is built** and the **clean-up PR 1** (the
+advisor of the database, the money of Herman and the words of the interface)
+is built with it: the suite has **1523 tests** - the **297** tests of the
+files 01 to 12 (PR1 and PR2), the **1164** tests of the files 13 to 30 (the
+onboarding records, the Storage objects, the delivered lock, the carried-over
+fixes, the review rounds 1 to 8 of Dennis - the must-fixes, the small
+should-fixes, the closure races, the decisions of Herman and the owner review
+of N2 - and the clean-up PR 1: the delivery lock, the indexes, the policies,
+the audit of the delivered legs and the money), the **10** tests of the
+concurrency test and the **52** tests of the upgrade test.  The migrations
+are **27** in all: the **nine** of PR1 and PR2, the **17** of PR3 (the
+records, the rules, the Storage objects, the delivered lock, the review round
+1, the cancelled lock, the blank payment schedule, the review round 2 and the
+review rounds 3 to 8) and the **one** of the clean-up PR 1
+(`20261123100000_cleanup1.sql`).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.
 The migrations of PR3 apply in filename order and the suite is green after
 the migration of the blank payment schedule (`docs/test-run-pr3-r1-after.txt`:
 `SUMMARY: planned=862 passed=862 failed=0`).
+**THE MONEY** has its own page: [`docs/money.md`](docs/money.md) - the
+rounding of Herman (only the third decimal decides), the rule of the
+no-negatives (no money column may carry a negative amount), the NaN of a
+money column, the conversion of a currency in SQL numeric, the display
+(`R400 000.00`) and the note of the export of Sage (`400000.00`,
+`dd/mm/yyyy`).
 The `P3R1-C1` closure race (the close of a load against an operations edit of its
 leg) finds a DEADLOCK - the lock order is inverted (the close takes the load
 and then the leg, the edit takes the leg and then the load) - but the
@@ -149,7 +158,10 @@ assertions were RED against the head 911a9c3:
 | `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own scratch database. |
 | `tests/26_pr3_review_r6.sql` | the P3R6 assertions: the review round 6 of Dennis (the one final GIT invariant of the delivered legs). |
 | `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
-| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the delivery of the leg and vs the swap of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Rewritten in the round 8 (the should-fix S4).  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
+| `tests/29_cleanup1.sql` | the RED tests of the clean-up PR 1 (the `CL2-*`, `CL3-*`, `CL4-*`, `CL6-*` and `CL7-*` assertions). |
+| `tests/30_money.sql` | the tests of the money of Herman (the `M-1*` to `M-7*` assertions): the function private.round_zar, every money column, the no-negatives of the two copied columns and the catalog of the money. |
+| `docs/money.md` | the rules of the money of Herman: the rounding by the third decimal, the conversion in SQL, the display and the note of the export of Sage. |
+| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
 

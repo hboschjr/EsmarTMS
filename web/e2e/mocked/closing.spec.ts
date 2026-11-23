@@ -9,7 +9,7 @@ import { expect, test } from '@playwright/test';
 //   saved." in the row that it belongs to.
 //
 // S6 - THE VALUE OF A LOAD
-//   The value is money in South Africa: it is shown as "R 1 234 567,50" and
+//   The value is money in South Africa: it is shown as "R1 234 567.50" and
 //   not as the raw number 1234567.5.  A value that is empty shows a dash.
 //
 // THE TEXTS
@@ -25,8 +25,8 @@ const DELIVER_TEXT = 'Are you sure you would like to mark this as delivered? As 
 /** The wording of a write that changed no row. */
 const NO_CHANGE = 'No change was saved.';
 
-/** The value of 1234567.5 Rand - the space is a NO-BREAK SPACE (U+00A0). */
-const ZAR = 'R\u00A01\u00A0234\u00A0567,50';
+/** The value of 1234567.5 Rand - the space between the thousands is a NO-BREAK SPACE (U+00A0). */
+const ZAR = 'R1\u00A0234\u00A0567.50';
 
 test.describe('the closing of a record', () => {
   test('S3: a write that changed no row is not a success', async ({ context, page }) => {

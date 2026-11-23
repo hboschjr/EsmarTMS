@@ -199,4 +199,77 @@ test.describe('the phone', () => {
       await expectButtonsOnScreen(page, width);
     });
   }
+
+  // -------------------------------------------------------------------------
+  // S-f - THE NOTE OF THE DETAIL OF A LOAD
+  //
+  // The note of the detail of a load lies in a "dd" of the ".facts" - and the
+  // ".facts dd" of the style sheet has no "overflow-wrap": a word of three
+  // hundred characters without a space never breaks itself, so it pushes the
+  // box of the note, the page and the buttons of the closing out of the
+  // screen of the phone.
+  //
+  // The fix of the round 1 has given the CELL of the table of the list
+  // ("overflow-wrap: anywhere") - the note of the DETAIL was forgotten.
+  // -------------------------------------------------------------------------
+  for (const width of [375, 320]) {
+    test(`S-f: the note of the detail of a load fits a phone of ${width} pixels`, async ({
+      context,
+    }) => {
+      const state = freshState();
+
+      // the note of the load is ONE word of 300 characters
+      state.loads = [{ ...LOAD_ONE, notes: LONG_NOTES }];
+
+      await installMock(context, state);
+
+      const page = await context.newPage();
+
+      await page.setViewportSize({ width, height: PHONE_HEIGHT });
+
+      await signIn(page);
+
+      // THE DETAIL OF THE LOAD
+      await rowWithNotes(page, 'E2E-MOCK-0001')
+        .first()
+        .getByRole('button', { name: /^open$/i })
+        .click();
+
+      await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
+
+      // THE NOTE LIES IN A "dd" OF THE ".facts"
+      const note = page.locator('.facts dd').filter({ hasText: LONG_NOTES }).first();
+
+      await expect(note).toBeVisible();
+
+      // AND THE NOTE DOES NOT PUSH ITS OWN BOX OUT
+      const boxOfTheNote = await note.boundingBox();
+
+      expect(
+        (boxOfTheNote?.x ?? 0) + (boxOfTheNote?.width ?? 0),
+        'the note of the detail pushes its own box out of the screen',
+      ).toBeLessThanOrEqual(width);
+
+      const overflowOfTheNote = await note.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      );
+
+      expect(
+        overflowOfTheNote,
+        'the note of the detail does not fit in its own box',
+      ).toBeLessThanOrEqual(1);
+
+      // AND THE PAGE DOES NOT SCROLL SIDEWAYS
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+
+      expect(overflow, 'the page scrolls sideways because of the long note of the detail').toBeLessThanOrEqual(
+        1,
+      );
+
+      // AND THE BUTTONS OF THE CLOSING ARE ON THE SCREEN
+      await expectButtonsOnScreen(page, width);
+    });
+  }
 });

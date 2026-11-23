@@ -1,4 +1,4 @@
-# plan: 37
+# plan: 52
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -23,7 +23,12 @@
 #     the confirmation of MANAGEMENT both succeed and both consume their own
 #     request (the must-fix N6);
 #   * the value edit of a delivered load whose policy lapsed BEFORE the
-#     delivery date is REFUSED (the must-fix N3).
+#     delivery date is REFUSED (the must-fix N3);
+#   * the NO-NEGATIVES of the two COPIED columns (the snapshot of a leg and
+#     the granted cover of an override): the migration APPLIES even though the
+#     forced legacy snapshot carries a negative cover, the check of that row
+#     stays NOT VALID (and the NOTICE names it), the check of the granted
+#     cover is VALIDATED and a CLEAN upgrade ends with BOTH checks VALIDATED.
 #
 # The migrations of PR3 are NOT a list in this file: the script globs
 # supabase/migrations/*.sql in filename order and applies every migration
@@ -61,6 +66,14 @@ SCRATCH_DB="${SCRATCH_DB:-tms_upgrade_r1}"
 # the SECOND database of this script - the staged upgrade from the state of
 # the review round 3 (the review round 5, the checks P3R5-U*)
 SCRATCH_DB_R5="${SCRATCH_DB_R5:-tms_upgrade_r5}"
+
+# the THIRD database of this script - the CLEAN upgrade: the nine migrations
+# of PR1 and PR2, the seed, the migrations of main and then the migrations
+# that come AFTER the last migration of main (the clean-up PR 1) - and NO
+# legacy row that breaks the new rule of the no-negatives.  It is the proof
+# that an upgrade of clean data ends with the two new checks VALIDATED - the
+# same state as a fresh install.
+SCRATCH_DB_CLEAN="${SCRATCH_DB_CLEAN:-tms_upgrade_c1}"
 
 MIGRATIONS_DIR='supabase/migrations'
 
@@ -122,6 +135,38 @@ R7_BLANK_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f1'
 # the fixture of the REVIEW ROUND 8 (P3R8-U*): a main-era truck whose policy
 # number is a HANGUL FILLER (U+3164)
 R8_FILLER_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f2'
+
+# the FORCED legacy snapshots of the CLEAN-UP PR 1 (CL6-U* and CL7-U*):
+# the rows that the application may never write - a DELIVERED leg whose
+# SNAPSHOT holds a policy number that is not real, a snapshot that expires
+# before the delivery, a delivery without a day and a NaN, a negative or a
+# missing cover.  They are written as postgres with the triggers of the legs
+# switched off AFTER the last migration of main and BEFORE any later
+# migration - so the audit of the migration has to find them.
+C1_FILLER_LEG='20000000-0000-4000-8000-0000000000a1'
+C1_FULLWIDTH_LEG='20000000-0000-4000-8000-0000000000a2'
+C1_PUNCT_LEG='20000000-0000-4000-8000-0000000000a3'
+C1_VALID_LEG='20000000-0000-4000-8000-0000000000a4'
+C1_EXPIRED_LEG='20000000-0000-4000-8000-0000000000a5'
+C1_NODATE_LEG='20000000-0000-4000-8000-0000000000a6'
+C1_NAN_LEG='20000000-0000-4000-8000-0000000000a7'
+C1_NEG_LEG='20000000-0000-4000-8000-0000000000a8'
+C1_INF_LEG='20000000-0000-4000-8000-0000000000a9'
+C1_CANCELLED_LEG='20000000-0000-4000-8000-0000000000aa'
+
+# The LEGACY MONEY of the CLEAN-UP PR 1 (M-U*): an override that was written
+# BEFORE the rule of the rounding existed - its granted value carries five
+# decimals (1.00499) and its granted cover carries three (2.675).  The
+# columns were plain numeric, so the database kept every decimal.  The
+# migration of the clean-up has to round them - and only the THIRD decimal
+# decides: 1.00499 is 1.00 and 2.675 is 2.68.
+C1_MONEY_LEG='20000000-0000-4000-8000-0000000000ab'
+C1_MONEY_OVERRIDE='20000000-0000-4000-8000-0000000000ac'
+
+# the LAST migration of main (the state that the forced legacy snapshots are
+# forced into) - every migration that comes after it is applied with its
+# OUTPUT captured: the NOTICE of the audit has to name the forced fixtures
+LAST_MAIN_MIGRATION='20261122101600_pr3_review_r8.sql'
 
 # the fixture of the CANCELLED lock (Herman, 22 Nov 12:56 SAST): a load that
 # was cancelled BEFORE PR3 with an open leg that has no vehicle
@@ -239,7 +284,22 @@ NAMES=(
   'the notes edit of a main-era load with a delivered truckless leg works after the upgrade',
   'the raise of a main-era load with a delivered truckless leg is refused after the upgrade',
   'the blank policy number of a main-era truck is stored as missing after the upgrade',
-  'the filler policy number of a main-era truck is stored as missing after the upgrade'
+  'the filler policy number of a main-era truck is stored as missing after the upgrade',
+  'CL6-U1: the NOTICE of the migration names the delivered leg with a Hangul filler snapshot',
+  'CL6-U2: the NOTICE of the migration names the delivered leg with a fullwidth snapshot',
+  'CL6-U3: the NOTICE of the migration names the delivered leg with a punctuation snapshot',
+  'CL7-U1: the NOTICE of the migration names the delivered leg whose snapshot expires before the delivery',
+  'CL7-U2: the NOTICE of the migration names the delivered leg without a delivery date',
+  'CL7-U3: the NOTICE of the migration names the delivered leg whose snapshot carries a NaN cover',
+  'CL7-U4: the NOTICE of the migration names the delivered leg whose snapshot carries a negative cover',
+  'CL7-U5: the NOTICE of the migration names the delivered leg whose snapshot carries no cover',
+  'M-U1: the granted value of the legacy override is rounded to 1.00 after the upgrade',
+  'M-U2: the granted cover of the legacy override is rounded to 2.68 after the upgrade',
+  'CL8-U1: the migration of the clean-up applies to the database with the legacy negative cover',
+  'CL8-U2: the check of the snapshot of the leg stays NOT VALID (the legacy leg breaks it)',
+  'CL8-U3: the NOTICE of the migration names the legacy leg that breaks the check of the snapshot',
+  'CL8-U4: the check of the granted cover is VALIDATED after the upgrade (no row breaks it)',
+  'CL8-U5: the checks of the CLEAN upgrade are VALIDATED (the fresh path)'
 )
 
 # the number of the result lines this file prints
@@ -250,6 +310,7 @@ PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -X -q -v ON_ERROR_STOP=1)
 ok_count=0
 LAST_ERROR=''
 RUN_OUTPUT=''
+MIGRATION_OUTPUT=''
 
 # ---------------------------------------------------------------------------
 # the results
@@ -286,6 +347,43 @@ apply_file() {
   LAST_ERROR="$(printf '%s\n' "$out" | grep -m1 -i 'error' | tr -d '\r\n' | cut -c1-160)"
   [ -n "$LAST_ERROR" ] || LAST_ERROR="the file $1 failed"
   return 1
+}
+
+# apply_file_captured <file> - like apply_file, but the WHOLE output of the
+# file (the NOTICE of the server included) is kept in MIGRATION_OUTPUT
+apply_file_captured() {
+  local out=''
+  out="$("${PSQL[@]}" -d "$SCRATCH_DB" -f "$1" 2>&1)"
+  local status=$?
+  MIGRATION_OUTPUT="${MIGRATION_OUTPUT}${MIGRATION_OUTPUT:+$'\n'}${out}"
+  if [ "$status" -eq 0 ]; then
+    return 0
+  fi
+  LAST_ERROR="$(printf '%s\n' "$out" | grep -m1 -i 'error' | tr -d '\r\n' | cut -c1-160)"
+  [ -n "$LAST_ERROR" ] || LAST_ERROR="the file $1 failed"
+  return 1
+}
+
+# notice_names <uuid> - 1 when the captured output of the migrations names the
+# id (the NOTICE of the audit of the delivered legs lists the ids), 0 when it
+# does not
+notice_names() {
+  case "$MIGRATION_OUTPUT" in
+    *"$1"*) printf '1' ;;
+    *)      printf '0' ;;
+  esac
+}
+
+# notice_names_both <first> <second> - 1 when the captured output of the
+# migrations names BOTH texts (the name of the check and the id of the row
+# that breaks it) - in any order.  The NOTICE of the check of the no-negatives
+# has to name the check AND the row: the NOTICE of the audit of the delivered
+# legs names the row alone, so the id alone would prove nothing.
+notice_names_both() {
+  case "$MIGRATION_OUTPUT" in
+    *"$1"*"$2"*|*"$2"*"$1"*) printf '1' ;;
+    *)                      printf '0' ;;
+  esac
 }
 
 # query <sql> - the single value of the query (empty when the query fails)
@@ -357,16 +455,23 @@ update public.transporters
 #                     nine migrations of PR1 and PR2 and the eleven migrations
 #                     100000-101000) with a round-3 NAMED grant on an ACTIVE
 #                     load over the cover, and then ONLY the migrations 101100
-#                     and 101200 (the second database).
+#                     and 101200 (the second database);
+#   tms_upgrade_c1  - the CLEAN upgrade: the nine migrations of PR1 and PR2,
+#                     the seed, the migrations of main and then the migrations
+#                     that come after the last migration of main - and NO
+#                     legacy row that breaks the new rule of the no-negatives
+#                     (the third database).
 #
-# Both are dropped at the end (also when the test fails) and neither of them
-# is ever the database of the runner.
+# All of them are dropped at the end (also when the test fails) and none of
+# them is ever the database of the runner.
 # ---------------------------------------------------------------------------
 cleanup() {
   dropdb --if-exists --force --maintenance-db postgres \
          -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB" >/dev/null 2>&1
   dropdb --if-exists --force --maintenance-db postgres \
          -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_R5" >/dev/null 2>&1
+  dropdb --if-exists --force --maintenance-db postgres \
+         -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_CLEAN" >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -766,6 +871,120 @@ for m in "${PR3_MIGRATIONS[@]}"; do
     fail_all "the PR3 migration $m failed: $LAST_ERROR (applied so far: ${applied_migrations:-none})"
   fi
   applied_migrations="${applied_migrations:+$applied_migrations, }$m"
+  if [ "$m" = "$LAST_MAIN_MIGRATION" ]; then
+    break
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# 7b - THE FORCED LEGACY SNAPSHOTS (CL6-U* and CL7-U*)
+#
+# The rows that the application may never write: a DELIVERED leg whose
+# SNAPSHOT holds a policy number that is not real (a Hangul filler, a
+# fullwidth digit, a punctuation), a snapshot that expires before the
+# delivery, a delivery without a day and a NaN, a negative or a missing
+# cover.
+#
+# They are written AFTER the last migration of main and BEFORE any later
+# migration - so the audit of a later migration has to find them and to name
+# them in its NOTICE.
+# ---------------------------------------------------------------------------
+forced_legacy_sql="-- the forced legacy snapshots of the clean-up PR 1
+alter table public.loads disable trigger user;
+alter table public.legs disable trigger user;
+
+insert into public.loads (id, loadcon, kind, status, customer_id, load_value_zar, notes)
+values ('10000000-0000-4000-8000-0000000000a1', 'TEST-UPG-C1-A', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the snapshots that are no policy number'),
+       ('10000000-0000-4000-8000-0000000000a2', 'TEST-UPG-C1-B', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the expired and the undated snapshot'),
+       ('10000000-0000-4000-8000-0000000000a3', 'TEST-UPG-C1-C', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the broken covers'),
+       ('10000000-0000-4000-8000-0000000000a4', 'TEST-UPG-C1-D', 'LC', 'cancelled',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the cancelled leg'),
+       ('10000000-0000-4000-8000-0000000000a5', 'TEST-UPG-C1-E', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the valid snapshot')
+on conflict (id) do nothing;
+
+insert into public.legs
+  (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status,
+   git_snapshot_policy_number, git_snapshot_cover_limit_zar, git_snapshot_expiry)
+values
+  ('${C1_FILLER_LEG}',    '10000000-0000-4000-8000-0000000000a1', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', U&'\3164', 500000.00, current_date + 3650),
+  ('${C1_FULLWIDTH_LEG}', '10000000-0000-4000-8000-0000000000a1', 2, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', U&'\FF10', 500000.00, current_date + 3650),
+  ('${C1_PUNCT_LEG}',     '10000000-0000-4000-8000-0000000000a1', 3, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', '---', 500000.00, current_date + 3650),
+  ('${C1_VALID_LEG}',     '10000000-0000-4000-8000-0000000000a5', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', 500000.00, current_date + 3650),
+  ('${C1_EXPIRED_LEG}',   '10000000-0000-4000-8000-0000000000a2', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', 500000.00, current_date - 10),
+  ('${C1_NODATE_LEG}',    '10000000-0000-4000-8000-0000000000a2', 2, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', null, 'delivered', 'GIT-UPG-001', 500000.00, current_date + 3650),
+  ('${C1_NAN_LEG}',       '10000000-0000-4000-8000-0000000000a3', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', 'NaN'::numeric, current_date + 3650),
+  ('${C1_NEG_LEG}',       '10000000-0000-4000-8000-0000000000a3', 2, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', -500000.00, current_date + 3650),
+  ('${C1_INF_LEG}',       '10000000-0000-4000-8000-0000000000a3', 3, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', null, current_date + 3650),
+  ('${C1_CANCELLED_LEG}', '10000000-0000-4000-8000-0000000000a4', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'cancelled', 'GIT-UPG-001', 500000.00, current_date - 10),
+  ('${C1_MONEY_LEG}',     '10000000-0000-4000-8000-0000000000a1', 4, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'planned', 'GIT-UPG-001', 500000.00, current_date + 3650)
+on conflict (id) do nothing;
+
+alter table public.legs enable trigger user;
+alter table public.loads enable trigger user;
+
+-- the LEGACY MONEY (M-U*): an override of a leg that was written BEFORE the
+-- rule of the rounding existed - the granted value carries five decimals and
+-- the granted cover carries three.  The guard of the table is switched off
+-- for that one statement: the granted cover belongs to the server and a
+-- client may never name it.
+alter table public.git_overrides disable trigger git_overrides_trg_granted;
+
+insert into public.git_overrides
+  (id, leg_id, reason, granted_value_zar, granted_cover_limit_zar)
+values ('${C1_MONEY_OVERRIDE}', '${C1_MONEY_LEG}',
+        'A reason long enough for the money fixture of the clean-up', 1.00499, 2.675)
+on conflict (id) do nothing;
+
+alter table public.git_overrides enable trigger git_overrides_trg_granted;
+"
+
+forced_out="$("${PSQL[@]}" -d "$SCRATCH_DB" -c "$forced_legacy_sql" 2>&1)"
+if [ "$?" -ne 0 ]; then
+  fail_all "the forced legacy snapshots of the clean-up PR 1 could not be written: $(printf '%s\n' "$forced_out" | tr '\n' ' ' | cut -c1-300)"
+fi
+
+# the forced legacy snapshots are really there
+forced_rows="$(query "select count(*) from public.legs
+                        where id in ('${C1_FILLER_LEG}', '${C1_FULLWIDTH_LEG}',
+                                     '${C1_PUNCT_LEG}', '${C1_VALID_LEG}',
+                                     '${C1_EXPIRED_LEG}', '${C1_NODATE_LEG}',
+                                     '${C1_NAN_LEG}', '${C1_NEG_LEG}', '${C1_INF_LEG}',
+                                     '${C1_CANCELLED_LEG}');")"
+if [ "$forced_rows" != "10" ]; then
+  fail_all "the forced legacy snapshots of the clean-up PR 1 are not in place (${forced_rows:-0}/10)"
+fi
+
+# ---------------------------------------------------------------------------
+# 7c - the migrations AFTER the last migration of main
+#
+# Their WHOLE output is captured: the NOTICE of the audit of the delivered
+# legs has to name the forced fixtures.
+# ---------------------------------------------------------------------------
+for m in "${PR3_MIGRATIONS[@]}"; do
+  if [[ "$m" > "$LAST_MAIN_MIGRATION" ]]; then
+    if [ ! -f "$MIGRATIONS_DIR/$m" ]; then
+      fail_all "the migration $MIGRATIONS_DIR/$m is missing (applied so far: ${applied_migrations:-none})"
+    fi
+    if ! apply_file_captured "$MIGRATIONS_DIR/$m"; then
+      fail_all "the migration $m failed: $LAST_ERROR (applied so far: ${applied_migrations:-none})"
+    fi
+    applied_migrations="${applied_migrations:+$applied_migrations, }$m"
+  fi
 done
 
 # assertion 1 - every migration of PR3 applied without an error
@@ -1614,6 +1833,205 @@ if [ "$r8_filler" = "1" ]; then
   result_ok 37
 else
   result_not_ok 37 "the filler policy number of the main-era truck is still stored as it was (${r8_filler:-0}/1 stored as NULL)"
+fi
+
+# ---------------------------------------------------------------------------
+# 38 - 45 - THE FORCED LEGACY SNAPSHOTS (CL6-U* and CL7-U*)
+#
+# The audit of the delivered legs of the migration that comes after the last
+# migration of main has to name the forced fixtures in its NOTICE - the
+# filler, the fullwidth and the punctuation snapshot (CL6) and the expired,
+# the undated, the NaN, the negative and the missing cover (CL7).
+#
+# On main there is NO migration after the last migration of main: the NOTICE
+# does not exist yet and every assertion of this block is red.
+# ---------------------------------------------------------------------------
+c1_check_notice() {
+  local idx="$1" id="$2" what="$3"
+  if [ "$(notice_names "$id")" = "1" ]; then
+    result_ok "$idx"
+  else
+    result_not_ok "$idx" "the NOTICE of the migration does not name the leg with the $what (the captured output of the migrations is empty or does not name the id)"
+  fi
+}
+
+c1_check_notice 38 "$C1_FILLER_LEG"    'Hangul filler snapshot'
+c1_check_notice 39 "$C1_FULLWIDTH_LEG" 'fullwidth snapshot'
+c1_check_notice 40 "$C1_PUNCT_LEG"     'punctuation snapshot'
+c1_check_notice 41 "$C1_EXPIRED_LEG"   'snapshot that expires before the delivery'
+c1_check_notice 42 "$C1_NODATE_LEG"    'delivery without a day'
+c1_check_notice 43 "$C1_NAN_LEG"       'NaN cover'
+c1_check_notice 44 "$C1_NEG_LEG"       'negative cover'
+c1_check_notice 45 "$C1_INF_LEG"       'snapshot without a cover'
+
+# ---------------------------------------------------------------------------
+# 46 - 47 - THE LEGACY MONEY (M-U*)
+#
+# The override of the legacy fixture was written with a granted value of
+# 1.00499 and a granted cover of 2.675 - the columns were plain numeric, so
+# the database kept every decimal.  The migration of the clean-up has to round
+# them by the rule of Herman: only the THIRD decimal decides, so 1.00499 is
+# 1.00 and 2.675 is 2.68.
+# ---------------------------------------------------------------------------
+m_u1="$(query "select granted_value_zar::text from public.git_overrides
+                 where id = '${C1_MONEY_OVERRIDE}';")"
+if [ "$m_u1" = "1.00" ]; then
+  result_ok 46
+else
+  result_not_ok 46 "the granted value of the legacy override is '${m_u1:-gone}' and not 1.00"
+fi
+
+m_u2="$(query "select granted_cover_limit_zar::text from public.git_overrides
+                 where id = '${C1_MONEY_OVERRIDE}';")"
+if [ "$m_u2" = "2.68" ]; then
+  result_ok 47
+else
+  result_not_ok 47 "the granted cover of the legacy override is '${m_u2:-gone}' and not 2.68"
+fi
+
+# ---------------------------------------------------------------------------
+# 48 - 52 - THE NO-NEGATIVES OF THE TWO COPIED COLUMNS (CL8-U*)
+#
+# The two columns that are COPIES of a checked money column (the snapshot of
+# a leg and the granted cover of an override) carry a rule of the no-negatives
+# NOW - and the rule has to be safe for the UPGRADE:
+#
+#   * the migration APPLIES even though the forced legacy snapshot of this
+#     database carries a negative cover (the rule is added NOT VALID);
+#   * the check stays NOT VALID there - every NEW write is checked all the
+#     same, and the NOTICE names the rows that break it;
+#   * the check of the granted cover has NO row that breaks it, so it is
+#     VALIDATED;
+#   * the CLEAN upgrade (the third database of this script: main and then the
+#     migration of the clean-up, without a legacy row that breaks the rule)
+#     ends with BOTH checks VALIDATED - exactly as a fresh install.
+# ---------------------------------------------------------------------------
+
+# 48 - the migration applied and the check of the snapshot is in the catalog
+c1_neg_check="$(query "select count(*) from pg_constraint
+                         where conrelid = 'public.legs'::regclass
+                           and conname = 'legs_git_snapshot_cover_limit_zar_check'
+                           and contype = 'c';")"
+if [ "$c1_neg_check" = "1" ]; then
+  result_ok 48
+else
+  result_not_ok 48 "the check of the snapshot of the leg is not in the catalog of the upgraded database (${c1_neg_check:-0}/1)"
+fi
+
+# 49 - the check of the snapshot is NOT VALID: the legacy leg with the
+# negative cover breaks it and the migration may NOT change a row
+c1_neg_validated="$(query "select convalidated from pg_constraint
+                             where conrelid = 'public.legs'::regclass
+                               and conname = 'legs_git_snapshot_cover_limit_zar_check';")"
+if [ "$c1_neg_validated" = "f" ]; then
+  result_ok 49
+else
+  result_not_ok 49 "the check of the snapshot of the leg is '${c1_neg_validated:-gone}' - it has to stay NOT VALID (the legacy leg breaks it)"
+fi
+
+# 50 - the NOTICE of the migration names the check AND the legacy leg that
+# breaks it (the NOTICE of the audit of the delivered legs names the leg
+# alone, so the id on its own would prove nothing)
+if [ "$(notice_names_both 'legs_git_snapshot_cover_limit_zar_check' "$C1_NEG_LEG")" = "1" ]; then
+  result_ok 50
+else
+  result_not_ok 50 "the NOTICE of the migration does not name the check and the legacy leg with the negative cover"
+fi
+
+# 51 - the check of the granted cover has NO row that breaks it, so it is
+# VALIDATED
+c1_over_validated="$(query "select convalidated from pg_constraint
+                             where conrelid = 'public.git_overrides'::regclass
+                               and conname = 'git_overrides_granted_cover_limit_zar_check';")"
+if [ "$c1_over_validated" = "t" ]; then
+  result_ok 51
+else
+  result_not_ok 51 "the check of the granted cover is '${c1_over_validated:-gone}' - it has to be VALIDATED (no row breaks it)"
+fi
+
+# ---------------------------------------------------------------------------
+# 52 - THE CLEAN UPGRADE (the third database of this script)
+#
+# The route of the clean upgrade: the nine migrations of PR1 and PR2, the
+# seed of the suite, the migrations of main and then the migrations that come
+# after the last migration of main (the clean-up PR 1) - and NO legacy row
+# that breaks the new rule of the no-negatives.
+#
+# Both new checks have to end VALIDATED - the same state as a fresh install
+# (and the schema of the two databases is the same: the difference of the two
+# pg_dump -s dumps is empty).
+# ---------------------------------------------------------------------------
+PSQL_CLEAN=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -X -q -v ON_ERROR_STOP=1)
+
+apply_file_clean() {
+  local out=''
+  if out="$("${PSQL_CLEAN[@]}" -d "$SCRATCH_DB_CLEAN" -f "$1" 2>&1)"; then
+    return 0
+  fi
+  LAST_ERROR="$(printf '%s\n' "$out" | grep -m1 -i 'error' | tr -d '\r\n' | cut -c1-160)"
+  [ -n "$LAST_ERROR" ] || LAST_ERROR="the file $1 failed"
+  return 1
+}
+
+query_clean() {
+  "${PSQL_CLEAN[@]}" -d "$SCRATCH_DB_CLEAN" -At -c "$1" 2>/dev/null | head -n 1
+}
+
+dropdb --if-exists --force --maintenance-db postgres \
+       -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_CLEAN" >/dev/null 2>&1
+
+if ! createdb --maintenance-db postgres \
+              -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_CLEAN" >/dev/null 2>&1; then
+  fail_all "the scratch database $SCRATCH_DB_CLEAN could not be created"
+fi
+
+for stub in 'supabase/local/00_supabase_stub.sql' 'supabase/local/01_storage_stub.sql'; do
+  if ! apply_file_clean "$stub"; then
+    fail_all "the local stub $stub failed on $SCRATCH_DB_CLEAN: $LAST_ERROR"
+  fi
+done
+
+# the nine migrations of PR1 and PR2 and the seed of the suite - the same
+# route as the upgrade above
+for m in "${PR12_MIGRATIONS[@]}"; do
+  if ! apply_file_clean "$MIGRATIONS_DIR/$m"; then
+    fail_all "the migration $m failed on $SCRATCH_DB_CLEAN: $LAST_ERROR"
+  fi
+done
+
+if ! apply_file_clean 'tests/seed.sql'; then
+  fail_all "the seed tests/seed.sql failed on $SCRATCH_DB_CLEAN: $LAST_ERROR"
+fi
+
+# the migrations of main
+for m in "${PR3_MIGRATIONS[@]}"; do
+  if ! apply_file_clean "$MIGRATIONS_DIR/$m"; then
+    fail_all "the migration $m failed on $SCRATCH_DB_CLEAN: $LAST_ERROR"
+  fi
+  if [ "$m" = "$LAST_MAIN_MIGRATION" ]; then
+    break
+  fi
+done
+
+# and then EVERY migration that comes after the last migration of main (the
+# clean-up PR 1 and the ones that come after it)
+for m in "${PR3_MIGRATIONS[@]}"; do
+  if [[ "$m" > "$LAST_MAIN_MIGRATION" ]]; then
+    if ! apply_file_clean "$MIGRATIONS_DIR/$m"; then
+      fail_all "the migration $m failed on $SCRATCH_DB_CLEAN: $LAST_ERROR"
+    fi
+  fi
+done
+
+c1_clean_validated="$(query_clean "select count(*) from pg_constraint
+                                    where conname in ('legs_git_snapshot_cover_limit_zar_check',
+                                                      'git_overrides_granted_cover_limit_zar_check')
+                                      and contype = 'c'
+                                      and convalidated;")"
+if [ "$c1_clean_validated" = "2" ]; then
+  result_ok 52
+else
+  result_not_ok 52 "the clean upgrade ends with ${c1_clean_validated:-0}/2 VALIDATED checks - they have to be VALIDATED (no row breaks them)"
 fi
 
 # ---------------------------------------------------------------------------

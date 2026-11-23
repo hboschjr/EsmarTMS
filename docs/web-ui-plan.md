@@ -150,6 +150,7 @@ Target **R0 for build/test**. Confirm current provider limits at setup: Pages fr
 - [ ] Pages deploys go only to Cloudflare's free `*.pages.dev` address; moving to an Esmar domain needs Herman's OK (plus updated Supabase Auth Site URL and redirect URLs).
 - [ ] Dennis's bundle grep passes: only public values (`VITE_SUPABASE_URL`, the anon key, `VITE_SITE_URL`); no service-role key or other secret in `web/`, Pages variables or the repo.
 - [ ] Supabase Auth redirect allow-list lists only the exact production `<project>.pages.dev` address plus `localhost` for development; no wildcard such as `*.pages.dev`; preview deploys get no reset links.
+- [ ] Automated accessibility checks (axe, e.g. `@axe-core/playwright`) run in the browser tests on the login, loads list, load detail, deliver/cancel dialogs and reset pages, with no serious or critical violations; deferred from UI-1 (Dennis's S3 on PR #5) because it adds a new dev dependency.
 - [ ] Real business data only on a new production Supabase project, with Herman's approval of any spend.
 
 ## 11. UI-1 step list

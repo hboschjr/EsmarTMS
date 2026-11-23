@@ -176,6 +176,13 @@ test.describe('the create and the activation of a load - UI-2A', () => {
     await leg.locator('input[name="offloading_address"]').fill('E2E Test Port');
     await leg.getByRole('button', { name: /^save$/i }).click();
 
+    // THE SAVE OF THE LEG MUST FINISH FIRST - a click on Activate while the
+    // write is still on its way can land on a button that is about to be
+    // replaced, or the later redraw of the save can clear the alert of the
+    // activation.
+    await expect(page.locator('form[data-form="leg-add"]')).toHaveCount(0);
+    await expect(page.getByRole('row', { name: /^1\s+planned/i })).toBeVisible();
+
     // THE ACTIVATION - the leg has no truck, so the database refuses it and
     // the refusal is shown UNCHANGED
     await page.getByRole('button', { name: /^activate$/i }).click();
@@ -310,6 +317,11 @@ test.describe('the fields of BE-1 and the timeline - UI-2A', () => {
     await form.locator('input[name="customer_reference"]').fill('E2E-REF-002');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE SAVE MUST FINISH BEFORE THE RELOAD - toHaveCount(0) on the alert
+    // is already true while the write is still on its way, so wait for the
+    // form to close and for the new value to be on the screen first.
+    await expect(page.locator('form[data-form="load-edit"]')).toHaveCount(0);
+    await expect(page.getByText('E2E-REF-002')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
 
     // THE CHANGE SURVIVES A RELOAD

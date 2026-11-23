@@ -53,6 +53,9 @@
 --   d0000000-...-000000000001  Test Driver BE1 A1 (of the transporter A)
 --   d0000000-...-000000000002  Test Driver BE1 A2 (of the transporter A)
 --   d0000000-...-000000000003  Test Driver BE1 B1 (of the transporter B)
+--   d0000000-...-000000000004  Test Driver BE1 A3 (of the transporter A - the
+--                                driver of the POSITIVE CONTROL of BE1-2i: no
+--                                leg references it)
 --   10000000-...-0000000000b1  L-OPEN   - the open load of the office
 --   10000000-...-0000000000b2  L-DEL    - the delivered load
 --   10000000-...-0000000000b3  L-CANC   - the cancelled load
@@ -236,7 +239,9 @@ begin
            ('d0000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-000000000001',
             'Test Driver BE1 A2', 'TEST-BE1-A2'),
            ('d0000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-000000000002',
-            'Test Driver BE1 B1', 'TEST-BE1-B1')
+            'Test Driver BE1 B1', 'TEST-BE1-B1'),
+           ('d0000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-000000000001',
+            'Test Driver BE1 A3', 'TEST-BE1-A3')
     on conflict (id) do nothing;$s$);
 
   -- the loads - every one of them is a DRAFT first, the ones that have to be
@@ -529,7 +534,7 @@ select tap.is_true($sql$
              from pg_constraint con
              join pg_class rel on rel.oid = con.conrelid
              join pg_namespace n on n.oid = rel.relnamespace
-             join pg_class frel on frel.oid = con.confrelid
+             left join pg_class frel on frel.oid = con.confrelid
             where n.nspname = 'public'
               and rel.relname = 'leg_milestones'
               and con.contype = 'p'
@@ -573,10 +578,11 @@ select tap.is_true($sql$
              and i.indisvalid
              and i.indisready
              and i.indpred is null
-             and (select array_agg(a.attname order by a.attname)
+             and (select array_agg(a.attname::text order by k.ord)
                     from unnest(i.indkey) with ordinality k(attnum, ord)
-                    join pg_attribute a on a.attrelid = c.oid
-                                       and a.attnum = k.attnum)
+                    join pg_attribute a on a.attrelid = i.indrelid
+                                       and a.attnum = k.attnum
+                   where k.ord <= i.indnkeyatts)
                  = case c.relname
                      when 'legs_driver_id_idx' then array['driver_id']
                      else array['leg_id']
@@ -1446,16 +1452,16 @@ select tap.is_true($sql$
   do $$
   begin
     if exists (select 1 from public.legs
-                where driver_id = 'd0000000-0000-4000-8000-000000000001') then
+                where driver_id = 'd0000000-0000-4000-8000-000000000004') then
       raise exception 'the driver of the control is referenced by a leg';
     end if;
 
     perform tap.p3_run('a0000000-0000-4000-8000-000000000002'::uuid, $q$
       update public.transporter_drivers set transporter_id = 'b0000000-0000-4000-8000-000000000002'
-       where id = 'd0000000-0000-4000-8000-000000000001'$q$);
+       where id = 'd0000000-0000-4000-8000-000000000004'$q$);
 
     if not exists (select 1 from public.transporter_drivers
-                    where id = 'd0000000-0000-4000-8000-000000000001'
+                    where id = 'd0000000-0000-4000-8000-000000000004'
                       and transporter_id = 'b0000000-0000-4000-8000-000000000002') then
       raise exception 'the driver that no leg references did not move';
     end if;
@@ -1617,10 +1623,10 @@ select tap.is_true($sql$
       raise exception 'finance changed the customer_reference of the load';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000001'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000001'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b8'',
-              ''loading'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b8',
+              'loading', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -1710,10 +1716,10 @@ select tap.is_true($sql$
       raise exception 'administration changed the customer_reference of the load';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000002'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000002'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b8'',
-              ''loading'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b8',
+              'loading', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -1936,10 +1942,10 @@ select tap.is_true($sql$
       raise exception 'hermes read % milestones - it has to read none', v_rows;
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000006'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000006'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b8'',
-              ''loading'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b8',
+              'loading', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -1998,10 +2004,10 @@ select tap.is_true($sql$
       raise exception 'the user without a row changed the load';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000009'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000009'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b8'',
-              ''loading'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b8',
+              'loading', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2035,10 +2041,10 @@ select tap.is_true($sql$
       raise exception 'the table of the milestones does not exist yet';
     end if;
 
-    v_st := tap.be1_write(null, $q$
+    v_st := tap.be1_write(null, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b8'',
-              ''loading'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b8',
+              'loading', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2168,10 +2174,10 @@ select tap.is_true($sql$
       raise exception 'the fixture is missing - the leg is not delivered';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b4'',
-              ''offloaded'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b4',
+              'offloaded', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2260,10 +2266,10 @@ select tap.is_true($sql$
       raise exception 'the fixture is missing - the load is not delivered';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b2'',
-              ''offloaded', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b2',
+              'offloaded', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2295,10 +2301,10 @@ select tap.is_true($sql$
       raise exception 'the fixture is missing - the leg is not cancelled';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b6'',
-              ''offloaded'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b6',
+              'offloaded', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2346,10 +2352,10 @@ select tap.is_true($sql$
       raise exception 'the fixture is missing - the load is not cancelled';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b3'',
-              ''offloaded'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b3',
+              'offloaded', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2399,10 +2405,10 @@ select tap.is_true($sql$
       raise exception 'the fixture is missing - the leg is not delivered under a cancelled load';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b5'',
-              ''offloaded'', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b5',
+              'offloaded', now())$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -2437,10 +2443,10 @@ select tap.is_true($sql$
       raise exception 'the fixture is missing - the leg is not delivered';
     end if;
 
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000004'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000004'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b4'',
-              ''offloaded'', now(), 'a long enough reason for the edit')$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b4',
+              'offloaded', now(), 'a long enough reason for the edit')$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -3074,10 +3080,10 @@ select tap.is_true($sql$
     v_st text;
     v_id uuid := gen_random_uuid();
   begin
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              ''loading'', null)$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b1',
+              'loading', null)$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -3100,11 +3106,11 @@ select tap.is_true($sql$
     v_st text;
     v_id uuid := gen_random_uuid();
   begin
-    v_st := tap.be1_write(null, $q$
+    v_st := tap.be1_write(null, format($q$
       insert into public.leg_milestones
         (id, leg_id, milestone_type, occurred_at, created_by)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              ''loading'', now(), null)$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b1',
+              'loading', now(), null)$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;
@@ -3133,12 +3139,12 @@ select tap.is_true($sql$
     v_id1 uuid := gen_random_uuid();
     v_id2 uuid := gen_random_uuid();
   begin
-    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
-      values (''' || v_id1::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              ''border_post'', now() - interval '2 hours', 'the first border post'),
-             (''' || v_id2::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              ''border_post'', now() - interval '1 hour', 'the second border post')$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b1',
+              'border_post', now() - interval '2 hours', 'the first border post'),
+             (%L, '20000000-0000-4000-8000-0000000000b1',
+              'border_post', now() - interval '1 hour', 'the second border post')$q$, v_id1::text, v_id2::text));
 
     if not exists (select 1 from public.leg_milestones
                     where id = v_id1 and milestone_type = 'border_post'
@@ -3163,10 +3169,10 @@ select tap.is_true($sql$
   declare
     v_id uuid := gen_random_uuid();
   begin
-    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              'offloaded', '2026-01-01 00:00:00+02', 'the milestone of last year')$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b1',
+              'offloaded', '2026-01-01 00:00:00+02', 'the milestone of last year')$q$, v_id::text));
 
     if not exists (select 1 from public.leg_milestones
                     where id = v_id
@@ -3185,10 +3191,10 @@ select tap.is_true($sql$
   declare
     v_id uuid := gen_random_uuid();
   begin
-    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              'offloading', now())$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b1',
+              'offloading', now())$q$, v_id::text));
 
     if not exists (select 1 from public.leg_milestones
                     where id = v_id and comment is null) then
@@ -3207,10 +3213,10 @@ select tap.is_true($sql$
     v_st text;
     v_id uuid := gen_random_uuid();
   begin
-    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
       insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
-      values (''' || v_id::text || ''', ''20000000-0000-4000-8000-0000000000b1'',
-              'border_post', now(), repeat('Z', 1000))$q$);
+      values (%L, '20000000-0000-4000-8000-0000000000b1',
+              'border_post', now(), repeat('Z', 1000))$q$, v_id::text));
     if v_st = 'missing' then
       raise exception 'the table of the milestones does not exist yet';
     end if;

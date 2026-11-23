@@ -1,167 +1,222 @@
-# Esmar TMS UI-2 plan
+# Esmar TMS UI-2 plan — revised
 
-**Status:** plan only; no application code until Herman approves this plan and answers the open questions in section 6. Synthetic build data only.
+**Status:** plan only; no application code until Phase 2 confirms this revised plan. Synthetic build data only.
 
-> Planned by Kimi CLI (K3.1 Pro, thinking high; session `session_99caa687-570f-4df7-8ca1-6bec802de83e`, verified in the session log) from a code-only kit of main `2ae051d` plus the shipped UI-1, BE-1/clean-up 2, draft PR #4 at `4cad7b0`, and workspace rule 15. Lightly reviewed by Tommy (the plan is already filed on this draft PR for Herman's OK; coding still waits). **No application code in this PR.**
+> Revised by Kimi CLI (K3.1 Pro, thinking high; session `session_2c7e9582-49fa-4b0e-91d3-2ea93a56ccfb`, verified in the session log) from a code-only kit of main `2ae051d` plus the shipped UI-1, BE-1/clean-up 2, draft PR #4, the previous PR #9 plan at `ff714b2`, and Herman’s 23 Nov 2026 18:45 SAST answers (card t64s272). Lightly reviewed by Tommy (verbatim answers, typo). **No application code in this PR.**
 
-## 1. **Status and basis**
+**Status:** plan only. This replaces plan `ff714b2`; no application code, schema change, deployment or data change until Phase 2 confirms coding.
 
-- **Plan only.** No application code, schema change, deployment or data change until Herman approves this plan and answers section 6.
-- This document is the plan on record (`docs/web-ui-2-plan.md` and the draft PR description), satisfying rule 15o.
-- Basis: main `2ae051d8ee4396d77c5415f7f09c9b994e7bf7f8` (PR #8 merge), the shipped UI-1, BE-1, clean-up 2, and draft PR #4 decisions that still apply.
-- Max’s current UI-2 instruction narrows the earlier UI-2 split to the BE-1 operational screens; this plan does not restore UI-3 through UI-8.
-- The stack remains **Vite + vanilla TypeScript + `supabase-js` in `web/`**, publishing only `web/dist`.
-- Dennis’s three rules remain binding: roles choose screens while RLS/grants/triggers guard data; no secrets in `web/`; the Hermes `load_value_zar` issue remains a separate go-live must-fix.
-- Only the existing public build values are used. No new secrets, credentials, service-role access, real customer/staff data or database URL.
-- Existing login, reset, routing, headers, money display, deliver/cancel confirmation pop-ups and 30-minute idle logout stay as shipped.
-- No database or schema change belongs to this PR.
+## 1. Status and basis
 
-## 2. **Scope**
+- Herman’s 23 Nov 2026 18:45 SAST OK to start UI-2 is recorded, but coding still waits for Phase 2 confirmation of this revised plan.
+- This document is the revised plan on record for `docs/web-ui-2-plan.md` and draft PR #9, satisfying rule 15o.
+- Basis: main `2ae051d8ee4396d77c5415f7f09c9b994e7bf7f8`, shipped UI-1, merged BE-1 and clean-up 2, applicable PR #4 decisions, and Herman’s four answers in section 6.
+- The previous edit-only limitation and its three open questions are replaced by the create, activation and financial-entry scope below.
+- UI-3 through UI-8 remain separate; this revision does not reopen their scope.
+- The stack remains Vite, vanilla TypeScript and `supabase-js` in `web/`; Cloudflare publishes only `web/dist`.
+- Dennis’s rules remain binding: roles choose screens while RLS, grants and triggers guard data; no secrets in `web/`; Hermes’s `load_value_zar` access remains a separate go-live must-fix.
+- Only existing public build values are used. No service-role access, database URL, real customer/staff data or credentials enter source, artefacts or logs.
+- Existing UI-1 login, reset, routing, headers, close/cancel confirmations, money display and 30-minute idle logout remain unchanged.
+- The current activation guards, financial RLS and money rules were checked in `20261122101600_pr3_review_r8.sql`, `20261123100000_cleanup1.sql`, `20261121090300_rls.sql` and `docs/money.md`.
+- **No database or RLS change is needed.** The UI PR contains no migration and never edits a merged migration.
 
-UI-2 adds:
+## 2. Scope
 
+UI-2 now adds:
+
+- Creation of draft LC and ML loads by Operations and Management.
+- Addition of legs, including initial transporter, vehicle, delivery date, addresses and driver.
+- Activation of a draft load through the existing database transition to `active`.
+- Entry, editing, locking and unlocking of `leg_financials` exactly as current RLS permits.
 - Read display of all BE-1 load and leg fields for Finance, Administration, Operations and Management.
-- Editing of those fields by Operations and Management on existing open loads and legs.
-- Transporter-filtered driver selection for a leg.
-- Milestone listing for all four office roles, and add/edit for Operations and Management while both parents are open.
-- Exact server-refusal display, zero-row handling, safe text rendering, server re-reads and responsive/keyboard-accessible forms.
+- Editing of BE-1 operational fields by Operations and Management while the relevant parents are open.
+- Transporter-filtered vehicle and driver pick-lists.
+- Milestone listing for all four office roles and add/edit for Operations and Management while both parents are open.
+- Exact server-refusal display, zero-row handling, safe rendering, duplicate-submit protection and server re-reads.
 
 Deliberately excluded:
 
-- Load or leg creation, load activation and financial entry unless Herman explicitly changes scope in section 6.
-- Editing other existing load/leg fields, including money, status, vehicle, transporter, customer or delivery date.
-- Management locked-row edit-with-reason and GIT overrides (UI-3).
-- Customer, transporter, truck or driver CRUD; compliance, approvals, user administration and audit screens (UI-4 through UI-8).
-- Milestone deletion, reordering rules, transition validation or a Management locked-parent exception.
-- POD completion, margins, exports, Hermes, Winfreight copy, DNS changes, go-live and real data.
-- New routes where the existing loads list and load detail can carry the work.
+- UI-3 through UI-8, including Management locked-row edit-with-reason and GIT override UI.
+- Customer, transporter, truck or driver CRUD; their existing rows are pick-list sources only.
+- General editing of existing non-BE-1 load/leg fields; creation sets initial values, while activation and shipped UI-1 closure are the only status actions.
+- Milestone deletion, reordering rules, transition validation and locked-parent exceptions.
+- POD completion, margins, exports, Hermes, Winfreight copy, compliance, approvals, user administration and audit screens.
+- Go-live, DNS changes, real data and schema edits to merged migrations.
+- New routes where `/loads` and `/loads/<uuid>` can carry the work.
 
-## 3. **Screens**
+## 3. Screens
 
-### Loads list — extend minimally
+### Loads list and draft creation
 
-- Keep `/loads`, its existing columns, Open action, close actions and money formatting unchanged.
-- Do not add the long operational fields to this table; Open leads to the existing detail route.
-- Add no Create Load or activation button.
-- All four office roles retain read access; only Operations and Management see the existing close actions on open rows.
+- Keep `/loads`, its columns, Open action, close actions and `formatZar` display unchanged.
+- Add **Create load** for Operations and Management only; Finance and Administration retain read-only lists.
+- The form selects kind `LC` or `ML`, an existing customer, optional notes, load value and the seven BE-1 load fields.
+- Customer options come from existing `customers` rows; there is no free-text customer creation or customer CRUD.
+- Load value uses a text input and is submitted as the entered decimal string; blank submits NULL. It is never converted to a JavaScript number.
+- Insert only client-owned fields. Do not send `id`, `loadcon`, `status`, `created_by` or `created_at`.
+- The database issues the immutable loadcon and forces `status = 'draft'`, even if another status is requested.
+- Kind and loadcon are absent from subsequent edit forms because the database makes both immutable.
+- On success, require the returned row, re-read it and open its existing detail route. A failed later leg insert leaves the already-created load as a draft; no cross-request transaction is pretended.
 
-### Load detail — operational fields
+### Load detail and BE-1 operational fields
 
-- Extend `/loads/<uuid>` with an “Operational details” section containing:
-  `customer_reference`, `customer_request_details`, `commercial_requirements`, `depot`, `controller`,
-  `loadcon_sent_to_transporter_at` and `loadcon_sent_to_customer_at`.
+- Extend `/loads/<uuid>` with `customer_reference`, `customer_request_details`, `commercial_requirements`, `depot`, `controller`, `loadcon_sent_to_transporter_at` and `loadcon_sent_to_customer_at`.
 - Finance and Administration see read-only values. Operations and Management get Edit only while the load is open.
-- A delivered/cancelled load remains readable but has no UI-2 edit form, including for Management; locked-row editing belongs to UI-3.
-- Customer reference, depot and controller use single-line inputs; request details and commercial requirements use textareas.
-- Edit opens one form with Save and Cancel. Save updates only the seven BE-1 columns by load id, disables duplicate submission and then re-reads the server row.
-- Cancel discards the unsaved form and writes nothing. No optimistic success state is shown.
+- Delivered/cancelled loads remain readable without a UI-2 edit form, including for Management.
+- Reference, depot and controller use single-line inputs; request details and commercial requirements use textareas.
+- One edit form updates only those seven columns by load id, then re-reads the server row.
+- Cancel discards the unsaved form and writes nothing; no optimistic success is shown.
 
-### Leg details and driver selection
+### Legs, pick-lists and driver selection
 
-- Keep all legs on the same load-detail route. Present each existing leg summary with its current close actions, plus loading address, offloading address, driver and milestones.
-- Operations and Management can edit `loading_address`, `offloading_address` and `driver_id` only when both the leg and its load are open.
-- The leg form updates only those three columns by leg id; it cannot change the leg’s parent, transporter, vehicle, status or delivery date.
-- Read the leg’s `transporter_id` and query permitted `transporter_drivers` rows grouped by that transporter, rather than offering one global driver list.
-- Options show the driver’s full name and licence number when present, with the UUID only as the submitted value.
-- Include “No driver” to clear `driver_id`. A leg without a transporter offers no drivers.
-- A failed driver read is shown as a read failure, not misrepresented as an empty pick list.
-- If a stale submission names a driver of another transporter, show the database refusal unchanged; the pick list is convenience, not the guard.
-- No driver add/edit/delete controls appear in UI-2.
+- Keep all legs on the load-detail route with their shipped close actions.
+- Operations and Management see **Add leg** while the load is open; the server remains authoritative for active-load and LC restrictions.
+- Add submits `load_id`, a positive integer `seq`, optional transporter/vehicle/delivery date, both BE-1 addresses and optional driver; status remains server-defaulted.
+- Default `seq` to the next visible sequence without renumbering; a concurrent duplicate shows the server refusal unchanged.
+- Transporter and vehicle options come from existing rows. Vehicles are filtered by the selected transporter.
+- Changing transporter clears stale vehicle and driver selections; failed pick-list reads are errors, not empty lists.
+- Draft legs may be saved incomplete so activation can report what is missing. Active-load inserts still pass through the existing GIT guards.
+- An active LC second-leg attempt surfaces exactly `activation refused: an activated LC does not get another leg`.
+- Existing-leg edit remains limited to `loading_address`, `offloading_address` and `driver_id`, only while leg and load are open.
+- Driver options are restricted to the leg’s transporter and show full name plus licence number when present; only the UUID is submitted.
+- Include **No driver** to clear `driver_id`; a leg without a transporter offers no drivers.
+- Wrong-transporter driver or vehicle submissions show the database refusal unchanged; pick-lists are convenience, not security.
 
-### Text, nulls and timestamps
+### Activation
 
-- Every BE-1 text input and milestone comment carries a visible “Up to 200 characters” hint.
-- Do not silently trim, truncate or substitute a client-side rule for `a01_be1_text`; submit the entered text and let the database normalise or refuse it.
-- Blank or invisible-only text therefore comes back as NULL after the server re-read; read-only null text shows a dash.
-- A text longer than 200 characters after the database trim shows the server’s refusal unchanged near the attempted form, with the attempted input retained for correction.
-- Nullable loadcon-sent fields use optional `datetime-local` inputs; clearing one sends NULL and its read display says “Not sent”.
-- Milestone `occurred_at` is required and defaults to the current local date/time on a new form.
-- A changed `datetime-local` value is interpreted in the browser’s local zone and sent as an ISO timestamp; labels/display include the applicable zone or offset.
-- An unchanged timestamp is sent back as its original server ISO value, avoiding accidental precision loss from the control.
-- Invalid or incomplete entered dates are not submitted. Saved values are always re-read rather than inferred locally.
+- Show **Activate** only to Operations and Management on a draft load.
+- The action updates only `status` to `active` by load id, disables duplicate submission and re-reads the load and legs.
+- No client-side leg-count or GIT approval replaces the database checks, and no GIT override link is added.
+- Display every refusal’s `error.message` unchanged beside the action, including:
+  - `activation refused: an LC needs exactly 1 leg, this load has %`
+  - `activation refused: an ML needs at least 2 legs, this load has %`
+  - `activation refused: leg % needs a transporter, a vehicle and a delivery date`
+  - `GIT: missing load value`
+  - `GIT: missing policy`
+  - `GIT: invalid cover limit`
+  - `GIT: policy expired`
+  - `GIT: expires before delivery`
+  - `GIT: load value exceeds cover`
+- These `%` placeholders above describe server templates; the browser displays the actual returned numbers and text verbatim.
 
-### Milestones on each leg
+### Financial entry on each leg
 
-- List each milestone’s type, occurred time, optional comment and server-created timestamp.
-- Display by `occurred_at`, with `created_at` and id as stable tie-breakers; this is presentation order only, not a business sequence.
-- Allow repeated types, including multiple `border_post` rows, and allow an earlier event to be entered later.
-- Add uses one inline form with the six fixed types: `loading`, `loaded`, `in_transit`, `border_post`, `offloading`, `offloaded`.
-- Add inserts only `leg_id`, `milestone_type`, `occurred_at` and `comment`; the server owns `id`, `created_by` and `created_at`.
-- Edit prefills and updates only `milestone_type`, `occurred_at` and `comment` by milestone id.
-- Edit cannot move the milestone to another leg or alter its creator/creation timestamp.
-- Finance and Administration see the list without Add/Edit. Operations and Management see them only while both parents are open.
-- There is no Delete button and no locked-parent edit-with-reason path.
-- Add/edit success is confirmed by the returned row and a fresh read of the timeline.
+- Put one financial section on each leg rather than adding a separate financial route.
+- Finance and Management read every financial row; Operations reads only rows where `entered_by` is the caller; Administration receives no financial section or requests.
+- An empty Operations read does not prove that no row exists: another user’s row is invisible. An insert conflict or other refusal is shown unchanged.
+- Add/Edit contains required `customer_rate_share`, `customer_currency`, `transporter_cost`, `cost_currency`, plus `usd_zar_rate`, `rate_date` and optional `rate_source`.
+- Currencies are limited to the existing `ZAR`/`USD` choices. If either is USD, the database requires a positive rate and rate date.
+- Amounts and the USD/ZAR rate travel as strings. The rate is not money and is not rounded by `round_zar`; the browser performs no conversion or margin arithmetic.
+- Insert sends `leg_id` and business fields only. The server stamps `entered_by` and forces a new row unlocked.
+- Update changes business fields by `leg_id`; it cannot reassign the leg or creator.
+- Finance and Management get separate Lock/Unlock actions. Lock supplies `locked_at`; the server stamps `locked_by`. Unlock clears both fields.
+- Finance and Management may still edit locked rows, as current RLS permits. Operations may edit only its own unlocked rows and gets no lock controls.
+- Financial rules remain independent of load/leg delivery or cancellation; do not incorrectly hide them merely because a parent is closed.
+- There is no Delete control and no client-side margin display or calculation.
 
-### Refusals and write results
+### Text, timestamps and milestones
 
-- Reuse `messageFor`: show `error.message` unchanged in a nearby `role="alert"` element.
-- This explicitly covers the 200-character cap, wrong-transporter driver, delivered/cancelled parent and clean-up-2 “being closed” refusal.
-- Do not invent friendlier replacements, automatically retry a milestone write or hide a second deadlock error.
-- Any update/insert returning no row shows exactly **“No change was saved.”**, never success.
-- Render all operational text, driver data, comments and errors through safe DOM/text APIs, never as HTML.
+- BE-1 text inputs and milestone comments show **Up to 200 characters**; the UI does not silently trim, truncate or substitute its own rule.
+- Submit entered text and let the database normalise or refuse it. Blank/invisible-only text returns as NULL and displays as a dash.
+- Nullable loadcon-sent fields use optional `datetime-local` inputs; clearing sends NULL and read display says **Not sent**.
+- New milestone `occurred_at` defaults to current local date/time; changed local values become ISO timestamps with the applicable zone/offset shown.
+- Unchanged timestamps retain their original server ISO value; invalid or incomplete dates are not submitted.
+- List milestone type, occurred time, optional comment and creation timestamp, ordered for presentation by `occurred_at`, then `created_at` and id.
+- Support all six types, repeated types and out-of-order events without client sequence validation.
+- Add inserts only `leg_id`, `milestone_type`, `occurred_at` and `comment`; Edit updates only the latter three by milestone id.
+- Finance and Administration get no Add/Edit controls. Nobody gets Delete or a locked-parent exception.
+- Successful add/edit requires the returned row and a fresh timeline read.
 
-## 4. **Role matrix**
+### Shared write behaviour
 
-“Write (open)” means the form is available only while the relevant load/leg and parent load are open. Read access remains after closure.
+- Reuse `messageFor`: server `error.message` is shown unchanged in a nearby `role="alert"` element.
+- Any insert/update returning no row shows exactly **No change was saved.** and never success.
+- Do not automatically retry activation, financial or milestone writes, or hide a second deadlock error.
+- Render all entered text, pick-list labels, comments and errors through safe DOM/text APIs, never as HTML.
 
-| BE-1 capability | Finance | Administration | Operations | Management |
+## 4. Role matrix
+
+“Open” means the relevant leg and load are neither delivered nor cancelled. Hidden controls are presentation only; existing RLS, grants and triggers remain authoritative.
+
+| Capability | Finance | Administration | Operations | Management |
 |---|---|---|---|---|
-| Load text: reference, request, commercial, depot, controller | Read | Read | Write (open) | Write (open) |
-| Loadcon-sent timestamps | Read | Read | Write (open) | Write (open) |
-| Leg loading/offloading addresses | Read | Read | Write (open) | Write (open) |
-| Leg driver and filtered driver list | Read | Read | Write (open) | Write (open) |
+| Load create | Hidden | Hidden | Create draft | Create draft |
+| Leg create/add | Hidden | Hidden | Add on open load | Add on open load |
+| Activation | Hidden | Hidden | Draft → active | Draft → active |
+| BE-1 load fields | Read | Read | Edit open | Edit open |
+| BE-1 leg addresses/driver | Read | Read | Edit open | Edit open |
 | Milestone list | Read | Read | Read | Read |
-| Milestone add | Hidden | Hidden | Write (open) | Write (open) |
-| Milestone edit | Hidden | Hidden | Write (open) | Write (open) |
-| Milestone delete | Hidden | Hidden | Hidden | Hidden |
+| Milestone add/edit | Hidden | Hidden | Write open | Write open |
+| Financial read | All rows | None | Own entered rows only | All rows |
+| Financial insert | Insert | Hidden | Insert; caller stamped | Insert |
+| Financial update | Any row, including locked | Hidden | Own unlocked rows only | Any row, including locked |
+| Financial lock/unlock | Lock/unlock | Hidden | Hidden | Lock/unlock |
+| Financial delete | Hidden | Hidden | Hidden | Hidden |
 
-- Hidden controls are only a presentation choice; existing RLS, grants and triggers remain authoritative.
-- Management’s database ability to edit locked load/leg rows with a reason is intentionally not exposed until UI-3.
-- Hermes, customer and transporter roles still receive no UI, navigation or business-data requests; inactive users and users without a usable `app_users` row retain the no-access screen.
+- Operations attempting to change its own locked row receives the existing refusal, including `refused: the row is locked by finance and may not be changed`.
+- Hermes, customer and transporter roles still receive no UI, navigation or business-data requests; inactive/no-profile users retain the no-access screen.
+- Existing policies already support this matrix. **No new migration, grant or RLS change belongs to UI-2.**
 
-## 5. **Tests-first list**
+## 5. Tests-first list and e2e proof
 
-Write the new tests before implementation and preserve every existing UI-1 test.
+Write failing tests before implementation under rule 15p and preserve every existing UI-1 test.
 
 ### Vitest
 
-- API reads select every BE-1 column, leg `transporter_id`, milestone fields and driver labels while retaining `load_value_zar::text`.
-- Load/leg write payloads contain only their permitted BE-1 fields; milestone payloads exclude server-owned and immutable fields.
-- Role/lock predicates show edit controls only to Operations and Management on open parents, never to Finance/Administration or on locked rows.
-- Blank text follows the server round-trip to NULL; 200-character text is not truncated and a 201-character refusal remains byte-for-byte unchanged.
-- Timestamp helpers cover NULL, explicit offsets, unchanged-ISO round trips, invalid input and changed local times without silent precision loss.
-- Driver queries/options are restricted to each leg’s transporter; clearing and replacing a driver produce the correct UUID/NULL payload.
-- Milestone forms accept all six types, repeated types and out-of-order occurrence times, with no client sequence validation.
-- Successful writes require a returned row and trigger re-read; zero-row results produce “No change was saved.”
-- Locked-parent, “being closed”, driver-mismatch and cap errors pass through unchanged; duplicate submissions are disabled.
-- XSS-like operational text, addresses, driver labels, comments and server errors render as text.
-- Money paths remain unchanged: amounts stay strings, `formatZar` stays display-only, excess decimals show a dash, and `no-js-rounding.test.ts` keeps its no-allow-list scan over every `web/src` file.
+- Read models select every required field, cast load/financial amounts and USD/ZAR rate to text, and retain stable ids.
+- Create/edit/activation/financial/milestone payloads contain only permitted fields and exclude immutable or server-owned fields.
+- Role, parent-status, ownership and lock predicates exactly implement the matrix, especially Operations’ own-row financial visibility.
+- Amount strings survive unchanged to the request; blank money becomes NULL; no numeric parsing, float arithmetic or browser rounding occurs.
+- Server rounding fixtures cover `1.005 → 1.01`, `1.00499 → 1.00`, `400000.125 → 400000.13`, `-0.004 → 0.00` and refused `-0.005`.
+- `formatZar` remains display-only, and a read amount with more than two decimals displays a dash.
+- USD rules, optional rate source, lock/unlock and locked-row Operations refusal are covered without client currency arithmetic.
+- Pick-list filtering clears dependent selections; failed reads remain errors; wrong-transporter and duplicate-sequence responses pass through unchanged.
+- Text, timestamp, milestone, XSS, duplicate-submit, re-read and zero-row tests retain all ff714b2 coverage.
+- `web/tests/no-js-rounding.test.ts` keeps its no-allow-list scan over every `web/src` file.
 
 ### Mocked Playwright
 
-- All four roles see the new read values; only Operations/Management can open open-row forms, and closed-row controls stay hidden.
-- Load and leg edits send the exact payload and display the mocked server-normalised values after re-read.
-- Driver options exclude another transporter’s drivers; clear/replace works and a forced wrong-transporter response is displayed unchanged.
-- Milestone list, add, edit, repeated types, optional comments and absent delete controls work through mocked POST/PATCH/GET flows.
-- Cap, locked-parent, “being closed”, driver and zero-row responses appear beside the correct form without false success.
-- Cancel writes nothing; Save cannot double-submit; failed forms retain entered values.
-- Existing close wording, close/reload, session-swap, logout, idle, reset, no-access, money and phone tests remain green.
-- New forms have labels, keyboard access, visible focus, usable error announcements and phone/tablet/desktop layouts.
+- Prove create LC/ML, forced draft birth, returned-load navigation, add-leg flows and exact payloads.
+- Prove activation success, every listed refusal template, no false success and no override UI.
+- Exercise all four roles across create/edit/activate, BE-1 fields, milestones and every financial read/insert/update/lock case.
+- Exercise Operations’ invisible foreign financial row, own unlocked edit and locked refusal; Finance/Management locked edit and unlock.
+- Verify string amounts, server-normalised re-reads, negative refusal, no margin calculation and no deleted-row action.
+- Preserve close wording, close/reload, session-swap, logout, idle, reset, no-access, money and phone tests.
+- Check labels, keyboard/focus behaviour, error announcements and phone/tablet/desktop layouts.
 
-### Live preview/build-project e2e and regression checks
+### Live preview/build-project e2e proof
 
-- Extend the synthetic, idempotent seed with open/closed BE-1 scenarios, drivers of two transporters and milestone fixtures; run `scripts/test-seed.sh`.
-- Using the existing environment-supplied synthetic users, prove all-role reads, Operations and Management edits, Finance/Administration read-only views and persistence after reload.
-- Prove matching-driver assignment, loadcon timestamps, milestone add/edit, 200/201-character behaviour and locked-row read-only presentation against the build project.
-- Missing credentials skip tests; no credential appears in source, logs, screenshots, videos or traces.
-- Run `npm test`, `npm run e2e:mocked`, `npm run build`, `npm run check:secrets`, the preview-based `npm run e2e`, and the existing root `scripts/test.sh` including its concurrency coverage.
-- No browser race test replaces the existing SQL proof for clean-up-2; the UI test verifies that its returned message is shown unchanged.
+- Extend `web/e2e/seed.sql` idempotently with synthetic draft/active/closed loads, LC/ML counts, two transporters, drivers, GIT refusal cases and financial ownership/lock fixtures; run `scripts/test-seed.sh`.
+- Create and reload one LC with one valid leg and one ML with two valid legs; activate both and prove persisted `active` status and database-issued loadcons.
+- Prove LC zero/two-leg and ML one-leg refusals, incomplete-leg refusal and active-LC second-leg refusal with unchanged messages.
+- Prove missing value, missing policy, invalid cover, expired policy, expiry-before-delivery and value-over-cover activation refusals.
+- Prove Finance/Administration cannot create/edit/activate and Operations/Management changes persist after reload.
+- Prove financial inserts/updates for Finance, Management and Operations; Administration none; Operations cannot read another user’s row or update a locked row.
+- Prove Finance/Management lock, locked edit and unlock; prove amounts reload as strings and stored rounding/no-negative behaviour comes from Postgres.
+- Re-prove BE-1 edits, filtered drivers, 200/201-character handling, nullable timestamps and milestone add/edit/repetition.
+- Missing environment credentials skip tests; no credential appears in source, logs, screenshots, videos or traces.
+- Run `npm test`, `npm run e2e:mocked`, `npm run build`, `npm run check:secrets`, preview-based `npm run e2e`, and root `scripts/test.sh`, including `tests/concurrency.sh`.
+- Browser tests supplement rather than replace SQL activation, money, RLS and concurrency proofs.
 
-## 6. **Open questions for Herman**
+## 6. Herman’s answers — old questions closed
 
-1. **Load/leg create:** Should this UI-2 remain edit-only for existing loads and legs, or must it also create draft loads and legs? The proposed plan excludes creation.
-2. **Load activation:** Should activation remain outside UI-2, or must an activation action be added? The proposed plan excludes it.
-3. **Financial entry:** Should `leg_financials` entry remain outside UI-2, or must it be restored from the earlier PR #4 split? The proposed plan excludes it and adds no money inputs.
+Recorded from Herman, **23 Nov 2026, 18:45 SAST, card `t64s272`**:
 
-**The plan is not approved for coding until Herman approves it and answers all three questions.**
+1. **YES create draft loads and legs.** The old create question is closed; section 3 includes both.
+2. **YES activation button.** The old activation question is closed; draft activation and exact refusals are included.
+3. **YES leg_financials money entry.** The old financial-entry question is closed; entry, update and lock behaviour follow existing RLS.
+4. **OK start UI-2.** Recorded as approval to proceed in principle. Coding still waits on Phase 2 confirmation of this revised plan.
+
+There are no remaining open questions from section 6 of plan `ff714b2`.
+
+## 7. Size, risk and split
+
+- **Estimate: large, roughly 2–3 times the edit-only plan’s implementation and test work.** This is not a small extension of three edit forms.
+- Creation adds dependent pick-lists, server-generated identity/status and partial-draft workflows; activation adds the full leg-count/GIT refusal surface.
+- Financials add a genuinely different per-user RLS matrix, USD fields, locking and strict decimal-string handling.
+- The main regression risks are false success on RLS zero rows, stale dependent selections, optimistic activation, accidental JavaScript money arithmetic and weakening shipped UI-1 behaviour.
+- **KISS recommendation: split implementation into two PRs while retaining this one approved plan.**
+- **UI-2A — operational workflow:** draft load/leg creation, pick-lists, activation, BE-1 fields, drivers and milestones, with their unit/mocked/live proofs.
+- **UI-2B — financials:** per-leg entry/edit, exact ownership rules, lock/unlock, string money/rates and the full financial role/refusal proof.
+- UI-2B follows UI-2A so it extends a stable leg-detail screen and receives a focused money/security review.
+- Neither PR contains a schema migration. Combining both into one PR is possible, but would create an unnecessarily broad operational, GIT and money review.

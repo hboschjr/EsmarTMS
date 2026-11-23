@@ -355,11 +355,36 @@ $$;
 -- switched off - the delivered legs of this file carry snapshots that the
 -- application may never write.  The triggers are switched on again
 -- IMMEDIATELY, in the same transaction.
+--
+-- THE TWO LEGACY ROWS (the NaN cover and the negative cover)
+--
+-- The rule of the no-negatives of the snapshot of a leg (the migration of
+-- the clean-up PR 1) REFUSES a negative cover and a NaN - so these two rows
+-- may NOT be written any more.  They are LEGACY rows: they exist only in a
+-- database that was UPGRADED, and the check of such a database is NOT VALID
+-- (the migration adds the check NOT VALID and validates it only when no row
+-- breaks it).
+--
+-- The fixture writes them the way the upgrade writes them: the check is
+-- dropped for the one statement of the fixture and it is added again as NOT
+-- VALID - the shape of the check of an upgraded database.  The whole file
+-- ends with a ROLLBACK, so the database of the test is the database of a
+-- fresh install when the next file runs (and the check is VALIDATED again).
+--
+-- The test itself does not change: the audit of the delivered legs has to
+-- report a legacy NaN and a legacy negative cover - it reports them on an
+-- upgraded database.
 -- ---------------------------------------------------------------------------
 do $$ begin perform tap.p3_try($sql$
   alter table public.loads disable trigger user;$sql$); end $$;
 do $$ begin perform tap.p3_try($sql$
   alter table public.legs disable trigger user;$sql$); end $$;
+
+-- the check of the no-negatives of the snapshot is dropped for the fixture
+-- (on main it does not exist - the statement is refused and the fixture is
+-- written as it was before)
+do $$ begin perform tap.p3_try($sql$
+  alter table public.legs drop constraint legs_git_snapshot_cover_limit_zar_check;$sql$); end $$;
 
 do $$
 begin
@@ -445,6 +470,17 @@ do $$ begin perform tap.p3_try($sql$
   alter table public.legs enable trigger user;$sql$); end $$;
 do $$ begin perform tap.p3_try($sql$
   alter table public.loads enable trigger user;$sql$); end $$;
+
+-- the check of the no-negatives of the snapshot is there again - and it is
+-- NOT VALID, exactly as it is in a database that was upgraded and that
+-- carries a legacy row which breaks it (the ROLLBACK at the end of this
+-- file brings the VALIDATED check of a fresh install back)
+do $$ begin perform tap.p3_try($sql$
+  alter table public.legs add constraint legs_git_snapshot_cover_limit_zar_check
+    check (git_snapshot_cover_limit_zar is null
+           or (git_snapshot_cover_limit_zar >= 0
+               and git_snapshot_cover_limit_zar < 'Infinity'))
+    not valid;$sql$); end $$;
 
 -- ---------------------------------------------------------------------------
 -- the grant of the leg 39000000-...-000040: it names the truck, the value,

@@ -64,6 +64,38 @@
 --        legacy non-finite cover - but numeric(14,2) NEVER accepted an
 --        Infinity: only a NaN is parity (and the audit needs the NaN).
 --
+--   M2 - the two COPIED columns carry NO rule of the no-negatives:
+--        public.legs.git_snapshot_cover_limit_zar and
+--        public.git_overrides.granted_cover_limit_zar are COPIES of money
+--        columns that carry the rule (the cover of the truck of the snapshot
+--        and the cover of the truck of the grant) - and they were added
+--        WITHOUT a check of their own, so a direct write could store -0.01
+--        (private.round_zar(-0.005) gives -0.01) or any other negative
+--        cover.  The two checks of the section 6 are written in the shape of
+--        the other money checks (loads_load_value_zar_check and
+--        transporter_vehicles_cover_limit_check) and they are named in the
+--        same style (<table>_<column>_check).
+--
+--        THE NaN - the finding of the database, and it is NOT what it looks
+--        like: PostgreSQL ranks a NaN ABOVE every number, so
+--        'NaN'::numeric >= 0 is TRUE and 'NaN'::numeric < 'Infinity' is
+--        FALSE.  A check that says ONLY ">= 0" would therefore ACCEPT a
+--        NaN - but the money columns of the database do NOT accept one:
+--        their check says ">= 0 AND < 'Infinity'" and the second half is
+--        FALSE for a NaN, so the loads, the trucks, the financials and the
+--        granted value REFUSE a NaN.  The two new checks are written in the
+--        SAME shape, so a NaN is refused exactly as it is in the other money
+--        columns.
+--
+--        THE UPGRADE: the checks are added NOT VALID and a DO block
+--        validates them ONLY when no row breaks them - a legacy row that
+--        carries a negative cover (or a NaN) never makes the migration fail
+--        and the migration never changes a row: it raises a NOTICE that
+--        names the count and the first ids of the rows that break the rule
+--        (the B7 audit reports those legs as well).  A fresh install and an
+--        upgrade of clean data both end VALIDATED - the schema of the
+--        upgraded database is the schema of the fresh one.
+--
 -- NO MIGRATION THAT IS ALREADY ON MAIN CHANGES.  Every change of this file is
 -- additive: a new function, a new index, a new policy, a new check and a
 -- new trigger.
@@ -711,5 +743,167 @@ comment on view public.leg_margins is
   'The margin of a leg in ZAR - visible to finance and management only. The view runs with the rights of the reader (security_invoker), so the grants and the row level security of the base tables apply to the reader as well.';
 
 grant select on public.leg_margins to authenticated;
+
+-- ===========================================================================
+-- 6 - M2: THE NO-NEGATIVES OF THE TWO COPIED COLUMNS
+-- ===========================================================================
+--
+-- THE ROOT CAUSE
+--   public.legs.git_snapshot_cover_limit_zar and
+--   public.git_overrides.granted_cover_limit_zar are COPIES of money columns
+--   that carry a rule of the no-negatives:
+--
+--     * the snapshot of a leg is the cover of the truck of the leg - and
+--       public.transporter_vehicles.git_cover_limit_zar carries the rule
+--       (transporter_vehicles_cover_limit_check);
+--     * the granted cover of an override is the cover of the truck of the
+--       grant - and the granted VALUE of the same row carries the rule
+--       (git_overrides_granted_value_check).
+--
+--   The two copies were added WITHOUT a rule of their own: a direct write
+--   could store -0.01 (private.round_zar(-0.005) gives -0.01) or any other
+--   negative cover - and the database said nothing about it.
+--
+-- THE TWO CHECKS - the same shape as loads_load_value_zar_check and
+-- transporter_vehicles_cover_limit_check, and the same names
+-- (<table>_<column>_check):
+--
+--   legs_git_snapshot_cover_limit_zar_check:
+--     git_snapshot_cover_limit_zar is null
+--     or (git_snapshot_cover_limit_zar >= 0
+--         and git_snapshot_cover_limit_zar < 'Infinity')
+--
+--   git_overrides_granted_cover_limit_zar_check:
+--     granted_cover_limit_zar is null
+--     or (granted_cover_limit_zar >= 0
+--         and granted_cover_limit_zar < 'Infinity')
+--
+--   A NULL stays ALLOWED: a leg without a cover and an override without a
+--   cover are both legal.
+--
+-- THE NaN - THE FINDING OF THE DATABASE (and it is NOT what it looks like)
+--   PostgreSQL ranks a NaN ABOVE every number:
+--
+--     'NaN'::numeric >= 0            is TRUE
+--     'NaN'::numeric < 'Infinity'     is FALSE
+--
+--   A check that says ONLY ">= 0" would therefore ACCEPT a NaN.  The money
+--   columns of the database do NOT accept one: their check says
+--   ">= 0 AND < 'Infinity'" and the second half is FALSE for a NaN - so the
+--   loads, the trucks, the financials and the granted value REFUSE a NaN.
+--   The two new checks are written in the SAME shape, so a NaN is refused
+--   exactly as it is in the other money columns.
+--
+--   The check of the two decimals (the section 5) lets a NaN through on
+--   purpose: the audit of the delivered legs has to be able to SEE the NaN
+--   cover of a legacy row.  That is why the legacy NaN row of the upgrade
+--   test keeps its NaN - and why the check below stays NOT VALID there.
+--
+-- THE UPGRADE - the rows that are already there
+--   The check is added NOT VALID: the rows that are already there are NOT
+--   read by the ADD, so a legacy row that carries a negative cover (or a
+--   NaN) does NOT make the migration fail.  The migration NEVER changes a
+--   row - it only reports the rows that break the new rule.
+--
+--   A DO block validates the check WHEN no row violates it: a fresh install
+--   and an upgrade of clean data both end with a VALIDATED check - and the
+--   schema of the upgraded database is the schema of the fresh one (the
+--   difference of the two pg_dump -s dumps is empty).
+--
+--   When rows DO violate it, the check stays NOT VALID - every NEW write is
+--   checked all the same - and the migration raises a NOTICE that names the
+--   count and the first ids of the rows that break it.  The audit of the
+--   delivered legs (the section 4) reports those legs as well.
+-- ===========================================================================
+
+alter table public.legs
+  drop constraint if exists legs_git_snapshot_cover_limit_zar_check;
+
+alter table public.legs
+  add constraint legs_git_snapshot_cover_limit_zar_check
+  check (git_snapshot_cover_limit_zar is null
+         or (git_snapshot_cover_limit_zar >= 0
+             and git_snapshot_cover_limit_zar < 'Infinity'))
+  not valid;
+
+comment on constraint legs_git_snapshot_cover_limit_zar_check on public.legs is
+  'the cover of the snapshot of a leg: it may not be negative and it may not be infinite - a NULL is a missing cover and it is allowed';
+
+alter table public.git_overrides
+  drop constraint if exists git_overrides_granted_cover_limit_zar_check;
+
+alter table public.git_overrides
+  add constraint git_overrides_granted_cover_limit_zar_check
+  check (granted_cover_limit_zar is null
+         or (granted_cover_limit_zar >= 0
+             and granted_cover_limit_zar < 'Infinity'))
+  not valid;
+
+comment on constraint git_overrides_granted_cover_limit_zar_check on public.git_overrides is
+  'the cover that the management granted: it may not be negative and it may not be infinite - a NULL is a missing cover and it is allowed';
+
+-- --- 6.1 the validation of the two checks ---------------------------------
+--
+-- The check is validated WHEN no row breaks it.  A row that breaks it leaves
+-- the check NOT VALID - the migration does NOT change the row and it does NOT
+-- fail - and the NOTICE names the count and the first ids of the rows that
+-- break it (the audit of the delivered legs reports the legs as well).
+--
+-- A NaN breaks the check as well: PostgreSQL ranks it above every number, so
+-- 'NaN'::numeric < 'Infinity' is FALSE - the same as in the other money
+-- columns.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_legs_count bigint;
+  v_legs_ids   text;
+  v_over_count bigint;
+  v_over_ids   text;
+begin
+  select count(*) into v_legs_count
+    from public.legs
+   where git_snapshot_cover_limit_zar is not null
+     and not (git_snapshot_cover_limit_zar >= 0
+              and git_snapshot_cover_limit_zar < 'Infinity');
+
+  if v_legs_count = 0 then
+    alter table public.legs
+      validate constraint legs_git_snapshot_cover_limit_zar_check;
+  else
+    select coalesce(string_agg(x.id::text, ', '), '') into v_legs_ids
+      from (select id
+              from public.legs
+             where git_snapshot_cover_limit_zar is not null
+               and not (git_snapshot_cover_limit_zar >= 0
+                        and git_snapshot_cover_limit_zar < 'Infinity')
+             order by id
+             limit 50) x;
+    raise notice 'cleanup 1: the check % stays NOT VALID - % leg(s) already carry a negative or a NaN cover - the first 50 leg ids: %',
+      'legs_git_snapshot_cover_limit_zar_check', v_legs_count, v_legs_ids;
+  end if;
+
+  select count(*) into v_over_count
+    from public.git_overrides
+   where granted_cover_limit_zar is not null
+     and not (granted_cover_limit_zar >= 0
+              and granted_cover_limit_zar < 'Infinity');
+
+  if v_over_count = 0 then
+    alter table public.git_overrides
+      validate constraint git_overrides_granted_cover_limit_zar_check;
+  else
+    select coalesce(string_agg(x.id::text, ', '), '') into v_over_ids
+      from (select id
+              from public.git_overrides
+             where granted_cover_limit_zar is not null
+               and not (granted_cover_limit_zar >= 0
+                        and granted_cover_limit_zar < 'Infinity')
+             order by id
+             limit 50) x;
+    raise notice 'cleanup 1: the check % stays NOT VALID - % override(s) already carry a negative or a NaN cover - the first 50 override ids: %',
+      'git_overrides_granted_cover_limit_zar_check', v_over_count, v_over_ids;
+  end if;
+end
+$$;
 
 commit;

@@ -63,6 +63,65 @@ the rounded value.  The rule of the no-negatives keeps its meaning and gets
 sharper: a value that rounds to zero is not negative any more, and a value
 that rounds away from zero is refused by the check.
 
+Every money column of the schema `public` carries a second check - the check
+of the **no-negatives** - and its name is `<table>_<column>_check`:
+
+```
+legs_git_snapshot_cover_limit_zar_check:
+  git_snapshot_cover_limit_zar is null
+  or (git_snapshot_cover_limit_zar >= 0
+      and git_snapshot_cover_limit_zar < 'Infinity')
+
+git_overrides_granted_cover_limit_zar_check:
+  granted_cover_limit_zar is null
+  or (granted_cover_limit_zar >= 0
+      and granted_cover_limit_zar < 'Infinity')
+```
+
+* a **negative** amount is refused - a cover of `-0.01` is not a cover;
+* a **NULL** is allowed - a leg without a cover and an override without a
+  cover are both legal;
+* the two columns that are **copies** of a checked money column (the snapshot
+  of a leg and the granted cover of an override) carry the rule as well:
+  they were added without one, so a direct write could store `-0.01` (the
+  rounding of Herman gives `-0.01` of `-0.005`) or any other negative cover.
+
+### The NaN of a money column
+
+PostgreSQL ranks a `NaN` **above every number**, and that is the whole
+story:
+
+| the comparison | the answer |
+|---|---|
+| `'NaN'::numeric >= 0` | **TRUE** |
+| `'NaN'::numeric < 'Infinity'` | **FALSE** |
+
+A check that says only `>= 0` would therefore **accept** a NaN.  The money
+columns of the database do **not** accept one: their check says
+`>= 0 AND < 'Infinity'` and the second half is FALSE for a NaN - so a NaN is
+**refused** by the loads, the trucks, the financials and the granted value.
+The check of the no-negatives is written in the same shape, so a NaN is
+refused there as well.
+
+The check of the two decimals lets a NaN through on purpose: the audit of the
+delivered legs has to be able to **see** the NaN cover of a legacy row.  The
+two rules together say: a NaN is not an amount and no NEW write may store
+one - but a legacy row may still carry one, and the audit has to see it.
+
+### The upgrade of a database that carries a negative cover
+
+The checks of the no-negatives are added **NOT VALID** and a `DO` block
+validates them **only when no row breaks them**:
+
+* a legacy row that carries a negative cover (or a NaN) never makes the
+  migration fail;
+* the migration never changes a row - it raises a **NOTICE** that names the
+  count and the first ids of the rows that break the rule (the audit of the
+  delivered legs reports those legs as well);
+* every **new** write is checked all the same;
+* a fresh install and an upgrade of clean data both end **VALIDATED** - the
+  schema of the upgraded database is the schema of the fresh one.
+
 The money columns are:
 
 | the table | the column |

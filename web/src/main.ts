@@ -39,7 +39,7 @@ import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
 import { renderLoadDetail } from './views/load-detail';
 import { renderLoads } from './views/loads';
-import { renderLogin } from './views/login';
+import { renderLogin, clearPasswordField } from './views/login';
 import { renderNoAccess } from './views/no-access';
 import { PROFILE_ERROR, renderProfileError } from './views/profile-error';
 import { renderResetPassword, type ResetLinkState } from './views/reset-password';
@@ -391,6 +391,7 @@ async function handleSignIn(email: string, password: string): Promise<void> {
 
   if (email === '' || password === '') {
     loginError = 'Enter the email address and the password.';
+    clearPasswordField();
     await render();
 
     return;
@@ -400,6 +401,13 @@ async function handleSignIn(email: string, password: string): Promise<void> {
 
   if (error) {
     loginError = error.message;
+
+    // THE PASSWORD OF A REFUSED SIGN IN GOES AWAY - the page on the screen
+    // is the same page when the refusal of the server carries the same
+    // words, and the page is not painted again.  The password of the user
+    // may not stay in the field for the next person at this computer.
+    clearPasswordField();
+
     await render();
 
     return;

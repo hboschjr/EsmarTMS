@@ -90,3 +90,21 @@ export function renderLogin(context: LoginContext): HTMLElement {
     form,
   );
 }
+
+/**
+ * Clears the field of the password of the sign in that is on the screen.
+ *
+ * A sign in that the server refuses leaves the password of the user in the
+ * field: the page on the screen is the same page - the refusal of the
+ * server carries the same words every time - and the page is not painted
+ * again.  A password that stays in the field is a password that the next
+ * person at this computer sends to the server.
+ *
+ * The field of the EMAIL stays: the address of the user is not a secret
+ * that has to be typed again.
+ */
+export function clearPasswordField(): void {
+  const field = document.querySelector('input[name="password"]');
+
+  if (field instanceof HTMLInputElement) field.value = '';
+}

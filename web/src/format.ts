@@ -1,52 +1,80 @@
 // ---------------------------------------------------------------------------
 // src/format.ts - the values of the interface.
 //
-// The value of a load is money in South Africa.  It is shown as
-// "R 1 234 567,50" and not as the raw number 1234567.5: the thousands are
-// separated, the decimal comma is used and the cents are always there.
+// THE VALUE OF A LOAD IS MONEY OF SOUTH AFRICA
+//   It is shown as "R1 234 567.50" and not as the raw number 1234567.5:
+//   there is NO space after the "R", the thousands are separated with a
+//   NO-BREAK SPACE (U+00A0), the decimal POINT is a full stop and the cents
+//   are always there.
 //
-// The format comes from Intl with the locale of South Africa (en-ZA) and the
-// currency of South Africa (ZAR) - the browser itself says what a rand looks
-// like in South Africa, and the interface does not make up its own.
+// THIS MODULE IS DISPLAY ONLY - IT NEVER ROUNDS AN AMOUNT
+//   The rounding of the money is the work of the DATABASE and not of the
+//   browser: the rule of Herman lives in ONE place, the function
+//   private.round_zar, and the triggers of the tables of money call it.  An
+//   amount is ROUNDED - never refused - to two decimals, and ONLY THE THIRD
+//   DECIMAL DECIDES.
 //
-// A value that is empty - nothing at all, a blank, a word or a number that
-// is not a number - is a dash: the cell of a table is never empty and the
-// table keeps its shape.
+//   So a value with MORE than two decimals is NOT a stored amount: the
+//   browser never rounds it and never shows a number that the database did
+//   not send - such a value is a dash.  A second rule of the money in the
+//   browser would not be the same rule either: the browser counts with the
+//   binary numbers of IEEE 754 and the database counts with the decimals of
+//   numeric.
 //
-// A value that comes as a STRING is read as a number and nothing else: it is
-// trimmed and it has to be a PLAIN DECIMAL - an optional minus, digits and
-// at most one point with digits after it.  There are no rules of its own - a
-// comma is not a decimal sign in JavaScript and a space is not a thousands
-// sign - so "1,234" is a dash and never the number 1.234 that the interface
-// made up.
+// THEREFORE: no toFixed, no toPrecision, no Math.round, no Math.floor, no
+// Math.ceil, no Math.trunc, no parseFloat and no Intl.NumberFormat in this
+// file - and in no other file of web/src.  The test
+// web/tests/no-js-rounding.test.ts watches for them.  The module changes the
+// TEXT of a value and nothing else: it works on the digits of the decimal
+// and it does no arithmetic on an amount.
 //
-// The forms of JavaScript are NOT numbers of a database: Number("0x10") is
-// the sixteen, Number("0b11") is the three, Number("1e3") is the thousand
-// and Number("+5") is the five.  A value of a database is a decimal and
-// nothing else, and a value above 2^53 loses its precision - the column
-// numeric(14,2) can never reach it.  So a string that is not a plain
-// decimal is a dash.
+// THE TEXT OF A VALUE
+//   A value that comes as a STRING is read as a PLAIN DECIMAL and nothing
+//   else: it is trimmed and it has to be an optional minus, digits and at
+//   most two digits after one point.  The forms of JavaScript - the
+//   hexadecimal, the binary, the exponent, the plus, the point without
+//   digits - are NOT numbers of a database, and the interface never makes up
+//   a number that the database did not send.
+//
+//   A value that comes as a NUMBER is turned into its own text first and is
+//   then read exactly like a string - so the two ways of the same amount
+//   give the same money.
+//
+// A value that is empty - nothing at all, a blank, a word, a NaN, an
+// infinity - is a dash: the cell of a table is never empty and the table
+// keeps its shape.
 //
 // The zero of the negative zero is a zero: "-0", "-0.00" and the number -0
-// are "R 0,00" and never "-R 0,00".
+// are "R0.00" and never "-R0.00".
 // ---------------------------------------------------------------------------
 
 /** The dash of a value that is not there. */
 export const EMPTY_VALUE = '-';
 
-/** The money of South Africa - the format of the locale en-ZA. */
-const ZAR = new Intl.NumberFormat('en-ZA', {
-  style: 'currency',
-  currency: 'ZAR',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+/**
+ * The space between the thousands - a NO-BREAK SPACE (U+00A0), so that the
+ * value never breaks into two lines.
+ */
+const THOUSANDS = '\u00A0';
 
 /**
- * A plain decimal number: an optional minus, digits and at most one point
- * with digits after it.
+ * A plain decimal number with at most TWO decimals: an optional minus,
+ * digits and at most one point with one or two digits after it.
+ *
+ * A value with more decimals is not a stored amount - the database stores
+ * two - so it is not a value of a load.
  */
-const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
+const PLAIN_DECIMAL = /^-?\d+(\.\d{1,2})?$/;
+
+/**
+ * Groups the thousands of the digits of a number.
+ *
+ * @param digits the digits - without a sign and without a point
+ * @returns the digits with a no-break space between the thousands
+ */
+function group(digits: string): string {
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, THOUSANDS);
+}
 
 /**
  * The value of a load as money of South Africa.
@@ -57,28 +85,34 @@ const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
 export function formatZar(value: number | string | null | undefined): string {
   if (value === null || value === undefined) return EMPTY_VALUE;
 
-  if (typeof value === 'string') {
-    // A string is read as a PLAIN DECIMAL and nothing else: it is trimmed
-    // and it has to look like a number of a database.  The forms of
-    // JavaScript - the hexadecimal, the binary, the exponent, the plus, the
-    // point without digits - are NOT numbers of a database, and the
-    // interface never makes up a number that the database did not send.
-    const trimmed = value.trim();
+  if (typeof value === 'number' && !Number.isFinite(value)) return EMPTY_VALUE;
 
-    if (trimmed === '') return EMPTY_VALUE;
+  // A number is turned into its own text and is then read exactly like a
+  // string - so the two ways of the same amount give the same money, and no
+  // arithmetic is done on an amount anywhere.
+  const text = typeof value === 'number' ? String(value) : value.trim();
 
-    if (!PLAIN_DECIMAL.test(trimmed)) return EMPTY_VALUE;
+  if (text === '') return EMPTY_VALUE;
 
-    const number = Number(trimmed);
+  // A string is read as a PLAIN DECIMAL and nothing else: the forms of
+  // JavaScript - the hexadecimal, the binary, the exponent, the plus, the
+  // point without digits - are NOT numbers of a database, and a value with
+  // more than two decimals is not a stored amount.
+  if (!PLAIN_DECIMAL.test(text)) return EMPTY_VALUE;
 
-    if (!Number.isFinite(number)) return EMPTY_VALUE;
+  const negative = text.startsWith('-');
+  const rest = negative ? text.slice(1) : text;
+  const point = rest.indexOf('.');
 
-    // The zero of the negative zero is a zero.
-    return ZAR.format(number === 0 ? 0 : number);
-  }
+  const whole = point === -1 ? rest : rest.slice(0, point);
+  const cents = point === -1 ? '' : rest.slice(point + 1);
 
-  if (!Number.isFinite(value)) return EMPTY_VALUE;
+  // The cents are always there - two of them.
+  const padded = cents.padEnd(2, '0');
 
   // The zero of the negative zero is a zero.
-  return ZAR.format(value === 0 ? 0 : value);
+  const zero = /^0+$/.test(whole) && padded === '00';
+  const sign = negative && !zero ? '-' : '';
+
+  return `${sign}R${group(whole)}.${padded}`;
 }

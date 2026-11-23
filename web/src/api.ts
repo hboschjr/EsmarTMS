@@ -18,7 +18,15 @@ export interface LoadRow {
   kind: string | null;
   status: string | null;
   notes: string | null;
-  load_value_zar: number | string | null;
+  /**
+   * The value of the load - as TEXT.
+   *
+   * The column is read as `load_value_zar::text` so that the EXACT decimal
+   * of the database arrives: the amount is rounded by the database (the
+   * function private.round_zar) and the browser never touches the digits of
+   * an amount.
+   */
+  load_value_zar: string | null;
 }
 
 /** A row of the legs of a load. */
@@ -57,7 +65,7 @@ export async function fetchProfile(userId: string): Promise<Profile | null> {
 export async function fetchLoads(): Promise<LoadRow[]> {
   const { data, error } = await supabase
     .from('loads')
-    .select('id, loadcon, kind, status, notes, load_value_zar')
+    .select('id, loadcon, kind, status, notes, load_value_zar::text')
     .order('created_at', { ascending: false });
 
   if (error) throw error;
@@ -74,7 +82,7 @@ export async function fetchLoads(): Promise<LoadRow[]> {
 export async function fetchLoad(loadId: string): Promise<LoadRow | null> {
   const { data, error } = await supabase
     .from('loads')
-    .select('id, loadcon, kind, status, notes, load_value_zar')
+    .select('id, loadcon, kind, status, notes, load_value_zar::text')
     .eq('id', loadId)
     .maybeSingle();
 

@@ -1,6 +1,5 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
@@ -31,8 +30,22 @@ import { describe, expect, it } from 'vitest';
 //   an amount of the database.
 // ---------------------------------------------------------------------------
 
-/** The root of the sources of the interface. */
-const SRC_ROOT = fileURLToPath(new URL('../src/', import.meta.url));
+/**
+ * The root of the sources of the interface.
+ *
+ * The address of this file is not a file address in the jsdom of vitest, so
+ * the folder of the sources is looked for next to the working folder (the
+ * folder of web) and next to the working folder of the repository.
+ */
+function srcRoot(): string {
+  const candidates = [join(process.cwd(), 'src'), join(process.cwd(), 'web', 'src')];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+
+  throw new Error('the sources of the interface (web/src) were not found');
+}
 
 /**
  * The names that may not appear in a file of web/src.
@@ -79,12 +92,14 @@ describe('the rounding of the money', () => {
   it('is the work of the database and never of the browser', () => {
     const offences: string[] = [];
 
-    for (const file of filesOf(SRC_ROOT)) {
+    const root = srcRoot();
+
+    for (const file of filesOf(root)) {
       const text = readFileSync(file, 'utf8');
 
       for (const banned of BANNED) {
         if (text.includes(banned)) {
-          offences.push(`${relative(SRC_ROOT, file)} carries "${banned}"`);
+          offences.push(`${relative(root, file)} carries "${banned}"`);
         }
       }
     }

@@ -89,6 +89,18 @@ SCRATCH_DB_R5="${SCRATCH_DB_R5:-tms_upgrade_r5}"
 # same state as a fresh install.
 SCRATCH_DB_CLEAN="${SCRATCH_DB_CLEAN:-tms_upgrade_c1}"
 
+# the FOURTH database of this script - the EXPECTED ABORT (M-U3 to M-U8): the
+# state of the world BEFORE the migration of the clean-up, with a legacy
+# override that carries the amount of the case.  The database is built ONCE
+# and it is reused by the six cases: every case rolls the failed migration
+# back, so the database is the same before every case.
+SCRATCH_DB_ABORT="${SCRATCH_DB_ABORT:-tms_upgrade_abort}"
+
+# the FIFTH database of this script - the FRESH INSTALL (BE1-U4): the same
+# stubs and the same migrations as the clean upgrade, and no legacy row at
+# all.  Its schema is compared with the schema of the clean upgrade.
+SCRATCH_DB_FRESH="${SCRATCH_DB_FRESH:-tms_upgrade_fresh}"
+
 MIGRATIONS_DIR='supabase/migrations'
 
 # the ELEVEN migrations of PR3 that were there at the review round 3 - the
@@ -176,6 +188,15 @@ C1_CANCELLED_LEG='20000000-0000-4000-8000-0000000000aa'
 # decides: 1.00499 is 1.00 and 2.675 is 2.68.
 C1_MONEY_LEG='20000000-0000-4000-8000-0000000000ab'
 C1_MONEY_OVERRIDE='20000000-0000-4000-8000-0000000000ac'
+
+# the fixture of the ABORT CASES (M-U3 to M-U8): the legacy override that
+# carries the amount of the case - a transporter, a truck, a load, a leg and
+# the override itself.  The amounts are synthetic (1e12 and the infinities).
+ABORT_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000d1'
+ABORT_VEHICLE_ID='f0000000-0000-4000-8000-0000000000d1'
+ABORT_LOAD_ID='10000000-0000-4000-8000-0000000000d1'
+ABORT_LEG_ID='20000000-0000-4000-8000-0000000000d1'
+ABORT_OVERRIDE_ID='30000000-0000-4000-8000-0000000000d1'
 
 # the LAST migration of main (the state that the forced legacy snapshots are
 # forced into) - every migration that comes after it is applied with its
@@ -496,6 +517,10 @@ cleanup() {
          -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_R5" >/dev/null 2>&1
   dropdb --if-exists --force --maintenance-db postgres \
          -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_CLEAN" >/dev/null 2>&1
+  dropdb --if-exists --force --maintenance-db postgres \
+         -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_ABORT" >/dev/null 2>&1
+  dropdb --if-exists --force --maintenance-db postgres \
+         -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_FRESH" >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -885,6 +910,16 @@ shopt -u nullglob
 if [ "${#PR3_MIGRATIONS[@]}" -eq 0 ]; then
   fail_all "no migration of PR3 was found in $MIGRATIONS_DIR - the upgrade is INCOMPLETE"
 fi
+
+# the migrations that come AFTER the last migration of main - the clean-up of
+# PR 1 and the ones that come after it.  The FIRST of them is the migration of
+# the clean-up: it is the migration that the abort cases (M-U3 to M-U8) run.
+POST_MAIN_MIGRATIONS=()
+for m in "${PR3_MIGRATIONS[@]}"; do
+  if [[ "$m" > "$LAST_MAIN_MIGRATION" ]]; then
+    POST_MAIN_MIGRATIONS+=("$m")
+  fi
+done
 
 applied_migrations=''
 for m in "${PR3_MIGRATIONS[@]}"; do
@@ -2204,11 +2239,277 @@ fi
 #   IT IS NOT IMPLEMENTED YET: every abort case is red until it is.
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# THE HARNESS OF THE ABORT CASES
+#
+#   The abort cases need a database of their own: the state of the world
+#   BEFORE the migration of the clean-up, with a legacy override that carries
+#   the amount of the case.  The database is built ONCE and it is reused by
+#   the six cases - the migration of a case rolls back, so the database is
+#   the same before every case.
+#
+#   THE CASE PROVES FOUR FACTS
+#     * the migration EXITS NONZERO;
+#     * the error of the server NAMES the check of the two decimals of the
+#       column of the case (and not some other error);
+#     * the VALUE of the legacy row is unchanged;
+#     * the SCHEMA is unchanged: the fingerprint of the catalog before the
+#       migration and behind it are the same - the check of the two decimals
+#       is not in the catalog and the function of the rounding does not
+#       exist, so the migration rolled back and it did not half-apply.
+#
+#   THE LEGACY ROW OF THE CASE
+#     The rule of the no-negatives of the granted VALUE
+#     (git_overrides_granted_value_check) refuses an Infinity - so a legacy
+#     row that carries one is a row of a database whose check is NOT VALID
+#     (the row was written before the rule).  The harness drops the check
+#     for that one case and adds it again NOT VALID behind it - the schema
+#     of the case is complete, and the check of the two decimals is the one
+#     that refuses the row.
+# ---------------------------------------------------------------------------
+
+abort_db_built=0
+ABORT_BUILD_ERROR=''
+
+# the fingerprint of the catalog of the overrides: the constraints of the
+# table, the types of its columns and the existence of the function of the
+# rounding (the migration of the clean-up creates it).
+abort_fingerprint() {
+  "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -At -c "
+    select coalesce((select string_agg(conname || ':' || convalidated::text || ':'
+                                       || pg_get_constraintdef(oid), '|' order by conname)
+                        from pg_constraint
+                       where conrelid = 'public.git_overrides'::regclass), '')
+           || '#'
+           || coalesce((select string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod),
+                                          ',' order by a.attname)
+                          from pg_attribute a
+                         where a.attrelid = 'public.git_overrides'::regclass
+                           and a.attnum > 0 and not a.attisdropped), '')
+           || '#'
+           || coalesce(to_regprocedure('private.round_zar(numeric)')::text, 'no-round-zar');
+  " 2>/dev/null | head -n 1
+}
+
+# the value of the legacy row, as text
+abort_value() {
+  "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -At -c "
+    select coalesce(($1)::text, 'null')
+      from public.git_overrides where id = '${ABORT_OVERRIDE_ID}';" 2>/dev/null | head -n 1
+}
+
+# abort_apply <file> - the file on the abort database
+abort_apply() {
+  local out=''
+  if out="$("${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -f "$1" 2>&1)"; then
+    return 0
+  fi
+  LAST_ERROR="$(printf '%s\n' "$out" | grep -m1 -i 'error' | tr -d '\r\n' | cut -c1-160)"
+  [ -n "$LAST_ERROR" ] || LAST_ERROR="the file $1 failed"
+  return 1
+}
+
+# abort_build - the database of the abort cases: the stubs, the nine
+# migrations of PR1 and PR2, the seed, the migrations of main and the legacy
+# override of the cases.
+abort_build() {
+  local stub m
+
+  abort_db_built=0
+  ABORT_BUILD_ERROR=''
+
+  dropdb --if-exists --force --maintenance-db postgres \
+         -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_ABORT" >/dev/null 2>&1
+
+  if ! createdb --maintenance-db postgres \
+                -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_ABORT" >/dev/null 2>&1; then
+    ABORT_BUILD_ERROR="the scratch database $SCRATCH_DB_ABORT could not be created"
+    return 1
+  fi
+
+  for stub in 'supabase/local/00_supabase_stub.sql' 'supabase/local/01_storage_stub.sql'; do
+    if ! abort_apply "$stub"; then
+      ABORT_BUILD_ERROR="the local stub $stub failed on $SCRATCH_DB_ABORT: $LAST_ERROR"
+      return 1
+    fi
+  done
+
+  for m in "${PR12_MIGRATIONS[@]}"; do
+    if ! abort_apply "$MIGRATIONS_DIR/$m"; then
+      ABORT_BUILD_ERROR="the migration $m failed on $SCRATCH_DB_ABORT: $LAST_ERROR"
+      return 1
+    fi
+  done
+
+  if ! abort_apply 'tests/seed.sql'; then
+    ABORT_BUILD_ERROR="the seed tests/seed.sql failed on $SCRATCH_DB_ABORT: $LAST_ERROR"
+    return 1
+  fi
+
+  for m in "${PR3_MIGRATIONS[@]}"; do
+    if ! abort_apply "$MIGRATIONS_DIR/$m"; then
+      ABORT_BUILD_ERROR="the migration $m failed on $SCRATCH_DB_ABORT: $LAST_ERROR"
+      return 1
+    fi
+    if [ "$m" = "$LAST_MAIN_MIGRATION" ]; then
+      break
+    fi
+  done
+
+  # the fixture of the cases: a transporter, a truck, a load, a leg and the
+  # legacy override.  The guard of the table is switched off for the override:
+  # the granted cover belongs to the server and a client may never name it.
+  if ! "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -c "
+insert into public.transporters (id, name, sage_code, sage_name, status)
+values ('${ABORT_TRANSPORTER_ID}', 'Test Abort Transporter', 'TR-ABT',
+        'Test Abort Transporter', 'draft')
+on conflict (id) do nothing;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+values ('${ABORT_VEHICLE_ID}', '${ABORT_TRANSPORTER_ID}', 'TEST-ABT-01',
+        'GIT-ABT-001', 'Test Insurer', 500000.00, current_date + 3650, current_date + 900)
+on conflict (id) do nothing;
+
+insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
+values ('${ABORT_LOAD_ID}', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00,
+        'abort case fixture')
+on conflict (id) do nothing;
+
+insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                         delivery_date, status)
+values ('${ABORT_LEG_ID}', '${ABORT_LOAD_ID}', 1, '${ABORT_TRANSPORTER_ID}',
+        '${ABORT_VEHICLE_ID}', current_date + 30, 'planned')
+on conflict (id) do nothing;
+
+alter table public.git_overrides disable trigger git_overrides_trg_granted;
+
+insert into public.git_overrides
+  (id, leg_id, reason, granted_value_zar, granted_cover_limit_zar)
+values ('${ABORT_OVERRIDE_ID}', '${ABORT_LEG_ID}',
+        'A reason long enough for the abort case fixture', 100.00, 100.00)
+on conflict (id) do nothing;
+
+alter table public.git_overrides enable trigger git_overrides_trg_granted;
+" >/dev/null 2>&1; then
+    ABORT_BUILD_ERROR="the fixture of the abort cases could not be written on $SCRATCH_DB_ABORT"
+    return 1
+  fi
+
+  abort_db_built=1
+  return 0
+}
+
 # abort_case <column> <amount> <constraint> - the verdict of one abort case:
-# 'ok' when the migration aborted the way it has to and the reason of the
+# 'ok' when the migration aborted the way it has to, the reason of the
 # failure otherwise.
 abort_case() {
-  printf 'the harness of the abort case is not implemented yet'
+  local column="$1" amount="$2" constraint="$3"
+  local out status error_text
+  local before_value after_value before_print after_print
+  local relaxed=0
+
+  if [ "$abort_db_built" -ne 1 ]; then
+    if ! abort_build; then
+      printf '%s' "$ABORT_BUILD_ERROR"
+      return 1
+    fi
+  fi
+
+  # --- 1 - the amount of the case is written into the legacy row -----------
+  #
+  # The guard of the table is switched off: the granted cover belongs to the
+  # server and a client may never name it.
+  if ! "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -c "
+alter table public.git_overrides disable trigger git_overrides_trg_granted;
+update public.git_overrides set ${column} = ${amount} where id = '${ABORT_OVERRIDE_ID}';
+alter table public.git_overrides enable trigger git_overrides_trg_granted;
+" >/dev/null 2>&1; then
+    # the rule of the no-negatives of the granted VALUE refuses an Infinity:
+    # the legacy row of the case is a row of a database whose check is NOT
+    # VALID.  The check is dropped for the case and added again behind it.
+    if ! "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -c "
+alter table public.git_overrides drop constraint git_overrides_granted_value_check;
+" >/dev/null 2>&1; then
+      printf 'the amount %s could not be written into the column %s of the legacy row' "$amount" "$column"
+      return 1
+    fi
+    relaxed=1
+
+    if ! "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -c "
+alter table public.git_overrides disable trigger git_overrides_trg_granted;
+update public.git_overrides set ${column} = ${amount} where id = '${ABORT_OVERRIDE_ID}';
+alter table public.git_overrides enable trigger git_overrides_trg_granted;
+alter table public.git_overrides add constraint git_overrides_granted_value_check
+  check (granted_value_zar is null
+         or (granted_value_zar >= 0 and granted_value_zar < 'Infinity')) not valid;
+" >/dev/null 2>&1; then
+      printf 'the amount %s could not be written into the column %s of the legacy row' "$amount" "$column"
+      return 1
+    fi
+  fi
+
+  # --- 2 - the state BEFORE the migration ----------------------------------
+  before_value="$(abort_value "$column")"
+  before_print="$(abort_fingerprint)"
+
+  # --- 3 - the migration of the clean-up -----------------------------------
+  out="$("${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -f "$MIGRATIONS_DIR/${POST_MAIN_MIGRATIONS[0]}" 2>&1)"
+  status=$?
+  error_text="$(printf '%s\n' "$out" | grep -m1 -i 'ERROR' | tr -d '\r' | cut -c1-200)"
+
+  # --- 4 - the state AFTER the failed migration ----------------------------
+  after_value="$(abort_value "$column")"
+  after_print="$(abort_fingerprint)"
+
+  # --- 5 - the restore of the case -----------------------------------------
+  "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -c "
+alter table public.git_overrides disable trigger git_overrides_trg_granted;
+update public.git_overrides
+   set granted_value_zar = 100.00, granted_cover_limit_zar = 100.00
+ where id = '${ABORT_OVERRIDE_ID}';
+alter table public.git_overrides enable trigger git_overrides_trg_granted;
+" >/dev/null 2>&1
+
+  if [ "$relaxed" -eq 1 ]; then
+    "${PSQL[@]}" -d "$SCRATCH_DB_ABORT" -c "
+alter table public.git_overrides drop constraint git_overrides_granted_value_check;
+alter table public.git_overrides add constraint git_overrides_granted_value_check
+  check (granted_value_zar is null
+         or (granted_value_zar >= 0 and granted_value_zar < 'Infinity'));
+" >/dev/null 2>&1
+  fi
+
+  # --- 6 - the verdict -----------------------------------------------------
+  if [ "$status" -eq 0 ]; then
+    printf 'the migration of the clean-up did NOT abort on the %s of %s' "$column" "$amount"
+    return 1
+  fi
+
+  case "$error_text" in
+    *"check constraint \"${constraint}\""*) ;;
+    *)
+      printf 'the migration aborted, but the error does not name the check %s: %s' \
+             "$constraint" "${error_text:-no error of the server}"
+      return 1
+      ;;
+  esac
+
+  if [ "$before_value" != "$after_value" ]; then
+    printf 'the legacy row changed: the %s was %s and it is %s' \
+           "$column" "${before_value:-none}" "${after_value:-none}"
+    return 1
+  fi
+
+  if [ "$before_print" != "$after_print" ]; then
+    printf 'the schema changed: it was [%s] and it is [%s]' \
+           "${before_print:-none}" "${after_print:-none}"
+    return 1
+  fi
+
+  printf 'ok'
+  return 0
 }
 
 # 56 - the granted value is 1e12 (the upper bound of the column of before)
@@ -2276,10 +2577,123 @@ fi
 #   IT IS NOT IMPLEMENTED YET: the assertion is red until it is.
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# THE HARNESS OF THE FRESH INSTALL (BE1-U4)
+#
+#   The fresh install is a database of its own: the same stubs, the same
+#   seed and the same migrations as the clean upgrade, in the same order.
+#   The two databases are dumped with
+#
+#     pg_dump -s -N tap
+#
+#   (-s: the schema only, -N tap: the schema of the test toolkit is left
+#   out) and the two dumps have to be the same - the diff has to be EMPTY.
+#
+#   Nothing is normalised and nothing is filtered: the ownership, the
+#   privileges and the constraints of the two schemas have to be the same.
+#
+#   THE KEY OF THE RESTRICT
+#     pg_dump writes a \restrict line with a RANDOM key into every dump - it
+#     is the safety nonce of psql and it is NOT a fact of the schema.  Two
+#     dumps of two databases would therefore never be the same, so both
+#     dumps are made with the SAME key (--restrict-key): the tool writes the
+#     same line into the two dumps and the diff compares the schema and
+#     nothing else.  No line of the dumps is changed by this file.
+# ---------------------------------------------------------------------------
+
+# the fixed key of the restrict of the two dumps - it is the SAME in both
+DUMP_RESTRICT_KEY='esmarcleanup2be1u4freshversuscleanupgrade0000000000000000'
+
+fresh_db_built=0
+FRESH_BUILD_ERROR=''
+
+# fresh_build - the fresh install database
+fresh_build() {
+  local stub m
+
+  fresh_db_built=0
+  FRESH_BUILD_ERROR=''
+
+  dropdb --if-exists --force --maintenance-db postgres \
+         -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_FRESH" >/dev/null 2>&1
+
+  if ! createdb --maintenance-db postgres \
+                -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SCRATCH_DB_FRESH" >/dev/null 2>&1; then
+    FRESH_BUILD_ERROR="the scratch database $SCRATCH_DB_FRESH could not be created"
+    return 1
+  fi
+
+  for stub in 'supabase/local/00_supabase_stub.sql' 'supabase/local/01_storage_stub.sql'; do
+    if ! "${PSQL[@]}" -d "$SCRATCH_DB_FRESH" -f "$stub" >/dev/null 2>&1; then
+      FRESH_BUILD_ERROR="the local stub $stub failed on $SCRATCH_DB_FRESH"
+      return 1
+    fi
+  done
+
+  # the seed of the suite - the fresh install carries it as well, so that the
+  # two databases differ in NOTHING but the route of the migrations
+  if ! "${PSQL[@]}" -d "$SCRATCH_DB_FRESH" -f 'tests/seed.sql' >/dev/null 2>&1; then
+    FRESH_BUILD_ERROR="the seed tests/seed.sql failed on $SCRATCH_DB_FRESH"
+    return 1
+  fi
+
+  # EVERY migration of the directory, in filename order - the very same
+  # order as the clean upgrade
+  for m in "$MIGRATIONS_DIR"/*.sql; do
+    base="${m##*/}"
+    if ! "${PSQL[@]}" -d "$SCRATCH_DB_FRESH" -f "$m" >/dev/null 2>&1; then
+      FRESH_BUILD_ERROR="the migration $base failed on $SCRATCH_DB_FRESH"
+      return 1
+    fi
+  done
+
+  fresh_db_built=1
+  return 0
+}
+
 # fresh_schema_diff - the verdict of the comparison of the two dumps: 'ok'
 # when the two dumps are the same and the reason of the failure otherwise.
 fresh_schema_diff() {
-  printf 'the harness of the fresh schema dump is not implemented yet'
+  local work fresh_dump clean_dump diff_out
+
+  if [ "$fresh_db_built" -ne 1 ]; then
+    if ! fresh_build; then
+      printf '%s' "$FRESH_BUILD_ERROR"
+      return 1
+    fi
+  fi
+
+  work="$(mktemp -d)"
+
+  if ! pg_dump -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -s -N tap \
+            --restrict-key="$DUMP_RESTRICT_KEY" \
+            -f "$work/fresh.sql" "$SCRATCH_DB_FRESH" >"$work/fresh.err" 2>&1; then
+    printf 'the dump of the fresh install failed: %s' \
+           "$(cat "$work/fresh.err" | tr '\n' ' ' | cut -c1-200)"
+    rm -rf "$work"
+    return 1
+  fi
+
+  if ! pg_dump -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -s -N tap \
+            --restrict-key="$DUMP_RESTRICT_KEY" \
+            -f "$work/clean.sql" "$SCRATCH_DB_CLEAN" >"$work/clean.err" 2>&1; then
+    printf 'the dump of the clean upgrade failed: %s' \
+           "$(cat "$work/clean.err" | tr '\n' ' ' | cut -c1-200)"
+    rm -rf "$work"
+    return 1
+  fi
+
+  diff_out="$(diff -u "$work/fresh.sql" "$work/clean.sql" 2>&1)"
+  if [ -n "$diff_out" ]; then
+    printf 'the schema of the fresh install and the schema of the clean upgrade are not the same: %s' \
+           "$(printf '%s\n' "$diff_out" | tr '\n' ' ' | cut -c1-300)"
+    rm -rf "$work"
+    return 1
+  fi
+
+  rm -rf "$work"
+  printf 'ok'
+  return 0
 }
 
 be1_u4="$(fresh_schema_diff)"

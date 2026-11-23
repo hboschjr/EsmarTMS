@@ -416,6 +416,10 @@ test.describe('the fields of BE-1 and the timeline - UI-2A', () => {
     await form.locator('input[name="comment"]').fill('E2E test milestone');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE SAVE MUST FINISH FIRST - on a second live run the comment is
+    // already on the screen from the run before, so toBeVisible() is true
+    // while the form is still being replaced.
+    await expect(page.locator('form[data-form="milestone-add"]')).toHaveCount(0);
     await expect(page.getByText('E2E test milestone').first()).toBeVisible();
 
     // THE SAME TYPE AGAIN - the milestones repeat
@@ -428,6 +432,7 @@ test.describe('the fields of BE-1 and the timeline - UI-2A', () => {
     await again.locator('input[name="comment"]').fill('E2E test second milestone');
     await again.getByRole('button', { name: /^save$/i }).click();
 
+    await expect(page.locator('form[data-form="milestone-add"]')).toHaveCount(0);
     await expect(page.getByText('E2E test second milestone').first()).toBeVisible();
 
     // AND IT SURVIVES A RELOAD

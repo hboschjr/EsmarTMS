@@ -7,6 +7,9 @@ exact confirm of Herman.
 It is a static site: Vite, plain TypeScript and `supabase-js`.  The build
 lands in `web/dist` and **only** `web/dist` is published.
 
+**Administration lands on the loads list** until the customers screen
+(UI-4) exists.
+
 ---
 
 ## How to run it

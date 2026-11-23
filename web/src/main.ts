@@ -34,6 +34,7 @@ import { renderLoadDetail } from './views/load-detail';
 import { renderLoads } from './views/loads';
 import { renderLogin } from './views/login';
 import { renderNoAccess } from './views/no-access';
+import { PROFILE_ERROR, renderProfileError } from './views/profile-error';
 import { renderResetPassword } from './views/reset-password';
 
 import './styles.css';
@@ -54,6 +55,12 @@ let profile: Profile | null = null;
 
 /** Whether the row of the caller was already read. */
 let profileLoaded = false;
+
+/**
+ * Whether the row of the caller could not be READ - the server refused or
+ * could not be reached.  This is not a user without a role.
+ */
+let profileFailed = false;
 
 /** The timer of the idle logout. */
 let idleTimer: IdleTimer | null = null;
@@ -496,6 +503,7 @@ async function render(): Promise<void> {
     stopIdle();
     profile = null;
     profileLoaded = false;
+    profileFailed = false;
 
     if (route.name === 'login') {
       paint(
@@ -522,11 +530,12 @@ async function render(): Promise<void> {
 
   if (!profileLoaded) {
     let loaded: Profile | null = null;
+    let failed = false;
 
     try {
       loaded = await fetchProfile(session.user.id);
     } catch {
-      loaded = null;
+      failed = true;
     }
 
     // The read took time: the render may not be the current one any more and
@@ -534,8 +543,33 @@ async function render(): Promise<void> {
     if (!isCurrent(stamp)) return;
 
     profile = loaded;
+    profileFailed = failed;
     profileLoaded = true;
     startIdle();
+  }
+
+  // A broken read of the profile is NOT a user without a role: the server
+  // could not be reached.  The user is told that his access could not be
+  // loaded and he may try again - the page of no access is only for a row
+  // of app_users that really says so.
+  if (profileFailed) {
+    paint(
+      renderProfileError({
+        message: PROFILE_ERROR,
+        onRetry: () => {
+          // The row is read again from the server.
+          profileLoaded = false;
+          profileFailed = false;
+
+          void render();
+        },
+        onLogout: () => {
+          void handleLogout();
+        },
+      }),
+    );
+
+    return;
   }
 
   const screen = routeFor(profile);
@@ -585,6 +619,7 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
       session = null;
       profile = null;
       profileLoaded = false;
+      profileFailed = false;
       stopIdle();
 
       navigate('/login');

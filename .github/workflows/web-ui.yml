@@ -1,0 +1,77 @@
+name: web-ui
+
+# ---------------------------------------------------------------------------
+# The build of the interface of UI-1.
+#
+# It runs on every pull request that touches web/ and on every push of a
+# branch that touches web/.
+#
+# There is NO secret in this workflow: the three values that the build needs
+# are PUBLIC (the address of the project, the public anon key and the address
+# of the site).  They come from the variables of the repository and fall back
+# to obvious fake values, so that the build of a fork works without any
+# secret.
+# ---------------------------------------------------------------------------
+
+on:
+  pull_request:
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-ui.yml'
+  push:
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-ui.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  web-ui:
+    name: the unit tests and the build of the interface
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: web
+
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://example.supabase.co' }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'public-anon-test' }}
+      VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://example.pages.dev' }}
+
+    steps:
+      - name: The code
+        uses: actions/checkout@v4
+
+      - name: The node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: The dependencies
+        run: npm ci
+
+      - name: The unit tests
+        run: npm test
+
+      - name: The build
+        run: npm run build
+
+      - name: The quiet scan of the built bundle
+        run: npm run check:secrets
+
+      # -------------------------------------------------------------------------
+      # The MOCKED browser tests.
+      #
+      # They need NO secret and NO test user: the Supabase of every test is a
+      # fake that is written in web/e2e/mocked/.  The browser of Playwright is
+      # the only thing that is downloaded here.
+      # -------------------------------------------------------------------------
+      - name: The browser of the mocked tests
+        run: npx playwright install --with-deps chromium
+
+      - name: The mocked browser tests
+        run: npm run e2e:mocked

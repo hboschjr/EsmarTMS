@@ -1,0 +1,870 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+
+// ---------------------------------------------------------------------------
+// The end-to-end tests of UI-1.
+//
+// THEY RUN AGAINST THE PREVIEW, NOT IN CI: they need a real Supabase Auth
+// (the build project of Supabase, synthetic data only) and the Cloudflare
+// branch preview of the interface.  Tommy runs them by hand against the
+// preview with the credentials of the environment.
+//
+// THE ENVIRONMENT - the ONLY variables that are read:
+//   E2E_BASE_URL                          the address of the preview
+//   E2E_<ROLE>_EMAIL / E2E_<ROLE>_PASSWORD   the test user of a role
+//   with ROLE in OPERATIONS, MANAGEMENT, FINANCE, ADMINISTRATION, NOACCESS
+//
+// A test whose variables are missing SKIPS itself.  No credential is ever
+// printed and no credential is ever written to a file.
+//
+// THE CONTRACT OF THE INTERFACE - the things that the tests look for:
+//   * the login page is /login, with input[name="email"],
+//     input[name="password"] and a button that says "Sign in";
+//   * the list of the loads is /loads and it is a table: every load is a row
+//     and the notes of the load are the first cell of the row;
+//   * the detail of a load is /loads/<uuid> and it holds the table of the
+//     legs: every leg is a row and its status is the second cell of the row;
+//   * the button that closes a leg says "Deliver", the button that closes a
+//     load says "Cancel";
+//   * the confirm step is a dialog that shows the exact wording of Herman and
+//     that has a "Yes" and a "No" button;
+//   * the refusal of the database is shown in a box with the role "alert";
+//   * the control that logs out says "Log out";
+//   * the page that sets a new password is /reset-password;
+//   * a user without a usable app_users row sees the text "No access".
+//
+// THE WRITES - THE TESTS WAIT FOR THEM:
+//   the answer "yes" starts the write of the interface: a PATCH to the table
+//   of the record (/rest/v1/loads or /rest/v1/legs).  The test registers the
+//   waiter BEFORE the answer and then waits for the answer of the server.  A
+//   reload before the write is on its way ABORTS the request of the browser:
+//   the record stays open and the test reads a row that the database never
+//   changed.  That was the race of the first run - the test reloaded the page
+//   right after the dialog closed and the PATCH never left the browser.
+//
+// THE ROWS - THE NEWEST OF THEM:
+//   the seed of the browser tests is IDEMPOTENT: it tops up every scenario to
+//   ONE active row instead of adding a fresh set of rows every time it is
+//   applied.  The tests still take the NEWEST row that carries the notes: the
+//   list of the loads is ordered by the newest first.
+//
+// THE LIST - THE TESTS WAIT FOR IT:
+//   the list of the loads and the table of the legs are fetched from the
+//   server, and Playwright's count(), innerText() and nth() do NOT wait: they
+//   read the page as it is at that moment.  A count right after the sign in
+//   therefore reads 0 while the table is still empty, and the test fails on
+//   a list that is on its way.  Every read of the rows waits for the rows
+//   FIRST (expect(...).toBeVisible()) and only then counts or reads.
+//
+// THE TEXTS - they are spelled out here on purpose: these tests check the
+// DEPLOYED build and not a constant of the source.
+//
+// The wording of the confirm step is checked on the WORDING element (the one
+// that the aria-labelledby of the dialog points at) and NOT on the dialog
+// itself: the dialog holds the "Yes" and the "No" button that this very test
+// clicks, and the text of a button is part of the text of the dialog - the
+// text of the dialog can therefore never be exactly the wording of Herman.
+// On the wording element toHaveText is exact, so the bytes of Herman are
+// checked byte for byte here too (the unit test tests/confirm.test.ts checks
+// the same bytes in the source).
+// ---------------------------------------------------------------------------
+
+const DELIVER_TEXT = 'Are you sure you would like to mark this as delivered? As this cannot be edited.';
+const CANCEL_TEXT = 'Are you sure you would like to mark this as cancelled? As this cannot be edited.';
+const GIT_COVER = 'GIT: load value exceeds cover';
+
+const ROLES = ['OPERATIONS', 'MANAGEMENT', 'FINANCE', 'ADMINISTRATION', 'NOACCESS'] as const;
+type Role = (typeof ROLES)[number];
+
+/**
+ * The name of the test of every role.
+ *
+ * S8 of the review of Dennis: the name of the test of the user without a
+ * usable app_users row said that it lands on the loads - it lands on the
+ * page of NO ACCESS.
+ */
+const ROLE_TITLES: Record<Role, string> = {
+  OPERATIONS: 'OPERATIONS signs in and lands on the loads',
+  MANAGEMENT: 'MANAGEMENT signs in and lands on the loads',
+  FINANCE: 'FINANCE signs in and lands on the loads',
+  ADMINISTRATION: 'ADMINISTRATION signs in and lands on the loads',
+  NOACCESS: 'NOACCESS signs in and lands on the no-access page',
+};
+
+/** The tables that the interface closes a record in. */
+type CloseTable = 'loads' | 'legs';
+
+function credentials(role: Role): { email: string; password: string } {
+  return {
+    email: process.env[`E2E_${role}_EMAIL`] ?? '',
+    password: process.env[`E2E_${role}_PASSWORD`] ?? '',
+  };
+}
+
+/** Skips the test when the credentials of the role are not in the environment. */
+function skipWithout(role: Role): void {
+  const { email, password } = credentials(role);
+  test.skip(!email || !password, `E2E_${role}_EMAIL and E2E_${role}_PASSWORD are not set`);
+}
+
+/** Skips the test when the address of the preview is not in the environment. */
+function skipWithoutPreview(): void {
+  test.skip(!process.env.E2E_BASE_URL, 'E2E_BASE_URL is not set');
+}
+
+/** Signs a test user in. */
+async function login(page: Page, role: Role): Promise<void> {
+  const { email, password } = credentials(role);
+
+  await page.goto('/login');
+  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole('button', { name: /sign in|log in/i }).click();
+}
+
+/** Every row of the loads list that carries the given notes. */
+function rowsWith(page: Page, notes: string) {
+  return page.getByRole('row', { name: new RegExp(notes) });
+}
+
+/**
+ * The row of the load that the test closes: the NEWEST row that carries the
+ * notes.
+ *
+ * The list of the loads is ordered by the newest first, so the FIRST row that
+ * carries the notes is the newest of them - and the seed of the browser tests
+ * tops up every scenario to ONE active row, so the newest row is the open
+ * one that the test may close.  When the newest row is already closed (an
+ * earlier run closed it and the seed has not run again), the newest row that
+ * is still open is taken: the test always closes a row that the database may
+ * change.
+ *
+ * @param page  the page of the list
+ * @param notes the notes of the load
+ * @returns the row
+ */
+async function newestRow(page: Page, notes: string): Promise<Locator> {
+  const rows = rowsWith(page, notes);
+
+  // The list of the loads is fetched from the server, and count() does NOT
+  // wait: it reads the page as it is at that moment.  The count right after
+  // the sign in was therefore 0 while the table was still empty, and the
+  // test threw "no open row" on a list that was on its way.  The wait for
+  // the FIRST row that carries the notes comes first, and only then the
+  // rows are counted and read.
+  await expect(rows.first()).toBeVisible();
+
+  const count = await rows.count();
+
+  for (let index = 0; index < count; index += 1) {
+    const row = rows.nth(index);
+
+    // innerText() does not wait either: the row must be on the page before
+    // its text is read.
+    await expect(row).toBeVisible();
+
+    const text = (await row.innerText()).toLowerCase();
+
+    if (!text.includes('delivered') && !text.includes('cancelled')) {
+      return row;
+    }
+  }
+
+  throw new Error(`no open row with the notes "${notes}" - the seed of the browser tests is old`);
+}
+
+/**
+ * The loadcon of the row - the number that the database gives to the load.
+ *
+ * The loadcon is UNIQUE, so it names the same row before and after a reload:
+ * the test finds the row it closed again and does not read another one.
+ *
+ * @param row the row of the load
+ * @returns the loadcon
+ */
+async function loadconOf(row: Locator): Promise<string> {
+  const cells = row.locator('td');
+
+  // allInnerTexts() does not wait: the cells of the row must be on the page
+  // before their text is read.
+  await expect(cells.first()).toBeVisible();
+
+  const texts = await cells.allInnerTexts();
+  const loadcon = texts
+    .map((cell) => cell.trim())
+    .find((cell) => /^[A-Z]{2}-\d{4}-\d{4}$/.test(cell));
+
+  if (!loadcon) throw new Error('the row of the load carries no loadcon');
+
+  return loadcon;
+}
+
+/**
+ * The row of the load with the given loadcon.
+ *
+ * @param page    the page of the list
+ * @param loadcon the loadcon of the load
+ * @returns the row
+ */
+function rowWithLoadcon(page: Page, loadcon: string) {
+  return page.getByRole('row', { name: new RegExp(`${loadcon}(?!\\d)`) });
+}
+
+/**
+ * Waits for the write of the interface - the PATCH that the answer "yes"
+ * sends to the table of the record.
+ *
+ * THE WAITER IS REGISTERED BEFORE THE ANSWER: the write starts with the
+ * answer, and a reload before the request is on its way aborts it - the
+ * record stays open and the test would read a row that the database never
+ * changed.
+ *
+ * @param page  the page
+ * @param table the table that the record lives in
+ * @returns the answer of the server
+ */
+function waitForSave(page: Page, table: CloseTable) {
+  const path = table === 'loads' ? /\/rest\/v1\/loads/ : /\/rest\/v1\/legs/;
+
+  return page.waitForResponse(
+    (response) => response.request().method() === 'PATCH' && path.test(response.url()),
+  );
+}
+
+/** The confirm dialog of the interface. */
+function confirmDialog(page: Page) {
+  return page.getByRole('dialog');
+}
+
+/** The wording element of the confirm dialog - the one the dialog is labelled by. */
+function confirmWording(page: Page) {
+  return page.locator('#confirm-wording');
+}
+
+/** The table of the legs of a load - the detail of a load carries one table. */
+function legsTable(page: Page) {
+  return page.getByRole('table', { name: 'The legs of the load' });
+}
+
+/**
+ * The row of the leg - the first row of the body of the table of the legs.
+ *
+ * The wait is INSIDE the helper: the table of the legs is fetched from the
+ * server and nth() does NOT wait, so the row was asked for before the table
+ * was on the page.  The caller therefore gets a row that is really there.
+ *
+ * @param page the page of the detail
+ * @returns the row of the leg
+ */
+async function legRow(page: Page): Promise<Locator> {
+  const row = legsTable(page).getByRole('row').nth(1);
+
+  await expect(row).toBeVisible();
+
+  return row;
+}
+
+/**
+ * The card of the load - the first card of the page of the detail.
+ *
+ * @param page the page of the detail
+ * @returns the card of the load
+ */
+function loadCard(page: Page) {
+  return page.locator('section.card').first();
+}
+
+/**
+ * The button of the closing of the LOAD on the page of the detail.
+ *
+ * The page of the detail carries the buttons of the LOAD in the first card
+ * and the buttons of every LEG in the table of the legs - the two are not
+ * the same button.
+ *
+ * @param page  the page of the detail
+ * @param label the label of the button
+ * @returns the button
+ */
+function loadCloseButton(page: Page, label: 'Deliver' | 'Cancel') {
+  return loadCard(page).getByRole('button', { name: new RegExp(`^${label}$`, 'i') });
+}
+
+/**
+ * Opens the detail of the load that carries the given notes.
+ *
+ * @param page  the page of the list
+ * @param notes the notes of the load
+ */
+async function openLoad(page: Page, notes: string): Promise<void> {
+  const row = await newestRow(page, notes);
+
+  await row.getByRole('button', { name: /^open$/i }).click();
+  await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
+}
+
+
+// ---------------------------------------------------------------------------
+// the screen of no access - the EXACT text of it
+//
+// The assertion is exact on purpose: a loose pattern would also match the
+// screen of S4 ("Could not load your access - Try again"), which says
+// something else altogether.  When the assertion fails, the heading of the
+// page and the alerts of the page are written down - and nothing else of the
+// page and no value of the environment - so that a flake of the future shows
+// which of the two screens was really there.
+// ---------------------------------------------------------------------------
+
+/**
+ * The screen of no access.
+ *
+ * @param page     the page of the browser
+ * @param testInfo the information of the test
+ */
+async function expectNoAccess(page: Page, testInfo: TestInfo): Promise<void> {
+  const screen = page.getByText('No access - contact Management.', { exact: true });
+
+  try {
+    await expect(screen).toBeVisible();
+  } catch (error) {
+    const heading = await page
+      .locator('h1')
+      .first()
+      .innerText()
+      .catch(() => '');
+    const alerts = await page
+      .locator('[role="alert"]')
+      .allInnerTexts()
+      .catch(() => []);
+
+    const note = `h1="${heading}" alerts=${JSON.stringify(alerts)}`;
+
+    testInfo.annotations.push({ type: 'no-access-screen', description: note });
+    console.log(`[no-access] ${note}`);
+
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// the roles and the screens
+// ---------------------------------------------------------------------------
+
+test.describe('the roles', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  for (const role of ROLES) {
+    test(ROLE_TITLES[role], async ({ page }) => {
+      skipWithout(role);
+
+      if (role === 'NOACCESS') {
+        // a user without a usable app_users row lands on the no-access page
+        await login(page, role);
+        await expectNoAccess(page, test.info());
+        return;
+      }
+
+      await login(page, role);
+      await page.waitForURL(/\/loads/);
+
+      await expect(page.getByRole('row', { name: /E2E / }).first()).toBeVisible();
+    });
+  }
+
+  test('a user without a usable app_users row sees no access and no data', async ({
+    page,
+  }, testInfo) => {
+    skipWithout('NOACCESS');
+
+    await login(page, 'NOACCESS');
+
+    await expectNoAccess(page, testInfo);
+    await expect(page.getByRole('row', { name: /E2E / })).toHaveCount(0);
+  });
+
+  test('the log out returns to the login page', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await page.getByRole('button', { name: /log ?out/i }).click();
+
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test('the reset-password page exists', async ({ page }) => {
+    const response = await page.goto('/reset-password');
+
+    expect(response?.status()).toBeLessThan(400);
+    await expect(page.locator('input[name="password"]')).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the buttons that close
+// ---------------------------------------------------------------------------
+
+test.describe('the close buttons', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  for (const role of ['FINANCE', 'ADMINISTRATION'] as const) {
+    test(`${role} sees no close button`, async ({ page }) => {
+      skipWithout(role);
+
+      await login(page, role);
+      await page.waitForURL(/\/loads/);
+
+      // The list of the loads must be ON the page before the absence of the
+      // buttons is checked: a count of 0 on a page that has not rendered its
+      // list yet proves nothing.
+      await expect(page.getByRole('row', { name: /E2E / }).first()).toBeVisible();
+
+      await expect(page.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// the delivery of a load
+// ---------------------------------------------------------------------------
+
+test.describe('the delivery of a load', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the dialog shows the exact wording and No changes nothing', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E deliver');
+    const loadcon = await loadconOf(row);
+
+    await row.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    await dialog.getByRole('button', { name: /^no$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    await page.reload();
+    const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
+    await expect(after).not.toContainText(/delivered/i);
+  });
+
+  test('Yes closes the LOAD and it stays closed after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E deliver');
+    const loadcon = await loadconOf(row);
+
+    await row.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    // The waiter is registered BEFORE the answer: the write starts with the
+    // answer "yes", and a reload before the request is on its way would
+    // abort it - the load would stay open and the test would read a row that
+    // the database never changed.
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    // The interface reads the record again from the server: the row shows the
+    // new status WITHOUT a reload.
+    await expect(row).toContainText(/delivered/i);
+
+    await page.reload();
+
+    const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
+    await expect(after).toContainText(/delivered/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the closing of a load
+// ---------------------------------------------------------------------------
+
+test.describe('the cancellation of a load', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the dialog shows the exact wording of the cancellation', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E cancel');
+
+    await row.getByRole('button', { name: /^cancel$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    await dialog.getByRole('button', { name: /^no$/i }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test('Yes closes the load and it stays closed after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E cancel');
+    const loadcon = await loadconOf(row);
+
+    await row.getByRole('button', { name: /^cancel$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    // The waiter is registered BEFORE the answer - see the delivery above.
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    // The interface reads the record again from the server: the row shows the
+    // new status WITHOUT a reload.
+    await expect(row).toContainText(/cancelled/i);
+
+    await page.reload();
+
+    const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
+    await expect(after).toContainText(/cancelled/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the closing of a leg and of a load on the PAGE OF THE DETAIL
+//
+// M3 of the review of Dennis: no browser test drove a successful delivery of
+// a LEG, the cancellation of a LEG, or the closing of a LOAD from the page
+// of the detail.  These tests drive them - the exact wording of Herman, the
+// answer "yes", the write of the server and the state after a reload.
+// ---------------------------------------------------------------------------
+
+test.describe('the closing of a leg', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the LEG is delivered and it stays delivered after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E leg-deliver');
+
+    const leg = await legRow(page);
+
+    await leg.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    // the waiter is registered BEFORE the answer - see the delivery of the
+    // load above
+    const save = waitForSave(page, 'legs');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    // the interface reads the record again from the server
+    await expect(leg).toContainText(/delivered/i);
+
+    await page.reload();
+
+    const after = await legRow(page);
+    await expect(after).toContainText(/delivered/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+
+  test('the LEG is cancelled and it stays cancelled after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E leg-cancel');
+
+    const leg = await legRow(page);
+
+    await leg.getByRole('button', { name: /^cancel$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    const save = waitForSave(page, 'legs');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(leg).toContainText(/cancelled/i);
+
+    await page.reload();
+
+    const after = await legRow(page);
+    await expect(after).toContainText(/cancelled/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+});
+
+test.describe('the closing of a load from the page of the detail', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the LOAD is delivered and it stays delivered after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E detail-deliver');
+
+    await loadCloseButton(page, 'Deliver').click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(loadCard(page)).toContainText(/delivered/i);
+
+    await page.reload();
+
+    await expect(loadCard(page)).toContainText(/delivered/i);
+    await expect(loadCloseButton(page, 'Deliver')).toHaveCount(0);
+    await expect(loadCloseButton(page, 'Cancel')).toHaveCount(0);
+  });
+
+  test('the LOAD is cancelled and it stays cancelled after a reload', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    await openLoad(page, 'E2E detail-cancel');
+
+    await loadCloseButton(page, 'Cancel').click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(CANCEL_TEXT);
+
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(loadCard(page)).toContainText(/cancelled/i);
+
+    await page.reload();
+
+    await expect(loadCard(page)).toContainText(/cancelled/i);
+    await expect(loadCloseButton(page, 'Deliver')).toHaveCount(0);
+    await expect(loadCloseButton(page, 'Cancel')).toHaveCount(0);
+  });
+});
+
+test.describe('the write of MANAGEMENT', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('MANAGEMENT delivers a load from the list and it stays delivered', async ({ page }) => {
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await page.waitForURL(/\/loads/);
+
+    const row = await newestRow(page, 'E2E mgmt-deliver');
+    const loadcon = await loadconOf(row);
+
+    await row.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    const save = waitForSave(page, 'loads');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await save;
+    expect(response.status()).toBeGreaterThanOrEqual(200);
+    expect(response.status()).toBeLessThan(300);
+
+    await expect(row).toContainText(/delivered/i);
+
+    await page.reload();
+
+    const after = rowWithLoadcon(page, loadcon);
+    await expect(after).toBeVisible();
+    await expect(after).toContainText(/delivered/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(0);
+    await expect(after.getByRole('button', { name: /^cancel$/i })).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the refusal of the database
+// ---------------------------------------------------------------------------
+
+test.describe('the refusal of the GIT invariant', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the message of the server is shown unchanged', async ({ page }) => {
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    // The refusal is on the LEG: the detail of the load is opened and the
+    // leg is the one that is delivered.
+    const row = await newestRow(page, 'E2E git-block');
+    await row.getByRole('button', { name: /^open$/i }).click();
+    await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
+
+    const leg = await legRow(page);
+
+    await leg.getByRole('button', { name: /^deliver$/i }).click();
+
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(confirmWording(page)).toHaveText(DELIVER_TEXT);
+
+    // The waiter is registered BEFORE the answer - the server refuses this
+    // write with a 4xx.
+    const refusal = waitForSave(page, 'legs');
+
+    await dialog.getByRole('button', { name: /^yes$/i }).click();
+    await expect(dialog).toBeHidden();
+
+    const response = await refusal;
+    expect(response.status()).toBeGreaterThanOrEqual(400);
+    expect(response.status()).toBeLessThan(500);
+
+    // The refusal of the server is shown UNCHANGED, next to the leg.
+    await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
+
+    // The leg was NOT closed: it is still active after a reload.
+    await page.reload();
+
+    const after = await legRow(page);
+    await expect(after.locator('td').nth(1)).toContainText(/active/i);
+    await expect(after.getByRole('button', { name: /^deliver$/i })).toHaveCount(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the headers of the preview - the STATIC step
+// ---------------------------------------------------------------------------
+
+test.describe('the built bundle', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+  test('the built _headers holds the CSP and the noindex of the crawler', () => {
+    const headers = readFileSync(join(root, 'dist', '_headers'), 'utf8');
+
+    expect(headers).toContain('Content-Security-Policy:');
+    expect(headers).toContain("default-src 'self'");
+    expect(headers).toContain("script-src 'self'");
+    expect(headers).toContain("object-src 'none'");
+    expect(headers).toContain("frame-ancestors 'none'");
+    expect(headers).toContain("base-uri 'self'");
+    expect(headers).toContain("form-action 'self'");
+    expect(headers).toContain('X-Robots-Tag: noindex, nofollow');
+    expect(headers).toContain('X-Content-Type-Options: nosniff');
+    expect(headers).toContain("Referrer-Policy: no-referrer");
+    expect(headers).not.toContain('__SUPABASE_ORIGIN__');
+    expect(headers).not.toContain('*.supabase.co');
+  });
+
+  test('the built page tells the crawler to stay away', () => {
+    const html = readFileSync(join(root, 'dist', 'index.html'), 'utf8');
+
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
+  });
+});
+
+test.describe('the headers of the preview', () => {
+  test.beforeEach(() => {
+    skipWithoutPreview();
+  });
+
+  test('the answer carries the noindex of the crawler and a CSP', async ({ page }) => {
+    const response = await page.goto('/loads');
+    const headers = response?.headers() ?? {};
+
+    expect(headers['x-robots-tag']).toBe('noindex, nofollow');
+    expect(headers['content-security-policy']).toBeTruthy();
+  });
+});

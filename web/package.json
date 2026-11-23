@@ -1,0 +1,26 @@
+{
+  "name": "esmar-tms-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The static staff interface of the Esmar TMS (UI-1).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "check:secrets": "node scripts/check-bundle-secrets.mjs dist",
+    "e2e": "playwright test",
+    "e2e:mocked": "playwright test --config=playwright.mocked.config.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.119.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.10.1",
+    "jsdom": "31.0.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "5.1.1"
+  }
+}

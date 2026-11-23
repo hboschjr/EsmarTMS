@@ -1,0 +1,991 @@
+// ---------------------------------------------------------------------------
+// e2e/mocked/support/supabase-mock.ts - the FAKE Supabase of the browser
+// tests.
+//
+// WHY A FAKE
+//   The tests of this folder run ANYWHERE: on the machine of Tommy, in CI and
+//   on the machine of Dennis.  They need no test user, no password, no
+//   project of Supabase and no secret of any kind.  Every answer of the
+//   server is written here.
+//
+// THE FAKE VALUES - there is NO secret in this file:
+//   the address of the project is https://example.supabase.co, the public
+//   anon key is public-anon-test and the e-mail of the test user is
+//   operations@example.com.  The password that the test types is a word and
+//   is never sent anywhere: the fake answers every sign in with the same
+//   fake session.
+//
+// WHAT THE FAKE ANSWERS
+//   * POST /auth/v1/token?grant_type=password   the fake session
+//   * POST /auth/v1/token?grant_type=refresh_token
+//                                               the fake session again - the
+//                                               call is RECORDED, so that a
+//                                               test may prove that the SDK
+//                                               refreshed the token (C2)
+//   * POST /auth/v1/token?grant_type=pkce       the exchange of the code of
+//                                               the reset - the fake session
+//                                               of the SECOND fake user U2
+//                                               (the session of the browser is
+//                                               SHARED: the exchange of another
+//                                               tab takes the session of the
+//                                               user of that tab) or the refusal
+//                                               of the switch pkceError
+//                                               (K1, K3, K5) - the BODY of the
+//                                               call is RECORDED, so that a test
+//                                               may prove that the code and the
+//                                               code VERIFIER of the exchange
+//                                               came from this browser (K1)
+//   * POST /auth/v1/recover                     the link of the reset of the
+//                                               password - the call is
+//                                               RECORDED
+//   * PUT  /auth/v1/user                        the new password - the call
+//                                               is RECORDED (K1)
+//   * POST /auth/v1/logout                       the end of the session - the
+//                                               URL is kept, so that a test
+//                                               may ask whether the logout of
+//                                               the idle carried the scope
+//                                               "local" (S2)
+//   * GET  /rest/v1/app_users                    the ONE row of the caller
+//   * GET  /rest/v1/loads                        the list of the loads - the
+//                                               reads are COUNTED, so that a
+//                                               test may prove that a render
+//                                               happened (C3, C4, C5)
+//   * GET  /rest/v1/loads?id=eq.<uuid>           one load
+//   * GET  /rest/v1/legs                         the legs of a load
+//   * GET  /rest/v1/transporter_vehicles         the trucks of the legs
+//   * PATCH /rest/v1/loads and /rest/v1/legs     the closing of a record -
+//                                               every call is RECORDED with
+//                                               its Authorization header AND
+//                                               with the "sub" of its token, so
+//                                               that a test may prove that NO
+//                                               write was sent (D1, D2) and
+//                                               that no write went out under
+//                                               the session of ANOTHER user
+//                                               (N2b)
+//
+// THE SWITCHES - a test may break the fake on purpose:
+//   profileStatus      the answer of the read of app_users (500 = broken)
+//   patchChangesNoRow  the PATCH answers 200 with [] - a write that changed
+//                      no row (S3)
+//   patchRefusal       the PATCH answers 4xx with this message - the refusal
+//                      of the GIT invariant (C4)
+//   zeroRows           the list of the loads answers [] - a table with no row
+//   sessionExpiresIn   the life of the fake session in seconds - a session
+//                      that expires soon makes the SDK refresh it (C2)
+//   pkceError          the exchange of the code of the reset answers 4xx
+//                      with this message (K3, K5)
+//   pkceUserId         the user whose session the exchange of the code of the
+//                      reset answers with - the SECOND user U2 by default
+//                      (N2b): the session of the browser is SHARED, so the
+//                      exchange of another tab takes the session of that user
+// ---------------------------------------------------------------------------
+
+import type { BrowserContext, Page, Route } from '@playwright/test';
+
+/** The address of the FAKE project - no project of Supabase is ever reached. */
+export const SUPABASE_ORIGIN = 'https://example.supabase.co';
+
+/**
+ * The key of the storage that carries the session of the FAKE project.
+ *
+ * The SDK builds it from the address of the project: "sb-" and the first
+ * part of the host and "-auth-token" (the default of supabase-js).  For the
+ * fake project it is "sb-example-auth-token".
+ */
+export const STORAGE_KEY = 'sb-example-auth-token';
+
+/**
+ * The key of the storage that carries the code VERIFIER of the flow of PKCE.
+ *
+ * The SDK writes the verifier of a flow under the key of the session, the
+ * name of the flow and "-code-verifier" - and the verifier of a reset of the
+ * password carries the tell of the recovery behind it (PKCE_STORED_VERIFIER),
+ * so that the SDK knows that the session is a recovery.  The name of the flow
+ * travels in the address of the browser behind "sb_flow_id".
+ */
+export const PKCE_FLOW_ID = 'fakeflowid1234';
+
+/** The key of the storage that carries the code VERIFIER of the flow of PKCE. */
+export const PKCE_VERIFIER_KEY = `${STORAGE_KEY}-flow-${PKCE_FLOW_ID}-code-verifier`;
+
+/**
+ * The key of the storage that carries the code VERIFIER of the flow of PKCE
+ * in the old way - without the name of the flow.  The SDK still looks for it
+ * when it reads the address of the browser.
+ */
+export const PKCE_VERIFIER_OLD_KEY = `${STORAGE_KEY}-code-verifier`;
+
+/**
+ * The code VERIFIER of the flow of PKCE - the value that the SDK sends as the
+ * "code_verifier" of the exchange.
+ *
+ * The SDK takes it out of the STORED value: it splits the stored value on "/"
+ * and the part in front of the slash is the code VERIFIER that travels, the
+ * part behind it is the tell of the recovery (PKCE_STORED_VERIFIER).
+ */
+export const PKCE_VERIFIER = 'fake-code-verifier-of-the-test';
+
+/** The tell of a recovery - the SDK knows that the session is a recovery. */
+export const PKCE_RECOVERY_TELL = 'recovery';
+
+/**
+ * What really goes into the storage of the browser: the code VERIFIER and the
+ * tell of the recovery behind a slash.
+ *
+ * The SDK writes it that way when the browser asks for a reset of the
+ * password, and it sends the part in front of the slash for the exchange.
+ */
+export const PKCE_STORED_VERIFIER = `${PKCE_VERIFIER}/${PKCE_RECOVERY_TELL}`;
+
+/** The id of the fake user - a fixed UUID, never a real one. */
+export const USER_ID = 'e2e0000-0000-4000-8000-000000000001';
+
+/** The e-mail of the fake user. */
+export const USER_EMAIL = 'operations@example.com';
+
+/**
+ * The id of the SECOND fake user - another user of the same fake project.
+ *
+ * The session of the browser is SHARED by the tabs: a reset link that is
+ * opened in another tab replaces the session of this tab with the session of
+ * the user of that link (N2b).
+ */
+export const USER_ID_TWO = 'e2e0000-0000-4000-8000-000000000002';
+
+/** The e-mail of the second fake user - management of the fake project. */
+export const USER_EMAIL_TWO = 'management@example.com';
+
+/** The role of the second fake user - management may close a record. */
+export const ROLE_TWO = 'management';
+
+/** The password that the tests type - a word, never a secret. */
+export const USER_PASSWORD = 'fake-password';
+
+/** The key of the local storage that carries the moment of the last activity. */
+export const ACTIVITY_KEY = 'tms:lastActivity';
+
+/** The text of the idle logout - the wording of the interface. */
+export const IDLE_NOTICE = 'You were logged out after 30 minutes without activity.';
+
+/** A load of the fake list. */
+export interface MockLoad {
+  id: string;
+  loadcon: string | null;
+  kind: string | null;
+  status: string | null;
+  notes: string | null;
+  load_value_zar: number | string | null;
+}
+
+/** A leg of the fake list. */
+export interface MockLeg {
+  id: string;
+  load_id: string;
+  seq: number | null;
+  status: string | null;
+  delivery_date: string | null;
+  vehicle_id: string | null;
+}
+
+/** A truck of the fake list. */
+export interface MockVehicle {
+  id: string;
+  registration: string | null;
+}
+
+/** A write that the browser sent - the record of it. */
+export interface PatchCall {
+  /** The table that was written - "loads" or "legs". */
+  table: string;
+  /** The whole URL of the call. */
+  url: string;
+  /** The value of the Authorization header - null when there was none. */
+  authorization: string | null;
+  /**
+   * The "sub" of the token of the call - the id of the user whose session
+   * wrote.  It is null when the call carried no token at all.
+   */
+  sub: string | null;
+  /** The body of the write. */
+  body: unknown;
+}
+
+/**
+ * The body of the exchange of the code of the reset - the record of it.
+ *
+ * The body of the SDK carries two fields: the code of the link ("auth_code")
+ * and the code VERIFIER that the browser sent ("code_verifier").
+ */
+export interface PkceBody {
+  /** The code of the link that the browser sent - "auth_code". */
+  authCode: string | null;
+  /** The code VERIFIER that the browser sent - "code_verifier". */
+  codeVerifier: string | null;
+}
+
+/** The state of the fake - a test may change it while it runs. */
+export interface MockState {
+  /** The role of the ONE row of app_users of the caller. */
+  role: string;
+  /** Whether the row of app_users is active. */
+  active: boolean;
+  /** The loads of the list. */
+  loads: MockLoad[];
+  /** The legs of the loads. */
+  legs: MockLeg[];
+  /** The trucks of the legs. */
+  vehicles: MockVehicle[];
+  /** The answer of the read of app_users - 200 is the normal one. */
+  profileStatus: number;
+  /** When it is true, the PATCH answers 200 with [] - a write of no row. */
+  patchChangesNoRow: boolean;
+  /**
+   * When it is set, the PATCH answers 4xx with this message - the refusal
+   * of the GIT invariant (C4).
+   */
+  patchRefusal: string | null;
+  /** When it is true, the list of the loads answers with no row at all. */
+  zeroRows: boolean;
+  /**
+   * The life of the fake session in seconds - a session that expires soon
+   * makes the SDK refresh it by itself (C2).
+   */
+  sessionExpiresIn: number;
+  /**
+   * When it is set, the exchange of the code of the reset answers 4xx with
+   * this message - the link of the reset has expired (K3, K5).
+   */
+  pkceError: string | null;
+  /**
+   * When it is set, the exchange of the code of the reset FAILS like a
+   * broken network does: "abort" cuts the call off, "server" answers 503.
+   * The interface cannot tell the two apart from a link that expired (K6).
+   */
+  pkceFailure: 'abort' | 'server' | null;
+  /**
+   * When it is set, the sign in with the password answers 4xx with this
+   * message - the refusal of the server (L2).
+   */
+  signInError: string | null;
+  /**
+   * The user whose session the exchange of the code of the reset answers
+   * with - the SECOND user U2 by default (N2b).  The session of the browser
+   * is SHARED by the tabs: the exchange of another tab takes the session of
+   * that user.
+   */
+  pkceUserId: string;
+  /**
+   * The user of the last session that the fake answered - the answers of
+   * the user of Auth follow it, so that the fake never answers with the
+   * user of another one.
+   */
+  currentUserId: string;
+  /** The URLs of the calls of the link of the reset of the password. */
+  recoverCalls: string[];
+  /** The URLs of the calls of the logout - the scope is in them. */
+  logoutCalls: string[];
+  /** Every write that the browser sent - with its Authorization header. */
+  patchCalls: PatchCall[];
+  /** The URLs of the calls of the refresh of the token. */
+  refreshCalls: string[];
+  /** The URLs of the calls of the exchange of the code of the reset. */
+  pkceCalls: string[];
+  /** The bodies of the calls of the exchange of the code of the reset. */
+  pkceBodies: PkceBody[];
+  /** The number of the writes of the new password. */
+  userUpdates: number;
+  /** The number of the reads of the list of the loads. */
+  loadReads: number;
+  /** The gate of the held answer of the reads of the loads - null when none. */
+  holdLoads: Promise<void> | null;
+  /** The gate of the held answer of the reads of the legs - null when none. */
+  holdLegs: Promise<void> | null;
+  /** The gate of the held answer of the reads of the trucks - null when none. */
+  holdVehicles: Promise<void> | null;
+  /** The number of the reads that wait for their release. */
+  heldReads: number;
+}
+
+/** The tables whose answer a test may hold. */
+export type HeldTable = 'loads' | 'legs' | 'vehicles';
+
+/** The load that the tests of the values and of the phone use. */
+export const LOAD_ONE: MockLoad = {
+  id: '11111111-1111-4111-8111-000000000001',
+  loadcon: 'E2E-MOCK-0001',
+  kind: 'LC',
+  status: 'active',
+  notes: 'E2E mocked load',
+  load_value_zar: 1234567.5,
+};
+
+/** The load whose value is empty - the cell must show a dash. */
+export const LOAD_TWO: MockLoad = {
+  id: '11111111-1111-4111-8111-000000000002',
+  loadcon: 'E2E-MOCK-0002',
+  kind: 'LC',
+  status: 'active',
+  notes: 'E2E mocked load without a value',
+  load_value_zar: null,
+};
+
+/** The leg of the load of the tests. */
+export const LEG_ONE: MockLeg = {
+  id: '22222222-2222-4222-8222-000000000001',
+  load_id: LOAD_ONE.id,
+  seq: 1,
+  status: 'active',
+  delivery_date: '2030-01-01',
+  vehicle_id: '33333333-3333-4333-8333-000000000001',
+};
+
+/** The truck of the leg. */
+export const VEHICLE_ONE: MockVehicle = {
+  id: '33333333-3333-4333-8333-000000000001',
+  registration: 'E2E-MOCK-01',
+};
+
+/**
+ * A fresh state of the fake.
+ *
+ * EVERY TEST GETS ITS OWN ROWS: the constants above are the SHAPE of the
+ * rows, not the rows of this state.  A test that closes a load changes the
+ * row in its own fake - and the next test must not find that load already
+ * delivered, because the fake of a test is fresh and not the state of the
+ * test before it.
+ *
+ * @returns the state
+ */
+export function freshState(): MockState {
+  return {
+    role: 'operations',
+    active: true,
+    loads: [{ ...LOAD_ONE }, { ...LOAD_TWO }],
+    legs: [{ ...LEG_ONE }],
+    vehicles: [{ ...VEHICLE_ONE }],
+    profileStatus: 200,
+    patchChangesNoRow: false,
+    patchRefusal: null,
+    zeroRows: false,
+    sessionExpiresIn: 86_400,
+    pkceError: null,
+    pkceFailure: null,
+    signInError: null,
+    pkceUserId: USER_ID_TWO,
+    currentUserId: USER_ID,
+    recoverCalls: [],
+    logoutCalls: [],
+    patchCalls: [],
+    refreshCalls: [],
+    pkceCalls: [],
+    pkceBodies: [],
+    userUpdates: 0,
+    loadReads: 0,
+    holdLoads: null,
+    holdLegs: null,
+    holdVehicles: null,
+    heldReads: 0,
+  };
+}
+
+/**
+ * Holds the answer of the reads of a table - the answer waits for the
+ * release of the test.
+ *
+ * @param state the state of the fake
+ * @param table the table whose answer is held
+ * @returns the function that releases the answer
+ */
+export function holdTable(state: MockState, table: HeldTable): () => void {
+  let release = (): void => {};
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  if (table === 'loads') state.holdLoads = gate;
+  if (table === 'legs') state.holdLegs = gate;
+  if (table === 'vehicles') state.holdVehicles = gate;
+
+  return () => {
+    if (table === 'loads') state.holdLoads = null;
+    if (table === 'legs') state.holdLegs = null;
+    if (table === 'vehicles') state.holdVehicles = null;
+
+    release();
+  };
+}
+
+/**
+ * The fake session of a fake user.
+ *
+ * @param state  the state of the fake
+ * @param userId the id of the user of the session
+ * @param email  the e-mail of the user of the session
+ * @returns the session
+ */
+function fakeSession(
+  state: MockState,
+  userId: string = USER_ID,
+  email: string = USER_ID === userId ? USER_EMAIL : USER_EMAIL_TWO,
+): Record<string, unknown> {
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + state.sessionExpiresIn;
+
+  const encode = (value: unknown): string =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+
+  const header = encode({ alg: 'HS256', typ: 'JWT' });
+  const payload = encode({
+    sub: userId,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email,
+    iat: now,
+    exp: expiresAt,
+  });
+
+  return {
+    access_token: `${header}.${payload}.fake-signature-not-real`,
+    token_type: 'bearer',
+    expires_in: state.sessionExpiresIn,
+    expires_at: expiresAt,
+    refresh_token: 'fake-refresh-token',
+    user: {
+      id: userId,
+      aud: 'authenticated',
+      role: 'authenticated',
+      email,
+      email_confirmed_at: new Date(now * 1000).toISOString(),
+      phone: '',
+      confirmed_at: new Date(now * 1000).toISOString(),
+      last_sign_in_at: new Date(now * 1000).toISOString(),
+      app_metadata: { provider: 'email', providers: ['email'] },
+      user_metadata: {},
+      identities: [],
+      created_at: new Date(now * 1000).toISOString(),
+      updated_at: new Date(now * 1000).toISOString(),
+      is_anonymous: false,
+    },
+  };
+}
+
+/**
+ * The "sub" of the token of a call - the id of the user whose session it is.
+ *
+ * @param authorization the value of the Authorization header - null when
+ *                       there was none
+ * @returns the id of the user, or null when the header carries no token
+ */
+export function subOf(authorization: string | null): string | null {
+  if (!authorization) return null;
+
+  const token = authorization.replace(/^Bearer\s+/i, '');
+  const part = token.split('.')[1];
+
+  if (!part) return null;
+
+  try {
+    const payload = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as {
+      sub?: unknown;
+    };
+
+    return typeof payload.sub === 'string' ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The id that the query carries - "eq.<uuid>" becomes "<uuid>".
+ *
+ * @param filter the value of the filter of the query
+ * @returns the id, or null when the filter carries none
+ */
+function idOf(filter: string | null): string | null {
+  if (!filter) return null;
+
+  if (filter.startsWith('eq.')) return filter.slice(3);
+
+  if (filter.startsWith('in.(')) {
+    return filter.slice(4, -1).split(',')[0] ?? null;
+  }
+
+  return null;
+}
+
+/**
+ * The answer of the fake: a JSON body with the status.
+ *
+ * @param route  the way of the browser
+ * @param status the status of the answer
+ * @param body   the body of the answer
+ */
+async function json(route: Route, status: number, body: unknown): Promise<void> {
+  await route.fulfill({
+    status,
+    contentType: 'application/json',
+    headers: { 'access-control-allow-origin': '*' },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Answers the requests of Auth.
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ */
+async function answerAuth(route: Route, state: MockState): Promise<void> {
+  const request = route.request();
+  const url = new URL(request.url());
+  const path = url.pathname;
+
+  if (path === '/auth/v1/token') {
+    const grant = url.searchParams.get('grant_type') ?? '';
+
+    // The refresh of the token - the SDK asks for it when the session is
+    // about to expire (C2).  The call is recorded, so that the test may prove
+    // that the token really was refreshed.
+    if (grant === 'refresh_token') {
+      state.refreshCalls.push(url.toString());
+
+      const refreshed = fakeSession(state, state.currentUserId);
+
+      state.currentUserId = state.currentUserId;
+
+      await json(route, 200, refreshed);
+
+      return;
+    }
+
+    // The exchange of the code of the reset - the flow of PKCE (K1, K3, K5).
+    if (grant === 'pkce') {
+      state.pkceCalls.push(url.toString());
+
+      // The BODY of the exchange is recorded too: it carries the code of the
+      // link and the code VERIFIER that the browser sent.  A test may then
+      // prove that the verifier really came from THIS browser (K1) - the
+      // storage of the browser is NOT read for that, because the SDK deletes
+      // the verifier as soon as the exchange is answered and a read of it
+      // races the SDK.
+      let body: { auth_code?: unknown; code_verifier?: unknown } = {};
+
+      try {
+        body = JSON.parse(request.postData() ?? '{}') as typeof body;
+      } catch {
+        body = {};
+      }
+
+      state.pkceBodies.push({
+        authCode: typeof body.auth_code === 'string' ? body.auth_code : null,
+        codeVerifier: typeof body.code_verifier === 'string' ? body.code_verifier : null,
+      });
+
+      if (state.pkceError) {
+        await json(route, 400, {
+          code: 'flow_state_expired',
+          error: state.pkceError,
+          msg: state.pkceError,
+        });
+
+        return;
+      }
+
+      // THE NETWORK IS BROKEN - the exchange never reaches the server (K6)
+      if (state.pkceFailure === 'abort') {
+        await route.abort('failed');
+
+        return;
+      }
+
+      if (state.pkceFailure === 'server') {
+        await json(route, 503, { message: 'the server is busy', code: 'XX000' });
+
+        return;
+      }
+
+      // THE SESSION OF THE OTHER USER (N2b) - the session of the browser is
+      // SHARED by the tabs: the exchange of another tab takes the session of
+      // the user of that link.
+      state.currentUserId = state.pkceUserId;
+
+      await json(route, 200, fakeSession(state, state.pkceUserId));
+
+      return;
+    }
+
+    // The sign in with the password - the fake user of the tests.
+    if (state.signInError) {
+      await json(route, 401, {
+        code: 'invalid_credentials',
+        error_code: 'invalid_credentials',
+        message: state.signInError,
+        msg: state.signInError,
+      });
+
+      return;
+    }
+
+    state.currentUserId = USER_ID;
+
+    await json(route, 200, fakeSession(state, USER_ID));
+
+    return;
+  }
+
+  if (path === '/auth/v1/recover') {
+    // The link of the reset of the password - the call is recorded, so that a
+    // test may prove that the link was asked for (N2b).
+    state.recoverCalls.push(url.toString());
+
+    await json(route, 200, {});
+
+    return;
+  }
+
+  if (path === '/auth/v1/logout') {
+    // The scope of the logout is in the query: "global" is the default of the
+    // SDK and "local" is what the idle logout has to ask for (S2).
+    state.logoutCalls.push(url.toString());
+
+    await json(route, 200, {});
+
+    return;
+  }
+
+  if (path === '/auth/v1/user') {
+    // The new password - the write of the user (K1).
+    if (request.method() === 'PUT') {
+      state.userUpdates += 1;
+    }
+
+    // The user of the session that the browser holds - never the user of
+    // another one.
+    await json(route, 200, fakeSession(state, state.currentUserId).user);
+
+    return;
+  }
+
+  await json(route, 404, { message: 'not found', code: '404' });
+}
+
+/**
+ * Answers the questions of the database.
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ */
+async function answerRest(route: Route, state: MockState): Promise<void> {
+  const request = route.request();
+  const url = new URL(request.url());
+  const table = url.pathname.replace('/rest/v1/', '');
+  const id = idOf(url.searchParams.get('id'));
+
+  if (request.method() === 'PATCH') {
+    // EVERY write is recorded - with the header that carries the session.
+    // A test may then prove that NO write was sent at all (D1, D2).
+    let body: unknown = {};
+
+    try {
+      body = JSON.parse(request.postData() ?? '{}') as unknown;
+    } catch {
+      body = null;
+    }
+
+    state.patchCalls.push({
+      table,
+      url: request.url(),
+      authorization: request.headers()['authorization'] ?? null,
+      sub: subOf(request.headers()['authorization'] ?? null),
+      body,
+    });
+
+    // The refusal of the server - the GIT invariant (C4).  The message of the
+    // server is shown UNCHANGED, so the fake answers it as PostgREST does.
+    if (state.patchRefusal) {
+      await json(route, 409, {
+        code: 'P0001',
+        message: state.patchRefusal,
+        details: null,
+        hint: null,
+      });
+
+      return;
+    }
+
+    // A write that changed NO row: the server answers 200 with an empty
+    // list - the interface must not call it a success (S3).
+    if (state.patchChangesNoRow) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    const payload = (body ?? {}) as { status?: string };
+
+    const rows = table === 'loads' ? state.loads : state.legs;
+    const row = rows.find((candidate) => candidate.id === id);
+
+    if (!row) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    row.status = payload.status ?? row.status;
+
+    await json(route, 200, [row]);
+
+    return;
+  }
+
+  if (table === 'app_users') {
+    if (state.profileStatus !== 200) {
+      await json(route, state.profileStatus, {
+        message: 'the fake database is broken',
+        code: 'XX000',
+      });
+
+      return;
+    }
+
+    // The row of the caller - the second user of the fake project is
+    // MANAGEMENT, the first one is the role of the state of the test.
+    const role = state.currentUserId === USER_ID_TWO ? ROLE_TWO : state.role;
+
+    await json(route, 200, [{ role, active: state.active }]);
+
+    return;
+  }
+
+  if (table === 'loads') {
+    // The answer waits for the release of the test - the read is still on
+    // its way while the user signs out (M2).
+    if (state.holdLoads) {
+      state.heldReads += 1;
+      await state.holdLoads;
+    }
+
+    // EVERY read of the list is counted: a test may prove that a render
+    // really happened while the pop-up was open (C3, C4, C5).
+    state.loadReads += 1;
+
+    if (state.zeroRows) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    if (id) {
+      const row = state.loads.find((candidate) => candidate.id === id);
+
+      await json(route, 200, row ? [row] : []);
+
+      return;
+    }
+
+    await json(route, 200, state.loads);
+
+    return;
+  }
+
+  if (table === 'legs') {
+    if (state.holdLegs) {
+      state.heldReads += 1;
+      await state.holdLegs;
+    }
+
+    const loadId = idOf(url.searchParams.get('load_id'));
+    const rows = state.legs.filter((leg) => !loadId || leg.load_id === loadId);
+
+    await json(route, 200, rows);
+
+    return;
+  }
+
+  if (table === 'transporter_vehicles') {
+    if (state.holdVehicles) {
+      state.heldReads += 1;
+      await state.holdVehicles;
+    }
+
+    const wanted = idOf(url.searchParams.get('id'));
+    const rows = state.vehicles.filter(
+      (vehicle) => !wanted || vehicle.id === wanted || wanted.includes(vehicle.id),
+    );
+
+    await json(route, 200, rows);
+
+    return;
+  }
+
+  await json(route, 200, []);
+}
+
+/**
+ * Puts the fake of Supabase in front of every page of the browser.
+ *
+ * @param context the browser
+ * @param state   the state of the fake
+ */
+export async function installMock(context: BrowserContext, state: MockState): Promise<void> {
+  await context.route(`${SUPABASE_ORIGIN}/**`, async (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+
+    if (path.startsWith('/auth/v1/')) {
+      await answerAuth(route, state);
+
+      return;
+    }
+
+    if (path.startsWith('/rest/v1/')) {
+      await answerRest(route, state);
+
+      return;
+    }
+
+    await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+  });
+}
+
+/**
+ * Fills the form of the sign in and sends it - the page is NOT left.
+ *
+ * @param page the page of the browser
+ */
+export async function fillLogin(page: Page): Promise<void> {
+  await page.locator('input[name="email"]').fill(USER_EMAIL);
+  await page.locator('input[name="password"]').fill(USER_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+/**
+ * Signs the fake user in - the page goes to the sign in and the form is sent.
+ *
+ * @param page the page of the browser
+ */
+export async function signIn(page: Page): Promise<void> {
+  await page.goto('/login');
+
+  await fillLogin(page);
+}
+
+/**
+ * The rows of the list of the loads.
+ *
+ * @param page the page of the browser
+ */
+export function loadRows(page: Page) {
+  return page.getByRole('row').filter({ hasText: 'E2E mocked load' });
+}
+
+/**
+ * Writes a session of the fake user into the storage of the browser.
+ *
+ * The life of the session is counted from the clock of the BROWSER - the test
+ * may make a session that expires soon, so that the SDK refreshes it by
+ * itself (C2).
+ *
+ * A write in the SAME tab fires NO event of the storage: the app of that tab
+ * hears nothing of it (N2c).
+ *
+ * @param page              the page of the browser
+ * @param expiresInSeconds  the life of the session in seconds
+ * @param userId            the id of the user of the session - the fake user
+ *                           of the tests by default
+ * @param email             the e-mail of the user of the session
+ */
+export async function writeSession(
+  page: Page,
+  expiresInSeconds: number,
+  userId: string = USER_ID,
+  email: string = USER_ID === userId ? USER_EMAIL : USER_EMAIL_TWO,
+): Promise<void> {
+  await page.evaluate(
+    ({ seconds, key, userId, email }) => {
+      const now = Math.floor(Date.now() / 1000);
+      const expiresAt = now + seconds;
+
+      const encode = (value: unknown): string =>
+        btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+      const header = encode({ alg: 'HS256', typ: 'JWT' });
+      const payload = encode({
+        sub: userId,
+        aud: 'authenticated',
+        role: 'authenticated',
+        email,
+        iat: now,
+        exp: expiresAt,
+      });
+
+      const session = {
+        access_token: `${header}.${payload}.fake-signature-not-real`,
+        token_type: 'bearer',
+        expires_in: seconds,
+        expires_at: expiresAt,
+        refresh_token: 'fake-refresh-token',
+        user: {
+          id: userId,
+          aud: 'authenticated',
+          role: 'authenticated',
+          email,
+          app_metadata: { provider: 'email', providers: ['email'] },
+          user_metadata: {},
+          identities: [],
+          created_at: new Date(now * 1000).toISOString(),
+          updated_at: new Date(now * 1000).toISOString(),
+        },
+      };
+
+      window.localStorage.setItem(key, JSON.stringify(session));
+    },
+    { seconds: expiresInSeconds, key: STORAGE_KEY, userId, email },
+  );
+}
+
+/**
+ * The id of the flow of PKCE that the browser keeps a verifier for.
+ *
+ * The SDK stores the verifier of a flow under the key of the session, the name
+ * of the flow and "-code-verifier" - the name of the flow is a UUID that the
+ * SDK itself made, and the link of the reset carries it as "sb_flow_id".
+ *
+ * @param page the page of the browser
+ * @returns the id of the flow, or null when the browser keeps no verifier
+ */
+export async function flowIdOfVerifier(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const key = Object.keys(window.localStorage).find(
+      (name) => name.includes('-flow-') && name.endsWith('-code-verifier'),
+    );
+
+    if (!key) return null;
+
+    const flow = key.split('-flow-')[1] ?? '';
+
+    return flow.replace('-code-verifier', '') || null;
+  });
+}
+
+/**
+ * The row of the load with the given notes.
+ *
+ * @param page  the page of the browser
+ * @param notes the notes of the load
+ */
+export function rowWithNotes(page: Page, notes: string) {
+  return page.getByRole('row').filter({ hasText: notes });
+}
+
+/**
+ * The writes that the browser sent to the table of the records.
+ *
+ * @param state the state of the fake
+ * @param table the table - "loads" or "legs"
+ * @returns the writes
+ */
+export function patchCallsOf(state: MockState, table: string): PatchCall[] {
+  return state.patchCalls.filter((call) => call.table === table);
+}

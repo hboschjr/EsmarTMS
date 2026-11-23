@@ -1,0 +1,168 @@
+# The interface of the TMS (UI-1)
+
+The first interface of the TMS: the staff signs in, the role decides the
+screen, and Operations and Management may close a load or a leg behind the
+exact confirm of Herman.
+
+It is a static site: Vite, plain TypeScript and `supabase-js`.  The build
+lands in `web/dist` and **only** `web/dist` is published.
+
+**Administration lands on the loads list** until the customers screen
+(UI-4) exists.
+
+---
+
+## How to run it
+
+```bash
+cd web
+npm ci
+
+# the three public values of the build (see below)
+export VITE_SUPABASE_URL="https://<project>.supabase.co"
+export VITE_SUPABASE_ANON_KEY="<the public anon key>"
+export VITE_SITE_URL="https://<project>.pages.dev"
+
+npm run dev      # the development server
+npm test         # the unit tests (vitest)
+npm run build    # the production build into dist/
+npm run check:secrets   # the quiet scan of the built bundle
+npm run e2e      # the browser tests - they need the preview, see below
+```
+
+`npm run build` writes `dist/_headers` with the origin of Supabase in the
+`connect-src` of the policy of the site.  The build **fails** when the
+placeholder of the origin is still there.
+
+---
+
+## The three public values
+
+| Variable | What it is | Public? |
+|---|---|---|
+| `VITE_SUPABASE_URL` | the address of the Supabase project | yes |
+| `VITE_SUPABASE_ANON_KEY` | the public anon key (public by design) | yes |
+| `VITE_SITE_URL` | the address of the site - the base of the link of the password reset | yes |
+
+There is **no other** value.  `web/` carries no secret, no service-role key
+and no database URL, under any name.  `npm run check:secrets` scans the built
+bundle for the service-role JWT, the secret-key prefix, the plain text of the
+service role, a `postgres://` URL and the value of the three environment
+variables in which a secret may sit - and it prints the name of the file and
+the name of the rule and nothing else, so that a real key can never end up in
+a log or in a pull request.
+
+In Cloudflare Pages the three values are **build variables** (public) of the
+production and of the preview - never secrets.
+
+---
+
+## Dennis's three rules
+
+1. **The roles choose the screens, RLS guards the data.**  The role is read
+   from the ONE row of `public.app_users` that belongs to the caller
+   (`role, active` only) - never from `user_metadata`, never from
+   `app_metadata`, never from a claim of the token.  The role decides which
+   screens and which buttons are shown; the RLS, the grants and the triggers
+   of the database remain the real guard.  No control of the interface is
+   relied upon for the security.
+2. **No secret in `web/`.**  Only the three public values above.  The bundle
+   is scanned on every pull request.
+3. **The Hermes `load_value_zar` fix is a must-fix before go-live.**  It goes
+   back to Herman before the launch - it is NOT part of UI-1.
+
+---
+
+## The rule of the allowed redirects
+
+The **Site URL** of Supabase Auth is the exact production address
+(`https://<project>.pages.dev`) and the list of the allowed redirects holds
+**that exact address and `localhost` for the development server - nothing
+else**.  Never a wildcard such as `*.pages.dev`.
+
+A preview therefore gets **no** reset link: a reset that is asked for on a
+preview lands on the production address.  Only the production address is in
+the list, and the address of the site (`VITE_SITE_URL`) is the base of the
+link of the reset.
+
+---
+
+## The recovery of the password (the flow of PKCE)
+
+The client of Supabase is built with the flow of **PKCE** (`flowType:
+'pkce'`).  The link of the reset carries a **code** and not a token: the SDK
+exchanges the code for the session and the token never travels in the
+address of the browser.
+
+The **code verifier** lives in the browser that asked for the reset.  A link
+that is opened in **another browser** can therefore never be exchanged: the
+page of the new password says so - it asks for the link to be opened in the
+browser where the reset was asked for, or for a new link - and it never
+shows a form that could not work.
+
+The page of the new password does not **guess** why a link does not work: it
+reads the result of the exchange of the code, and the two reasons are told
+apart.
+
+* The **code verifier is not in this browser** - the link was opened
+  somewhere else: the page asks for the link to be opened in the browser
+  where the reset was asked for, or for a new link.
+* The **exchange failed** - the link has expired or it was used already
+  (the server refuses the code, or the link comes back with an
+  `error_code`): the page says "This reset link has expired or was already
+  used. Ask for a new link on the sign-in page."
+
+With either of the two the page shows **no form** - a form that could never
+work is worse than no form - and it shows no form even when another session
+is signed in on the same browser.
+
+The event `PASSWORD_RECOVERY` of the SDK is handled like every other event
+of the session: the page of the new password is shown with the session of
+the recovery.
+
+---
+
+## The browser tests (Playwright)
+
+`web/e2e/ui1.spec.ts` and `web/e2e/seed.sql` are the browser tests of UI-1.
+They are **not** part of CI: they need a real Supabase Auth and the
+Cloudflare branch preview.
+
+**Tommy runs them by hand against the preview**, with the build project of
+Supabase (synthetic data only).  The variables of the environment are the
+only thing that they read:
+
+```
+E2E_BASE_URL                          the address of the preview
+E2E_OPERATIONS_EMAIL / _PASSWORD      the test user of the role
+E2E_MANAGEMENT_EMAIL / _PASSWORD
+E2E_FINANCE_EMAIL / _PASSWORD
+E2E_ADMINISTRATION_EMAIL / _PASSWORD
+E2E_NOACCESS_EMAIL / _PASSWORD
+```
+
+A test whose variables are missing skips itself.  **No credential is ever
+printed, never written to a file and never kept in the traces, the
+screenshots or the logs** - the Playwright configuration turns the trace, the
+screenshot and the video off.
+
+The seed (`web/e2e/seed.sql`) holds the synthetic data of the tests: three
+loads with their legs - one that may be delivered, one that may be cancelled
+and one whose truck is below the cover of the load, so that the refusal of
+the database (`GIT: load value exceeds cover`) can be shown unchanged.
+
+The seed must be **idempotent**: it has to top up and not double.  The
+script `scripts/test-seed.sh` (from the root of the repository) applies the
+seed of the browser tests three times to a scratch database and says so:
+
+```
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=29 passed=29 failed=0"
+```
+
+---
+
+## What UI-1 does not do
+
+Load editing, onboarding, uploads, approvals, POD, margin, exports, Hermes,
+Winfreight, a change of the schema, a change of DNS and real data are all
+OUT of this PR.

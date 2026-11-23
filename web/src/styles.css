@@ -1,0 +1,426 @@
+/* -------------------------------------------------------------------------
+   styles.css - the look of the interface.
+
+   There is no third party: no font of the internet, no icon of the internet
+   and no script of the internet.  The page carries only the files of the
+   site itself, so that the policy of the site may stay strict.
+
+   The layout works at the width of a phone: the table of the loads becomes a
+   stack of cards - one card per row - and the fields of a form use the whole
+   width.  A word that is longer than the card - a note of three hundred
+   characters without a space - is broken inside the cell, so that it never
+   pushes the page sideways and never puts the buttons of the closing out of
+   reach.
+   ------------------------------------------------------------------------- */
+
+:root {
+  --background: #f4f5f7;
+  --surface: #ffffff;
+  --ink: #1b1c1f;
+  --ink-soft: #4a4d55;
+  --line: #d3d6dd;
+  --brand: #10467f;
+  --brand-ink: #ffffff;
+  --danger: #a11212;
+  --danger-soft: #fdecec;
+  --notice: #eef3fa;
+  --radius: 8px;
+  --gap: 1rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #14161a;
+    --surface: #1e2126;
+    --ink: #eceef2;
+    --ink-soft: #b6bac4;
+    --line: #363b44;
+    --brand: #7fb2f0;
+    --brand-ink: #10131a;
+    --danger: #ff9d9d;
+    --danger-soft: #37201f;
+    --notice: #1b2430;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.page {
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.page-narrow {
+  max-width: 26rem;
+}
+
+.page-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.75rem;
+}
+
+a {
+  color: var(--brand);
+}
+
+:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* the forms ------------------------------------------------------------- */
+
+.form {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 1.25rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+label {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.input {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font: inherit;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  width: 100%;
+}
+
+/* the buttons ----------------------------------------------------------- */
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.9rem;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--brand);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.button-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+.button-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.button-quiet {
+  background: transparent;
+}
+
+.button-small {
+  font-size: 0.85rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.6rem;
+}
+
+/* the messages ---------------------------------------------------------- */
+
+.notice {
+  background: var(--notice);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin: 0 0 var(--gap);
+  padding: 0.75rem 1rem;
+}
+
+.notice-strong {
+  font-weight: 600;
+}
+
+.alert {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  color: var(--danger);
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.alert:empty {
+  display: none;
+}
+
+/* the tables ------------------------------------------------------------ */
+
+/*
+   The table of the loads has six columns and a width of forty rem: at the
+   width of a phone it would push the whole page sideways and the buttons of
+   the closing would be out of reach.  The table therefore scrolls inside its
+   OWN box and the page itself never scrolls sideways.
+*/
+.table-wrap {
+  overflow-x: auto;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-bottom: var(--gap);
+  overflow-x: auto;
+  padding: 1.25rem;
+}
+
+.table {
+  border-collapse: collapse;
+  min-width: 40rem;
+  width: 100%;
+}
+
+.table th,
+.table td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.6rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.cell-value {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cell-actions {
+  white-space: nowrap;
+}
+
+.cell-status {
+  white-space: nowrap;
+}
+
+.facts {
+  display: grid;
+  gap: 0.35rem 1rem;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  margin: 0 0 var(--gap);
+}
+
+.facts dt {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+/* the confirm step ------------------------------------------------------ */
+
+.confirm {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  max-width: 28rem;
+  padding: 1.25rem;
+}
+
+.confirm::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.confirm-wording {
+  margin: 0 0 var(--gap);
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+/* the help for the screen reader ---------------------------------------- */
+
+.visually-hidden {
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+@media (max-width: 40rem) {
+  .page {
+    padding: 1rem 0.75rem 2rem;
+  }
+
+  .facts {
+    grid-template-columns: 1fr;
+  }
+
+  .facts dt {
+    margin-top: 0.5rem;
+  }
+
+  /*
+     THE TABLES OF A PHONE - EVERY ROW IS A CARD.
+
+     The table keeps its ELEMENTS: it is still a table, a row is still a row
+     and a cell is still a cell, so that a screen reader reads the table as
+     a table.  The LAYOUT of the narrow screen is a stack: one card per row
+     and the name of the column in front of every cell.  The buttons of the
+     closing are inside the card and they wrap there, so that the Deliver
+     and the Cancel are on the screen of the phone and not in a box that
+     scrolls sideways.
+  */
+  .table-wrap,
+  .card {
+    overflow-x: visible;
+  }
+
+  .table {
+    display: block;
+    min-width: 0;
+  }
+
+  /* the head of the table is for the screen reader - it is not seen */
+  .table thead {
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+  }
+
+  .table tbody tr {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin-bottom: var(--gap);
+    padding: 0.25rem 0.85rem;
+  }
+
+  .table td {
+    border-bottom: 1px solid var(--line);
+    /*
+       A WORD THAT DOES NOT FIT - the note of a load may be three hundred
+       characters without a space, and such a word never breaks itself: it
+       pushed the card out of the screen and the page sideways with it, and
+       the Deliver and the Cancel were out of reach.
+
+       The cell breaks the word where it has to ("overflow-wrap: anywhere"),
+       and the "word-break" is the safety net of the browsers that do not
+       know it yet.  A word that fits is not broken in the middle.
+    */
+    overflow-wrap: anywhere;
+    padding: 0.5rem 0;
+    word-break: break-word;
+  }
+
+  /* the name of the column in front of the cell */
+  .table td::before {
+    color: var(--ink-soft);
+    content: attr(data-label);
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  .table tbody tr td:last-child {
+    border-bottom: none;
+  }
+
+  .cell-value {
+    text-align: left;
+    white-space: normal;
+  }
+
+  .cell-actions {
+    white-space: normal;
+  }
+
+  .cell-actions .button {
+    margin-bottom: 0.5rem;
+    margin-right: 0.5rem;
+  }
+}

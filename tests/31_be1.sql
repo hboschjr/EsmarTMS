@@ -10,6 +10,14 @@
 -- every assertion that passes here proves that BE-1 does NOT change the
 -- access of the application.
 --
+-- A NOTE OF THE COUNTS (the numbers in the merged files are history and
+-- they stay history): the header of the migration of BE-1
+-- (20261123110000_be1.sql) names the "98 assertions" of this file - that was
+-- the count of the TESTS-FIRST commit of BE-1, the commit that declared the
+-- rules before the migration existed.  The file carries 107 assertions today
+-- (the decoy of the leg_id of the review of BE-1 added the nine of them) -
+-- the count of the plan of this file is the one that counts.
+--
 -- WHAT IS IN THIS FILE
 --   BE1-1*  the CATALOG: the seven columns of the loads, the three columns
 --           of the legs, the seven columns of the new table of the
@@ -1585,15 +1593,23 @@ select tap.is_true($sql$
 -- ---------------------------------------------------------------------------
 -- BE1-2m: the UNICODE whitespace at both ends is trimmed on the write
 --
--- Max's rule is "trimmed" - and private.be1_clean_text() trims the ASCII
--- whitespace only (btrim(p_text, E' \t\n\r\f\v')).  A no-break space
--- (U+00A0), an em space (U+2003), a narrow no-break space (U+202F), an
--- ideographic space (U+3000) and a medium mathematical space (U+205F) are
--- the whitespace that private.visible_text() already knows - they have to be
--- trimmed at both ends as well.
+-- Max's rule is "trimmed" - and private.be1_clean_text() trims the whitespace
+-- of EVERY kind at both ends: the run of the start and the run of the end go
+-- away, with the SAME set that private.visible_text() strips (the ASCII
+-- whitespace, the no-break space U+00A0, the em space U+2003, the narrow
+-- no-break space U+202F, the ideographic space U+3000, the medium
+-- mathematical space U+205F and the other invisible characters of the set).
+-- The set is NOT the ASCII whitespace of btrim() any more: the trim is a
+-- regexp_replace() over the whole set.
 --
 -- The SPACE in the middle of the text stays as it is: only the ends are
 -- trimmed.
+--
+-- WHAT THE ASSERTION PROVES: the text of the load, of the leg and of the
+-- milestone comes back from the database without the invisible characters
+-- at its ends - the rows of this test carry a no-break space (U+00A0), an em
+-- space (U+2003) and a narrow no-break space (U+202F) around the text, and
+-- the text of the middle survives.
 --
 -- The rows of this test are NEW (the load L-NBSP, the leg G-NBSP and the
 -- milestone M-NBSP) and every test of this group builds its OWN rows: a

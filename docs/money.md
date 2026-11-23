@@ -115,12 +115,62 @@ validates them **only when no row breaks them**:
 
 * a legacy row that carries a negative cover (or a NaN) never makes the
   migration fail;
-* the migration never changes a row - it raises a **NOTICE** that names the
-  count and the first ids of the rows that break the rule (the audit of the
-  delivered legs reports those legs as well);
+* the migration raises a **NOTICE** that names the count and the first ids of
+  the rows that break the rule (the audit of the delivered legs reports those
+  legs as well);
 * every **new** write is checked all the same;
 * a fresh install and an upgrade of clean data both end **VALIDATED** - the
   schema of the upgraded database is the schema of the fresh one.
+
+**`NOT VALID` skips the check of the LEGACY ROWS ONLY.**  PostgreSQL
+enforces the constraint on every row that is written AFTER the constraint was
+added.  A legacy row that carries `-0.01` may therefore not be edited by an
+ordinary statement - the write is refused by the check and the row keeps its
+value - while the cancellation route (the route that the office uses to close
+a load) still works.
+
+### What the clean-up DOES change - and what it may NOT do
+
+The clean-up is **not** a migration that never changes a row and never fails.
+Two facts are true, and both of them are proved by the upgrade test
+(`tests/upgrade.sh`, the assertions M-U3 to M-U8):
+
+* **the money of the seven columns is ROUNDED IN PLACE.**  Every one of them
+  becomes a plain `numeric` with `USING private.round_zar(...)`, and the rule
+  of Herman rounds it to two decimals (only the third decimal decides).  A
+  legacy amount with more decimals is REWRITTEN by the migration - it is
+  rounded, never refused.
+* **an override that is out of range ABORTS THE WHOLE MIGRATION.**  The check
+  of the two decimals of the column requires `abs(v) < 1000000000000` and
+  refuses an infinity, and the migration is ONE transaction: the check fails,
+  the transaction is rolled back and the database is left exactly as it was
+  (the value of the legacy row and the schema are both unchanged).
+
+The negative and the NaN of a **copied** cover are the other half of the
+story: the section of the no-negatives neither aborts on them nor rewrites
+them - they stay in the row and the audit reports them.
+
+**The pre-flight of an upgrade.**  Before the clean-up is applied, the two
+columns of the overrides have to be looked at - the predicate is READ ONLY:
+
+```sql
+-- the pre-flight of the two columns of the overrides: an Infinity, or an
+-- amount that is out of the range of the column, aborts the clean-up
+select id, granted_value_zar, granted_cover_limit_zar
+  from public.git_overrides
+ where (granted_value_zar is not null
+        and (granted_value_zar in ('Infinity'::numeric, '-Infinity'::numeric)
+             or (granted_value_zar <> 'NaN'::numeric
+                 and abs(round(trunc(granted_value_zar, 3), 2)) >= 1000000000000)))
+    or (granted_cover_limit_zar is not null
+        and (granted_cover_limit_zar in ('Infinity'::numeric, '-Infinity'::numeric)
+             or (granted_cover_limit_zar <> 'NaN'::numeric
+                 and abs(round(trunc(granted_cover_limit_zar, 3), 2)) >= 1000000000000)));
+```
+
+An empty result means that the clean-up may be applied.  A row in the result
+means that the migration ABORTS: the value has to be corrected by the office
+before the clean-up is applied - the migration itself never repairs it.
 
 The money columns are:
 
@@ -179,12 +229,15 @@ amount: the browser never rounds it and shows a **dash**.
 
 ## 4. The export of Sage (a note - there is no code yet)
 
-The export of Sage is a machine-to-machine file, and it is **plain**:
+The export of Sage is a machine-to-machine file, and it is **plain**.  The
+layout of the file is fixed and every line has the three columns in the same
+order:
 
-| | in the export |
-|---|---|
-| the amount | `400000.00` - **no `R`**, **no thousands separator**, a **full stop** as the decimal point |
-| the date | `dd/mm/yyyy` |
+| the order | the column | the shape of the value |
+|---|---|---|
+| 1 | **Date** | `dd/mm/yyyy` |
+| 2 | **Description** | the text of the line |
+| 3 | **Amount** | `400000.00` - **no `R`**, **no thousands separator**, a **full stop** as the decimal point |
 
 The amount of the export is the amount of the database - the same number that
 the interface shows as `R400 000.00`, without the decoration of the display.

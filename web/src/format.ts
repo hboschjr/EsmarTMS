@@ -77,6 +77,24 @@ function group(digits: string): string {
 }
 
 /**
+ * The whole digits of a value without the leading zeroes of its text.
+ *
+ * The leading zeroes are not part of the amount: "00012" is twelve rand and
+ * not twelve thousand zeroes - the amount is the number and never its text.
+ * The zeroes are dropped TEXTUALLY - the digits that are left are the digits
+ * of the amount: nothing is parsed, nothing is rounded and no arithmetic is
+ * done on an amount anywhere.
+ *
+ * @param digits the digits - without a sign and without a point
+ * @returns the digits without the redundant leading zeroes
+ */
+function withoutLeadingZeroes(digits: string): string {
+  const stripped = digits.replace(/^0+/, '');
+
+  return stripped === '' ? '0' : stripped;
+}
+
+/**
  * The value of a load as money of South Africa.
  *
  * @param value the value - a number, a number as a string or nothing
@@ -104,7 +122,7 @@ export function formatZar(value: number | string | null | undefined): string {
   const rest = negative ? text.slice(1) : text;
   const point = rest.indexOf('.');
 
-  const whole = point === -1 ? rest : rest.slice(0, point);
+  const whole = withoutLeadingZeroes(point === -1 ? rest : rest.slice(0, point));
   const cents = point === -1 ? '' : rest.slice(point + 1);
 
   // The cents are always there - two of them.

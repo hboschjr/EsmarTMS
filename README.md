@@ -6,9 +6,10 @@ GIT hard block and a plain-SQL test suite that proves the rules.
 
 **PR3 (the onboarding records) is built**, the **clean-up PR 1** (the
 advisor of the database, the money of Herman and the words of the interface)
-is built with it and **BE-1** (the operational load fields, the leg addresses,
-the drivers and the milestones) is built with that: the suite has **1635
-tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1164**
+is built with it, **BE-1** (the operational load fields, the leg addresses,
+the drivers and the milestones) is built with that and the **clean-up PR 2**
+(the retry of the deadlock of the milestone) is built with that: the suite
+has **1645 tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1166**
 tests of the files 13 to 30 (the onboarding records, the Storage objects, the
 delivered lock, the carried-over fixes, the review rounds 1 to 8 of Dennis -
 the must-fixes, the small should-fixes, the closure races, the decisions of
@@ -17,13 +18,17 @@ the indexes, the policies, the audit of the delivered legs and the money), the
 **107** tests of the file 31 (BE-1: the seven new columns of the loads, the
 three new columns of the legs, the table of the milestones, the normalisation
 of the text, the access matrix, the locks of the milestones and the rules of
-the milestones), the **12** tests of the concurrency test and the **55** tests
-of the upgrade test.  The migrations are **28** in all: the **nine** of PR1
+the milestones), the **13** tests of the concurrency test and the **62** tests
+of the upgrade test.  (A number of a MERGED file is history: the header of
+the migration of BE-1 names the "98 assertions" of the file 31 - that was the
+count of the TESTS-FIRST commit of BE-1, the commit that declared the rules
+before the migration existed; the file carries 107 assertions today.)  The migrations are **29** in all: the **nine** of PR1
 and PR2, the **17** of PR3 (the records, the rules, the Storage objects, the
 delivered lock, the review round 1, the cancelled lock, the blank payment
 schedule, the review round 2 and the review rounds 3 to 8), the **one** of the
-clean-up PR 1 (`20261123100000_cleanup1.sql`) and the **one** of BE-1
-(`20261123110000_be1.sql`).
+clean-up PR 1 (`20261123100000_cleanup1.sql`), the **one** of BE-1
+(`20261123110000_be1.sql`) and the **one** of the clean-up PR 2
+(`20261123120000_cleanup2.sql`).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.
@@ -50,11 +55,23 @@ the milestones takes the LOAD first and the LEG after it, while a direct
 `UPDATE` of a leg already holds the row of the leg and asks for the load
 afterwards (`private.git_lock_leg()`).  The two paths can therefore wait for
 each other.  The DEADLOCK fails CLOSED - the transaction that loses it
-changes nothing (there is no bad state) and the caller may retry it - and
-the order of the milestone path is DELIBERATE: a BEFORE trigger of an UPDATE
-of a leg already holds the row of the leg, so that path can never take the
-load first.  Making the two orders the same would mean a rewrite of the lock
-of the leg, and the lock of the leg is not a part of BE-1.
+changes nothing (there is no bad state) - but the caller of the milestone
+must not see the raw error of the server either, so the clean-up PR 2
+(`20261123120000_cleanup2.sql`) gives the guard of the milestones **one
+bounded retry**: the block of the lock and of the status of the parents runs
+in a subtransaction, and when the wait ends with a deadlock the subtransaction
+is rolled back, the failed lock attempt is released and the block runs ONE
+more time.  The retry may not wait again - the close of the parent waits for
+the transaction of the milestone, so a second wait would be a second deadlock
+and the milestone side would lose it again - so the retry asks for the lock
+of the parent without waiting: if the parent is free it is judged by its
+status (the ordinary rules of the guard), and if it is not free another
+transaction is closing it, the milestone is not written under it and the
+caller gets the ORDINARY refusal of the closed parent.  A second deadlock
+propagates.  The order of the milestone path stays DELIBERATE: a BEFORE
+trigger of an UPDATE of a leg already holds the row of the leg, so that path
+can never take the load first.  Making the two orders the same would mean a
+rewrite of the lock of the leg, and the lock of the leg is not a part of BE-1.
 
 **The decisions of Herman of 22 Nov 12:56 SAST (the round 1 of PR3)**:
 * a CANCELLED load is finished history, exactly like a delivered one: it is
@@ -171,7 +188,7 @@ assertions were RED against the head 911a9c3:
 | `tests/18_pr3_delivered_lock.sql` | the P3-06 assertions: the delivered lock (D7). |
 | `tests/19_pr3_carried_over.sql` | the P3-C01 and P3-C03 assertions: the carried-over fixes of the reviews of Dennis. |
 | `tests/20_pr3_review_r1.sql` | the P3R1 assertions: the review round 1 of Dennis (the nine must-fixes and the should-fixes S1, S2, S3 and S5). |
-| `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own scratch database. |
+| `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own FIVE scratch databases (the legacy upgrade, the staged upgrade of the round 5, the clean upgrade, the reusable expected-abort database and the fresh install). |
 | `tests/26_pr3_review_r6.sql` | the P3R6 assertions: the review round 6 of Dennis (the one final GIT invariant of the delivered legs). |
 | `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
 | `tests/29_cleanup1.sql` | the RED tests of the clean-up PR 1 (the `CL2-*`, `CL3-*`, `CL4-*`, `CL6-*` and `CL7-*` assertions). |
@@ -223,49 +240,82 @@ valid on a real Supabase project.
 
 `tests/race_r7.sh` is NOT part of the fixed plan harness - `scripts/test.sh` does
 not run it.  It runs the two races of the round 7 with a FORCED interleaving of
-two psql sessions (the first session holds the row lock of the load with
-`pg_sleep`, the second one writes in the meantime and waits for that lock) and
-it asserts that the final state is always consistent - a delivered leg is
-never left uncovered.  It uses the database of the runner (`tms_test`) and it
-builds and removes its own fixture rows:
+two psql sessions and it asserts that the final state is always consistent - a
+delivered leg is never left uncovered.  It uses the database of the runner
+(`tms_test`) and it builds and removes its own fixture rows:
 
 ```bash
 scripts/test.sh          # the suite (the database tms_test has to exist)
 bash tests/race_r7.sh    # the races
 ```
 
-It prints the same `ok - ` / `not ok - ` lines and exits non-zero unless every
-assertion passed.
+It prints the same `ok - ` / `not ok - ` lines (33 of them) and exits non-zero
+unless every assertion passed.
 
-**The rewrite of the round 8 (Dennis, the should-fix S4)** - the script now
-tests WHAT IT CLAIMS:
+**THE TWO RACES (the script of today, not the note of before):**
 
-* the "raise" sessions really RAISE `load_value_zar` above the cover of the
-  truck of the leg (they are not notes-only updates any more);
-* EVERY session runs as an APPLICATION role (`set local role authenticated`
-  with the claims of the seeded operations/management users, the pattern of
-  `tap.login`) - only the fixture and the cleanup run as `postgres`;
-* the fixtures are FRESH on every run (new uuids, with a prefix of the script
-  alone: `3a000000` / `3b000000` / `f9000000` / `b9000000`);
-* the outcome of EVERY session is captured (the exit status AND the server
-  error text) and checked against the expected result - the loser is refused
-  with the expected `GIT: ...` text and the winner is OK - together with the
-  final state (no delivered leg left uncovered, no value above the cover
-  without a matching grant).  No error is hidden;
-* the cleanup is LOUD: it removes the rows of the run as `postgres` inside one
-  transaction (only the triggers that block it are switched off) and it prints
-  the leftover ids when it cannot.
+* the **RAISE** of the value of a load against the **CUT** of the cover of the
+  truck of its leg (the administration lowers the cover of the truck);
+* the **RAISE** of the value of a load against the **SWAP** of the truck of a
+  CLOSED (delivered) leg (the management moves the leg onto another truck).
+
+Every race runs in BOTH orders (the first session first and the second
+session first) - the outcome depends on the order, and that is the whole
+point of a race: the raise first wins and the cut (or the swap) is refused
+with the expected `GIT: ...` text, and the cut (or the swap) first wins and
+the raise is refused.
+
+**THE INTERLEAVING** is forced with an **ADVISORY lock** of the script: the
+first session takes it and holds it (a `pg_sleep`), the second one waits for
+it, and the second one is judged on the COMMITTED state when the first one
+commits (READ COMMITTED takes a fresh snapshot for every statement).  The
+advisory lock is used because the two sessions do not write the same row:
+the raise writes the load and the cut writes the truck.
+
+**THE ROLES** are the roles of the application - never the superuser: every
+session runs as `authenticated` with the claims of the seeded user (the
+management user raises the value and swaps the truck, the administration
+user cuts the cover, the operations user is not used by this script).  Only
+the fixture and the cleanup run as `postgres`.
+
+**THE FIXTURES** are FRESH on every run (new uuids with a prefix of the
+script alone: `3a000000` / `3b000000` / `f9000000` / `b9000000`) and every
+race has a truck, a load and a leg of its OWN, so that one round never
+changes the ground of the next one.
+
+**THE STATE OF THE FILE:** the truck of a race carries a cover of **700 000**
+and the truck that receives a swapped leg a cover of **500 000**; the raise
+of the value to **600 000** therefore PASSES on its own - the cover is above
+the value - and the outcome of a race is the outcome of the RACE and not the
+outcome of the setup.
+
+**THE CLEANUP** is LOUD: it removes the rows of the run as `postgres` inside
+one transaction (only the triggers that block it are switched off) and it
+prints the leftover ids when it cannot.
 
 ## The CHECK constraints of a new migration
 
 A new CHECK constraint **validates the rows that already exist** - PostgreSQL
 checks the existing rows when the constraint is added, unless it is declared
-`NOT VALID`.  There is no `NOT VALID` in this schema, so a migration that adds
-a CHECK constraint can BLOCK an upgrade: the deployment has to reconcile the
-incompatible existing values first (or the migration has to fix them itself).
-The test suite proves the rule on an empty database and on a seeded one; the
-upgrade path of a live project has to be checked on the build project with
-Herman's OK.
+`NOT VALID`.  **There IS a `NOT VALID` in this schema**: the clean-up PR 1
+adds the two checks of the no-negatives of the two COPIED columns
+(`legs_git_snapshot_cover_limit_zar_check` and
+`git_overrides_granted_cover_limit_zar_check`) `NOT VALID` and validates them
+only when no row breaks them.  So:
+
+* a **fresh install** and a **clean upgrade** end with both checks
+  **VALIDATED** - the schema of the clean upgrade is the schema of the fresh
+  install (the upgrade test compares the two dumps);
+* a **legacy upgrade** with a row that breaks the rule leaves the checks
+  `NOT VALID` - the migration does not fail and does not change the row;
+* `NOT VALID` skips the check of the LEGACY ROWS ONLY: every row that is
+  written AFTER the constraint was added is checked all the same.
+
+A migration that adds a CHECK constraint can therefore still BLOCK an
+upgrade: the deployment has to reconcile the incompatible existing values
+first (or the migration has to fix them itself).  The test suite proves the
+rule on an empty database and on a seeded one; the upgrade path of a live
+project has to be checked on the build project with Herman's OK.
 
 ## The grants of a new object (item 8)
 

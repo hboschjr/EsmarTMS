@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AuthApiError,
+  AuthError,
   AuthPKCECodeVerifierMissingError,
   AuthPKCEGrantCodeExchangeError,
   AuthRetryableFetchError,
@@ -118,6 +119,20 @@ describe('the states of the link of the reset', () => {
 
     expect(module.resetLinkState(error, 'the-code', false)).toBe('expired');
     expect(module.resetLinkMessage('expired')).toBe(module.EXPIRED_MESSAGE);
+  });
+
+  it('keeps the message of the expired link for an error without a status', async () => {
+    const module = await loadModule();
+
+    // THE ERROR OF THE SDK WITHOUT A STATUS: the SDK does not always carry a
+    // status, and a MISSING status is not a broken connection - the request
+    // reached the server and the server refused the link.  A missing status
+    // may not be read as the status 0 of a request that never left.
+    const error = new AuthError('bad link');
+
+    expect(module.resetLinkState(error, 'the-code', false)).toBe('expired');
+    expect(module.resetLinkMessage('expired')).toBe(module.EXPIRED_MESSAGE);
+    expect(module.resetLinkMessage('expired')).not.toBe(module.FAILED_MESSAGE);
   });
 
   it('keeps the message of the other browser for a link of another browser', async () => {

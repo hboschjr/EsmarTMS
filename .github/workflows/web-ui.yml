@@ -11,6 +11,12 @@ name: web-ui
 # of the site).  They come from the variables of the repository and fall back
 # to obvious fake values, so that the build of a fork works without any
 # secret.
+#
+# THE PIN (the workflow is immutable)
+#   actions/checkout is pinned to the commit
+#   11d5960a326750d5838078e36cf38b85af677262 (the tag v4, the release
+#   v4.4.0 of 20 Jul 2026) and the credentials of the runner are not
+#   persisted.
 # ---------------------------------------------------------------------------
 
 on:
@@ -42,7 +48,9 @@ jobs:
 
     steps:
       - name: The code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: The node
         uses: actions/setup-node@v4

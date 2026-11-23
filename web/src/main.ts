@@ -19,7 +19,7 @@ import { fetchLegs, fetchLoad, fetchLoads, fetchProfile, fetchRegistrations } fr
 import { closeRecord, type CloseClient, type CloseStatus, type CloseTable } from './close';
 import { confirmClose } from './confirm';
 import { clear, el } from './dom';
-import { createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
+import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import { canClose, routeFor, type Profile } from './roles';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
@@ -103,6 +103,24 @@ function stopIdle(): void {
 }
 
 /**
+ * Writes the moment of the last activity into the local storage.
+ *
+ * The key is the one that the timer of the idle logout reads - and it is the
+ * one that the tabs of one browser SHARE: a sign in in one tab keeps the
+ * timer of the other tabs alive.
+ *
+ * @param now the moment of the activity - the clock of the browser
+ */
+function writeActivity(now: number = Date.now()): void {
+  try {
+    window.localStorage.setItem(ACTIVITY_KEY, String(now));
+  } catch {
+    // A storage that refuses the write (private mode, a full disk) does not
+    // stop the sign in - only the timer of this tab loses the moment.
+  }
+}
+
+/**
  * The idle logout: the session goes and the sign in says why.
  */
 async function handleIdle(): Promise<void> {
@@ -144,6 +162,12 @@ async function handleSignIn(email: string, password: string): Promise<void> {
   }
 
   idleNotice = null;
+
+  // THE SIGN IN IS AN ACTIVITY - the moment of the last activity is written
+  // into the local storage BEFORE the timer of the idle logout starts.  The
+  // timer reads that key when it starts: an old key would fire the timer at
+  // once and the user would be thrown out again within a second.
+  writeActivity();
 }
 
 /**

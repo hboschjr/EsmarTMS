@@ -30,8 +30,9 @@
 #     stays NOT VALID (and the NOTICE names it), the check of the granted
 #     cover is VALIDATED and a CLEAN upgrade ends with BOTH checks VALIDATED.
 #   * the UPGRADE OF BE-1 (the operational load fields, the leg addresses, the
-#     drivers and the milestones): the catalog of the upgraded database is the
-#     catalog of the clean upgrade (BE1-U1), the legs that were delivered and
+#     drivers and the milestones): the legacy upgrade and the clean upgrade
+#     have the same names and types of the columns of BE-1 (BE1-U1), the legs
+#     that were delivered and
 #     cancelled before BE-1 refuse a milestone (BE1-U2) and an open draft of
 #     the upgrade uses the new columns and the timeline of the milestones like
 #     a fresh database (BE1-U3).
@@ -51,10 +52,27 @@
 # finds NO migration at all the upgrade is INCOMPLETE and every assertion of
 # this file is red (never a silent pass).
 #
-# The script touches ONE database of its own (tms_upgrade_r1 by default - the
-# name is overridden with SCRATCH_DB), drops it at the end (also when the
-# test fails) and never touches any other database - not tms_test and not the
-# database of the runner.
+# The script touches FIVE databases of its own and NOTHING else - never
+# tms_test and never the database of the runner:
+#
+#   * tms_upgrade_r1     - the LEGACY upgrade: the nine migrations of PR1 and
+#                          PR2, the seed and the migrations of PR3;
+#   * tms_upgrade_r5     - the staged upgrade from the state of the review
+#                          round 3 (the round 5, the checks P3R5-U*);
+#   * tms_upgrade_c1     - the CLEAN upgrade: no legacy row that breaks the
+#                          new rule of the no-negatives;
+#   * tms_upgrade_abort  - the EXPECTED ABORT (M-U3 to M-U8): the state of the
+#                          world BEFORE the clean-up, with the legacy override
+#                          of the case; it is built once and it is REUSED by
+#                          the six cases (every case rolls the failed
+#                          migration back);
+#   * tms_upgrade_fresh  - the FRESH INSTALL (BE1-U4): the same stubs and the
+#                          same migrations as the clean upgrade and no legacy
+#                          row at all.
+#
+# The name of the first one is overridden with SCRATCH_DB, the others with
+# SCRATCH_DB_R5, SCRATCH_DB_CLEAN, SCRATCH_DB_ABORT and SCRATCH_DB_FRESH.
+# Every one of them is dropped at the end (also when the test fails).
 #
 # Usage:  bash tests/upgrade.sh
 #         SCRATCH_DB=tms_upgrade_r2_work bash tests/upgrade.sh
@@ -335,7 +353,7 @@ NAMES=(
   'CL8-U3: the NOTICE of the migration names the legacy leg that breaks the check of the snapshot',
   'CL8-U4: the check of the granted cover is VALIDATED after the upgrade (no row breaks it)',
   'CL8-U5: the checks of the CLEAN upgrade are VALIDATED (the fresh path)',
-  'BE1-U1: the catalog of BE-1 of the upgraded database is the catalog of the fresh database',
+  'BE1-U1: the legacy upgrade and the clean upgrade have the same names and types of the columns of BE-1',
   'BE1-U2: the legs that were delivered and cancelled before BE-1 refuse a milestone',
   'BE1-U3: an upgraded open draft uses the new columns and the timeline of the milestones like a fresh database',
   'M-U3: the clean-up ABORTS on an override whose granted value is 1e12 (the _2dp check of the column fails)',
@@ -2100,9 +2118,11 @@ fi
 # BE-1 adds the seven columns of the loads, the three columns of the legs and
 # the new table of the milestones.  The upgrade has to be as safe as a fresh
 # install:
-#   BE1-U1 - the catalog of the upgraded database is the catalog of the CLEAN
-#            upgrade (the fresh path): the same columns, with the same types,
-#            on the same tables;
+#   BE1-U1 - the LEGACY upgrade and the CLEAN upgrade have the same names and
+#            the same types of the columns of BE-1 (the fresh path) - the
+#            same columns, with the same types, on the same tables.  (The
+#            fresh install itself is the assertion BE1-U4: the two dumps of
+#            the two databases have to be the same.);
 #   BE1-U2 - the legs that were DELIVERED and CANCELLED before BE-1 refuse a
 #            milestone: a milestone locks with its parent, and the parents of
 #            the upgrade are closed history;
@@ -2137,7 +2157,7 @@ be1_clean_catalog="$(query_clean "$BE1_CATALOG_SQL")"
 if [ -n "$be1_upgraded_catalog" ] && [ "$be1_upgraded_catalog" = "$be1_clean_catalog" ]; then
   result_ok 53
 else
-  result_not_ok 53 "the catalog of BE-1 of the upgraded database is [${be1_upgraded_catalog:-gone}] and the catalog of the clean database is [${be1_clean_catalog:-gone}] - they have to be the same"
+  result_not_ok 53 "the columns of BE-1 of the legacy upgrade are [${be1_upgraded_catalog:-gone}] and the columns of BE-1 of the clean upgrade are [${be1_clean_catalog:-gone}] - they have to be the same"
 fi
 
 # a MISSING object is NOT a refusal: the statement never reached the rule
@@ -2574,7 +2594,8 @@ fi
 #   The fresh install needs a database of its own - the same stubs and the
 #   same migrations as the clean upgrade, and no legacy row at all.
 #
-#   IT IS NOT IMPLEMENTED YET: the assertion is red until it is.
+#   The harness is implemented (below): the fresh install is built, the two
+#   databases are dumped and the two dumps are compared.
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------

@@ -390,8 +390,10 @@ create table if not exists tap.m_columns (
   restore text not null
 );
 
--- the table may be left over from an EARLIER run of this file (the file
--- commits its own transaction) - the new column is added when it is missing
+-- the table is created by THIS file and this file rolls its own transaction
+-- back at the end - the table is therefore never left behind - the column is
+-- added when it is missing, so that the file may be run on a database of an
+-- older round as well
 alter table tap.m_columns
   add column if not exists restore text not null default '';
 
@@ -1207,4 +1209,7 @@ select tap.ok(
          ilike '%margin%'),
   'M-6d: the view of the margins still carries its comment');
 
-commit;
+-- this file ROLLS ITS TRANSACTION BACK, like every other file of the suite:
+-- nothing of the fixtures of this file is left behind - the next file and the
+-- next run find the database as they found it
+rollback;

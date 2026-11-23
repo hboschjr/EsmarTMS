@@ -26,6 +26,7 @@ import {
   installMock,
   LEG_TWO,
   LOAD_DRAFT,
+  MILESTONE_ONE,
   patchCallsOf,
   type MockMilestone,
 } from './support/supabase-mock';
@@ -69,7 +70,11 @@ test.describe('the fields of BE-1', () => {
       'E2E Test Depot',
       'E2E Test Controller',
     ]) {
-      await expect(page.getByText(text, { exact: false })).toBeVisible();
+      // THE WORDS MAY STAND IN MORE THAN ONE PLACE ON THE SCREEN: the
+      // fixture gives the depot of the load and the loading address of its
+      // leg the SAME words ('E2E Test Depot'), and the plan wants both of
+      // them on the screen.  The first of them is the one that is read.
+      await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
     }
   });
 
@@ -370,6 +375,11 @@ test.describe('the timeline of a leg', () => {
     const state = freshState();
 
     state.role = 'operations';
+
+    // THE TIMELINE OF THE LEG OF THIS LOAD - the milestone of the fake hangs
+    // on the leg of the ACTIVE load, so the leg of the draft load had no
+    // milestone at all and the form of the edit could never exist.
+    state.milestones = [{ ...MILESTONE_ONE, leg_id: LEG_TWO.id }];
 
     await installMock(context, state);
     await signIn(page);

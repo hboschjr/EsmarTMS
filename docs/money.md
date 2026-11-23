@@ -48,9 +48,14 @@ carries the check
 ```
 <table>_<column>_2dp:  <column> = round(<column>, 2)
                         and (abs(<column>) < 1000000000000
-                             or <column> = 'NaN'::numeric
-                             or <column> = 'Infinity'::numeric)
+                             or <column> = 'NaN'::numeric)
 ```
+
+A **NaN** is storable: the audit of the delivered legs has to be able to see
+a NaN cover (a NaN cover is a breach of the invariant of the delivery) and
+the `numeric(14,2)` of before accepted it.  An **Infinity** is NOT storable:
+the `numeric(14,2)` of before refused it ("numeric field overflow"), so no
+legacy amount can carry one and the check refuses it - a `-Infinity` as well.
 
 and a trigger (`a00_round_money`) that rounds the value of `NEW` **before
 every other trigger of the table** - so that every guard of the table sees

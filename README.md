@@ -6,8 +6,8 @@ GIT hard block and a plain-SQL test suite that proves the rules.
 
 **PR3 (the onboarding records) is built** and the **clean-up PR 1** (the
 advisor of the database, the money of Herman and the words of the interface)
-is built with it: the suite has **1489 tests** - the **297** tests of the
-files 01 to 12 (PR1 and PR2), the **1135** tests of the files 13 to 30 (the
+is built with it: the suite has **1503 tests** - the **297** tests of the
+files 01 to 12 (PR1 and PR2), the **1149** tests of the files 13 to 30 (the
 onboarding records, the Storage objects, the delivered lock, the carried-over
 fixes, the review rounds 1 to 8 of Dennis - the must-fixes, the small
 should-fixes, the closure races, the decisions of Herman and the owner review

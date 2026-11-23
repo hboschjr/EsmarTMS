@@ -56,6 +56,14 @@
 --        lives in ONE function from now on: private.round_zar(v numeric), and
 --        the columns, the checks and the triggers call it.
 --
+--        The check of the two decimals that comes with the rule accepts a
+--        NaN AND an Infinity - and the Infinity is WRONG: the numeric(14,2)
+--        of before refused an infinite value ("numeric field overflow"), so
+--        the check LOOSENED the storage of the column.  The check was
+--        written to accept an Infinity so that the B7 audit could hold a
+--        legacy non-finite cover - but numeric(14,2) NEVER accepted an
+--        Infinity: only a NaN is parity (and the audit needs the NaN).
+--
 -- NO MIGRATION THAT IS ALREADY ON MAIN CHANGES.  Every change of this file is
 -- additive: a new function, a new index, a new policy, a new check and a
 -- new trigger.
@@ -353,7 +361,10 @@ as $$
        or l.git_snapshot_expiry is null
        -- (3) the cover has to be a FINITE number (PostgreSQL ranks NaN above
        -- every number, so "value > cover" would be FALSE for a NaN cover -
-       -- and a NaN is above the Infinity as well)
+       -- and a NaN is above the Infinity as well).  The column of the cover
+       -- HOLDS a NaN - the check of the two decimals keeps the parity with
+       -- the numeric(14,2) of before - and it can no longer hold an
+       -- Infinity: the comparison below is the one that catches the NaN.
        or l.git_snapshot_cover_limit_zar < 0
        or l.git_snapshot_cover_limit_zar >= 'Infinity'::numeric
        -- (4) an override that MATCHES approves the value and the day - it
@@ -439,13 +450,20 @@ $$;
 --
 --     <table>_<column>_2dp:  <column> = round(<column>, 2)
 --                             and (abs(<column>) < 1000000000000
---                                  or <column> = 'NaN'::numeric
---                                  or <column> = 'Infinity'::numeric)
+--                                  or <column> = 'NaN'::numeric)
 --
---   A NaN and an Infinity are NOT amounts - and the check may not refuse
---   them: the invariant of the delivery reports a leg with such a cover as
---   a breach (the audit of the delivered legs), so the column has to be
---   able to hold them.
+--   A NaN is NOT an amount - and the check may not refuse it: the invariant
+--   of the delivery reports a leg with such a cover as a breach (the audit
+--   of the delivered legs), so the column has to be able to hold it.  A NaN
+--   was storable in the numeric(14,2) of before - so this is PARITY.
+--
+--   An Infinity is NOT an amount either - and the check DOES refuse it: the
+--   numeric(14,2) of before refused it with "numeric field overflow", so no
+--   legacy row can carry one and the check may not hold it.  The check was
+--   written to accept an Infinity so that the audit could hold a legacy
+--   non-finite cover - but numeric(14,2) NEVER accepted an Infinity: only a
+--   NaN is parity.  A -Infinity is refused as well (the absolute value of
+--   it is an Infinity).
 --
 --   and a TRIGGER that rounds the value of NEW before every other trigger of
 --   the table - so that every guard of the table sees the ROUNDED value.
@@ -523,8 +541,7 @@ alter table public.loads
   add constraint loads_load_value_zar_2dp
   check (load_value_zar = round(load_value_zar, 2)
          and (abs(load_value_zar) < 1000000000000
-              or load_value_zar = 'NaN'::numeric
-              or load_value_zar = 'Infinity'::numeric));
+              or load_value_zar = 'NaN'::numeric));
 
 alter table public.transporter_vehicles
   drop constraint if exists transporter_vehicles_git_cover_limit_zar_2dp;
@@ -533,8 +550,7 @@ alter table public.transporter_vehicles
   add constraint transporter_vehicles_git_cover_limit_zar_2dp
   check (git_cover_limit_zar = round(git_cover_limit_zar, 2)
          and (abs(git_cover_limit_zar) < 1000000000000
-              or git_cover_limit_zar = 'NaN'::numeric
-              or git_cover_limit_zar = 'Infinity'::numeric));
+              or git_cover_limit_zar = 'NaN'::numeric));
 
 alter table public.legs
   drop constraint if exists legs_git_snapshot_cover_limit_zar_2dp;
@@ -543,8 +559,7 @@ alter table public.legs
   add constraint legs_git_snapshot_cover_limit_zar_2dp
   check (git_snapshot_cover_limit_zar = round(git_snapshot_cover_limit_zar, 2)
          and (abs(git_snapshot_cover_limit_zar) < 1000000000000
-              or git_snapshot_cover_limit_zar = 'NaN'::numeric
-              or git_snapshot_cover_limit_zar = 'Infinity'::numeric));
+              or git_snapshot_cover_limit_zar = 'NaN'::numeric));
 
 alter table public.leg_financials
   drop constraint if exists leg_financials_customer_rate_share_2dp;
@@ -553,8 +568,7 @@ alter table public.leg_financials
   add constraint leg_financials_customer_rate_share_2dp
   check (customer_rate_share = round(customer_rate_share, 2)
          and (abs(customer_rate_share) < 1000000000000
-              or customer_rate_share = 'NaN'::numeric
-              or customer_rate_share = 'Infinity'::numeric));
+              or customer_rate_share = 'NaN'::numeric));
 
 alter table public.leg_financials
   drop constraint if exists leg_financials_transporter_cost_2dp;
@@ -563,8 +577,7 @@ alter table public.leg_financials
   add constraint leg_financials_transporter_cost_2dp
   check (transporter_cost = round(transporter_cost, 2)
          and (abs(transporter_cost) < 1000000000000
-              or transporter_cost = 'NaN'::numeric
-              or transporter_cost = 'Infinity'::numeric));
+              or transporter_cost = 'NaN'::numeric));
 
 alter table public.git_overrides
   drop constraint if exists git_overrides_granted_value_zar_2dp;
@@ -573,8 +586,7 @@ alter table public.git_overrides
   add constraint git_overrides_granted_value_zar_2dp
   check (granted_value_zar = round(granted_value_zar, 2)
          and (abs(granted_value_zar) < 1000000000000
-              or granted_value_zar = 'NaN'::numeric
-              or granted_value_zar = 'Infinity'::numeric));
+              or granted_value_zar = 'NaN'::numeric));
 
 alter table public.git_overrides
   drop constraint if exists git_overrides_granted_cover_limit_zar_2dp;
@@ -583,8 +595,7 @@ alter table public.git_overrides
   add constraint git_overrides_granted_cover_limit_zar_2dp
   check (granted_cover_limit_zar = round(granted_cover_limit_zar, 2)
          and (abs(granted_cover_limit_zar) < 1000000000000
-              or granted_cover_limit_zar = 'NaN'::numeric
-              or granted_cover_limit_zar = 'Infinity'::numeric));
+              or granted_cover_limit_zar = 'NaN'::numeric));
 
 -- --- 5.5 the triggers that round, before every other trigger ---------------
 --

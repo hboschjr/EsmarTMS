@@ -352,7 +352,7 @@ describe('legEditPayload - the body of the UPDATE of an existing leg', () => {
 });
 
 describe('loadFieldsPayload - the body of the UPDATE of the fields of BE-1', () => {
-  it('carries the seven columns of BE-1 and nothing else', () => {
+  it('carries the seven columns of BE-1 and nothing else when the form carries no value', () => {
     const payload = loadFieldsPayload({
       customerReference: 'E2E-REF-001',
       customerRequestDetails: 'E2E test request details',
@@ -491,27 +491,15 @@ describe('loadFieldsPayload - the body of the UPDATE of the fields of BE-1', () 
 //   plain decimal is NEITHER a value NOR a blank, so the body is NOT built and
 //   a lost value is a gone value.
 //
-// THE SIGNATURE OF TODAY
-//   The signature of loadFieldsPayload carries no loadValue: the form of the
-//   edit has no field of the value yet.  The helper below is read through a
-//   cast on purpose - this file must compile while the contract of the value
-//   is RED, and the call at RUN time is the real call of the real helper.
+// THE SIGNATURE OF THE HELPER
+//   The signature of loadFieldsPayload carries the loadValue: the form of the
+//   edit has a field of the value and the body carries it with the fields.
+//   The helper below is the real one and it is called with the real type - no
+//   cast and no shadow of the helper: the contract of the value is GREEN.
 // ---------------------------------------------------------------------------
 
 /** The values of the form of the edit - with the value of the load. */
-type LoadFieldsValuesWithValue = Parameters<typeof loadFieldsPayload>[0] & {
-  loadValue?: string | null;
-};
-
-/**
- * The body of the UPDATE of the fields of BE-1 with the value of the load.
- *
- * @param values the values of the form
- * @returns the body
- */
-const loadFieldsPayloadWithValue = loadFieldsPayload as unknown as (
-  values: LoadFieldsValuesWithValue,
-) => Record<string, unknown>;
+type LoadFieldsValuesWithValue = Parameters<typeof loadFieldsPayload>[0];
 
 /** The values of the form of the edit - the same ones in every test. */
 const FIELDS_OF_BE_1: LoadFieldsValuesWithValue = {
@@ -526,13 +514,13 @@ const FIELDS_OF_BE_1: LoadFieldsValuesWithValue = {
 
 describe('loadFieldsPayload - the value of the load in the body of the UPDATE', () => {
   it('sends NULL when the value is blank', () => {
-    const payload = loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1, loadValue: '' });
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '' });
 
     expect(payload.load_value_zar).toBeNull();
   });
 
   it('sends NULL when the value is only spaces', () => {
-    const payload = loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1, loadValue: '   ' });
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '   ' });
 
     expect(payload.load_value_zar).toBeNull();
   });
@@ -540,20 +528,20 @@ describe('loadFieldsPayload - the value of the load in the body of the UPDATE', 
   it('keeps the value as the STRING that was typed - never a number', () => {
     const typed = '50000.00';
 
-    const payload = loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1, loadValue: typed });
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: typed });
 
     expect(typeof payload.load_value_zar).toBe('string');
     expect(payload.load_value_zar).toBe(typed);
   });
 
   it('keeps the decimals of the value that a double would lose', () => {
-    const payload = loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1, loadValue: '1.005' });
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '1.005' });
 
     expect(payload.load_value_zar).toBe('1.005');
   });
 
   it('does NOT refuse a negative value - the refusal of a negative is the work of the database', () => {
-    const payload = loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1, loadValue: '-1.5' });
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '-1.5' });
 
     // THE DATABASE HAS THE CHECK - the interface makes no rule of its own
     // about the sign of an amount and it never refuses one in front of the
@@ -567,7 +555,7 @@ describe('loadFieldsPayload - the value of the load in the body of the UPDATE', 
     // reader and not a decimal of a database.
     for (const typed of ['1e3', 'R400 000.00', '1,000.50']) {
       expect(
-        () => loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1, loadValue: typed }),
+        () => loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: typed }),
         typed,
       ).toThrow();
     }
@@ -576,7 +564,7 @@ describe('loadFieldsPayload - the value of the load in the body of the UPDATE', 
   it('leaves the value out when the form did not carry one at all', () => {
     // THE SEVEN COLUMNS OF BE-1 STAY SEVEN - a body without a value is the
     // body of the fields of BE-1 and nothing else.
-    const payload = loadFieldsPayloadWithValue({ ...FIELDS_OF_BE_1 });
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1 });
 
     expect(Object.keys(payload)).not.toContain('load_value_zar');
   });

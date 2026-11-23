@@ -52,6 +52,12 @@ export interface LoadsContext {
   customers: CustomerRow[];
   /** Whether the form of a new load is open. */
   creating: boolean;
+  /**
+   * The values that were typed in the form of a new load - they are the
+   * defaults of the form after a refusal, because a refusal may never throw
+   * the work of the reader away (Dennis S9).
+   */
+  createDraft: LoadValues | null;
   /** The refusal of the last action - and the place where it belongs. */
   message: ActionMessage | null;
   /** The refusal of the server, per record. */
@@ -121,11 +127,20 @@ export function alertBox(message: string): HTMLElement {
 /**
  * Builds the form of a new load.
  *
+ * THE VALUES THAT WERE TYPED
+ *   After a refusal the form is built again - and the values that were typed
+ *   are the defaults of it, so that the reader does not type all of it a
+ *   second time (Dennis S9).
+ *
  * @param context what the list needs
  * @returns the form
  */
 function loadCreateForm(context: LoadsContext): HTMLElement {
   const scope = 'load-create';
+
+  // THE DRAFT OF THE FORM - the values that were typed and were refused.
+  const draft = context.createDraft;
+
   const form = el('form', { class: 'form', 'data-form': scope });
 
   const customers: Option[] = [{ value: '', label: 'No customer' }];
@@ -142,15 +157,15 @@ function loadCreateForm(context: LoadsContext): HTMLElement {
   const fields = el(
     'div',
     { class: 'form-grid' },
-    selectField(scope, 'Kind', 'kind', kinds, 'LC'),
-    selectField(scope, 'Customer', 'customer_id', customers, ''),
-    textField(scope, 'Notes', 'notes', ''),
-    textField(scope, 'Load value (ZAR)', 'load_value_zar', ''),
-    textField(scope, 'Customer reference', 'customer_reference', ''),
-    textAreaField(scope, 'Request details', 'customer_request_details', ''),
-    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', ''),
-    textField(scope, 'Depot', 'depot', ''),
-    textField(scope, 'Controller', 'controller', ''),
+    selectField(scope, 'Kind', 'kind', kinds, draft?.kind ?? 'LC'),
+    selectField(scope, 'Customer', 'customer_id', customers, draft?.customerId ?? ''),
+    textField(scope, 'Notes', 'notes', draft?.notes ?? ''),
+    textField(scope, 'Load value (ZAR)', 'load_value_zar', draft?.loadValue ?? ''),
+    textField(scope, 'Customer reference', 'customer_reference', draft?.customerReference ?? ''),
+    textAreaField(scope, 'Request details', 'customer_request_details', draft?.customerRequestDetails ?? ''),
+    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', draft?.commercialRequirements ?? ''),
+    textField(scope, 'Depot', 'depot', draft?.depot ?? ''),
+    textField(scope, 'Controller', 'controller', draft?.controller ?? ''),
     // THE MOMENTS OF THE LOADCON - the same labels as the form of the edit:
     // the reader of the screen learns ONE thing about the loadcon and not
     // two.
@@ -158,11 +173,11 @@ function loadCreateForm(context: LoadsContext): HTMLElement {
       scope,
       'Loadcon sent to the transporter',
       'loadcon_sent_to_transporter_at',
-      '',
+      draft?.loadconSentToTransporterAt ?? '',
       undefined,
       'datetime-local',
     ),
-    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', '', undefined, 'datetime-local'),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', draft?.loadconSentToCustomerAt ?? '', undefined, 'datetime-local'),
   );
 
   // THE HINT OF THE TEXT - once in the form.

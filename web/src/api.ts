@@ -24,6 +24,10 @@
 //   decimal ('1e3') is NOT a value and NOT a blank: the form of the create
 //   refuses it in front of the reader and NOTHING is written - the rule is in
 //   src/decimal.ts.
+//
+//   The value may be given LATER: the form of the edit of a load carries the
+//   field of the value and the body of that edit carries the value WITH the
+//   fields of BE-1, so that the edit of another field may never lose it.
 // ---------------------------------------------------------------------------
 
 import { supabase } from './supabase';
@@ -471,7 +475,25 @@ export function legEditPayload(values: {
 }
 
 /**
- * The body of the UPDATE of the seven fields of BE-1 of a load.
+ * The body of the UPDATE of the fields of BE-1 of a load - AND of the value of
+ * the load.
+ *
+ * THE VALUE MAY BE GIVEN LATER
+ *   A load may be given its value after it was made, so the body of the edit
+ *   carries the value WITH the fields: a blank goes as NULL, a plain decimal
+ *   goes as the STRING that was typed - never as a number of JavaScript and
+ *   never rounded - and a text that is NOT a plain decimal is NEITHER a value
+ *   NOR a blank.  The body is NOT built for it and the screen refuses it in
+ *   front of the reader (see handleSaveFields in src/main.ts), so the value of
+ *   a load is NEVER lost in silence.
+ *
+ *   The value goes with the fields so that the edit of ANOTHER field may never
+ *   lose the value of the load: the eight columns go out together.
+ *
+ * A BODY WITHOUT A VALUE
+ *   A body that carries no value at all is the body of the fields of BE-1 and
+ *   nothing else - the value is only in the body when the form of the edit
+ *   sent it.
  *
  * @param values the values of the form
  * @returns the body
@@ -484,6 +506,7 @@ export function loadFieldsPayload(values: {
   controller: string | null;
   loadconSentToTransporterAt: string | null;
   loadconSentToCustomerAt: string | null;
+  loadValue?: string | null;
   originalLoadconSentToTransporterAt?: string | null;
   originalLoadconSentToCustomerAt?: string | null;
 }): Row {
@@ -494,6 +517,23 @@ export function loadFieldsPayload(values: {
     depot: values.depot,
     controller: values.controller,
   };
+
+  // THE VALUE OF THE LOAD - it goes with the fields of BE-1, so that the edit
+  // of another field may never lose the value of the load.
+  if (values.loadValue !== undefined) {
+    const parsedValue = parseLoadValue(values.loadValue);
+
+    // A value that is not a plain decimal is NOT a value and it is NOT a
+    // blank: the body of the update is not built for it.  The edit of the
+    // screen refuses it BEFORE it gets here, so this is the belt to the
+    // braces of that refusal - and it is loud, because a lost value is a
+    // gone value.
+    if (parsedValue.kind === 'invalid') {
+      throw new Error('the value of the load is not a plain decimal - it is not written');
+    }
+
+    payload.load_value_zar = parsedValue.kind === 'blank' ? null : parsedValue.value;
+  }
 
   const toTransporter = timestampPayload(
     values.loadconSentToTransporterAt,
@@ -825,7 +865,7 @@ export async function activateLoad(loadId: string): Promise<WriteResult> {
 }
 
 /**
- * The UPDATE of the seven fields of BE-1 of a load.
+ * The UPDATE of the fields of BE-1 of a load - and of the value of the load.
  *
  * @param loadId  the id of the load
  * @param payload the body

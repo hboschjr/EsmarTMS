@@ -159,6 +159,25 @@ let editingMilestone: string | null = null;
 /** The customers of the form of a new load. */
 let customersOfTheForm: CustomerRow[] = [];
 
+/**
+ * The values that were typed in the form of a new load.
+ *
+ * A refusal may NEVER throw the work of the reader away (Dennis S9): the
+ * values that were typed are kept here and they are the defaults of the form
+ * the next time it is painted.  The draft is thrown away when the load is
+ * made and when the reader cancels the form.
+ */
+let createDraft: LoadValues | null = null;
+
+/**
+ * The values that were typed in the form of the edit of a load.
+ *
+ * The same rule as the form of the new load: a refusal keeps the values that
+ * were typed, and the draft is thrown away when the edit is saved and when
+ * the reader cancels it.
+ */
+let editDraft: LoadFieldsValues | null = null;
+
 /** The transporters of the form of a new leg. */
 let transportersOfTheForm: TransporterRow[] = [];
 
@@ -613,6 +632,7 @@ async function handleCreateOpen(): Promise<void> {
  */
 function handleCancelCreate(): void {
   creating = false;
+  createDraft = null;
   actionMessage = null;
 
   void render();
@@ -634,6 +654,12 @@ const LOAD_VALUE_REFUSAL = 'Load value: digits and one point only, e.g. 400000.0
  * fields of the client only.  On success the load is read again and its own
  * page is opened.
  *
+ * THE VALUES THAT WERE TYPED ARE KEPT
+ *   A refusal may never throw the work of the reader away (Dennis S9): the
+ *   values that were typed are the defaults of the form after a refusal - of
+ *   the value and of the server alike.  The draft is thrown away when the
+ *   load is made.
+ *
  * @param values the values of the form
  * @param button the button that was clicked
  */
@@ -644,6 +670,10 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
   button.disabled = true;
   actionMessage = null;
 
+  // THE DRAFT OF THE FORM - it is kept until the load is made or the reader
+  // cancels the form.
+  createDraft = values;
+
   try {
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts.
     //   A blank goes as NULL and a plain decimal goes as the STRING that was
@@ -653,9 +683,10 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     //   that has no value.
     //
     //   WHY: a load with NO value is a dead draft - the database refuses it
-    //   ('GIT: missing load value') and it may not be given a truck - and the
-    //   page of the load has no field of the value afterwards, so a value
-    //   that was lost is a value that is GONE.
+    //   ('GIT: missing load value') and it may not be given a truck.  The
+    //   value may be given LATER - the form of the edit of the load carries
+    //   the field of the value - but a value that was lost in silence is a
+    //   value that is GONE.
     const parsedValue = parseLoadValue(values.loadValue);
 
     if (parsedValue.kind === 'invalid') {
@@ -704,6 +735,9 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     }
 
     creating = false;
+
+    // THE LOAD WAS MADE - the draft of the form is thrown away with it.
+    createDraft = null;
 
     // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE - the page of the
     // load reads it again from the server.
@@ -846,6 +880,9 @@ function handleEdit(): void {
   editing = !editing;
   actionMessage = null;
 
+  // THE DRAFT OF THE FORM - it is thrown away with the form.
+  if (!editing) editDraft = null;
+
   void render();
 }
 
@@ -855,16 +892,24 @@ function handleEdit(): void {
 function handleCancelEdit(): void {
   editing = false;
   editingMilestone = null;
+  editDraft = null;
   actionMessage = null;
 
   void render();
 }
 
 /**
- * Saves the seven fields of BE-1 of a load.
+ * Saves the fields of BE-1 of a load - AND the value of the load.
  *
- * The body carries those seven columns and nothing else, and the text goes
- * as it was typed: the database normalises it or refuses it.
+ * The body carries the seven columns of BE-1 and the value of the load, so
+ * that the edit of another field may never lose the value: eight columns go
+ * out together.  The text goes as it was typed: the database normalises it or
+ * refuses it.
+ *
+ * THE VALUES THAT WERE TYPED ARE KEPT
+ *   A refusal may never throw the work of the reader away (Dennis S9): the
+ *   values that were typed are the defaults of the form after a refusal - of
+ *   the value and of the server alike.
  *
  * @param values the values of the form
  * @param button the button that was clicked
@@ -876,8 +921,35 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
   button.disabled = true;
   actionMessage = null;
 
+  // THE DRAFT OF THE FORM - it is kept until the edit is saved or the reader
+  // cancels it.
+  editDraft = values;
+
   try {
     const load = loadOfTheScreen;
+
+    if (!load) {
+      actionMessage = { scope: 'load-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts,
+    // the same rule as the create.  A text that is NOT a plain decimal is
+    // refused HERE, in front of the reader: NOTHING is written, the screen
+    // stays on the load and the form stays open with the values that were
+    // typed.
+    const parsedValue = parseLoadValue(values.loadValue);
+
+    if (parsedValue.kind === 'invalid') {
+      actionMessage = { scope: 'load-edit', text: LOAD_VALUE_REFUSAL };
+
+      await render();
+
+      return;
+    }
 
     const payload = loadFieldsPayload({
       customerReference: values.customerReference,
@@ -887,17 +959,10 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
       controller: values.controller,
       loadconSentToTransporterAt: values.loadconSentToTransporterAt,
       loadconSentToCustomerAt: values.loadconSentToCustomerAt,
-      originalLoadconSentToTransporterAt: load?.loadcon_sent_to_transporter_at ?? null,
-      originalLoadconSentToCustomerAt: load?.loadcon_sent_to_customer_at ?? null,
+      loadValue: values.loadValue,
+      originalLoadconSentToTransporterAt: load.loadcon_sent_to_transporter_at ?? null,
+      originalLoadconSentToCustomerAt: load.loadcon_sent_to_customer_at ?? null,
     });
-
-    if (!load) {
-      actionMessage = { scope: 'load-edit', text: NO_CHANGE };
-
-      await render();
-
-      return;
-    }
 
     const result = await updateLoadFields(load.id, payload);
 
@@ -912,6 +977,9 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     }
 
     editing = false;
+
+    // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
+    editDraft = null;
 
     await render();
   } finally {
@@ -1205,6 +1273,7 @@ async function paintLoads(stamp: RenderStamp): Promise<void> {
       role: profile?.role ?? null,
       customers: customersOfTheForm,
       creating,
+      createDraft,
       message: actionMessage,
       errors,
       onOpen: (id) => navigate(`/loads/${id}`),
@@ -1336,6 +1405,7 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       role: profile?.role ?? null,
       mayClose: canClose(profile?.role),
       editing,
+      editDraft,
       addingLeg,
       addingMilestoneFor,
       editingMilestone,

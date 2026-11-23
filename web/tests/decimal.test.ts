@@ -19,11 +19,11 @@ import { isPlainDecimal, parseLoadValue } from '../src/decimal';
 //   The helper of the two answers (decimalOrNull) sends NOTHING for a value
 //   that is not a plain decimal, and a load with no value is a DEAD DRAFT:
 //   the database refuses it ('GIT: missing load value') and it may not be
-//   given a truck.  There is no field of the value on the page of the load
-//   afterwards - the detail only shows it - so a value that is lost is a
-//   value that is GONE.  In round 1 the typed text reached the database and
-//   was refused in front of the reader; the fix of 22e753f turned that into
-//   a silent loss.
+//   given a truck.  The page of the load carries the field of the value in
+//   the form of the edit - the value may be given LATER - but a value that
+//   was lost in silence is a value that is GONE.  In round 1 the typed text
+//   reached the database and was refused in front of the reader; the fix of
+//   22e753f turned that into a silent loss.
 //
 //   A blank that goes out as NULL is proved by web/tests/ui2a-payloads.test.ts
 //   and it stays true: a blank is allowed and a blank is not an error.

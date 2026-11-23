@@ -14,9 +14,14 @@
 //
 // THE EDIT BUTTON
 //   The button that says "Edit" opens the form of the fields of BE-1 of the
-//   load AND the form of the addresses and the driver of every leg that may
-//   be edited.  Every milestone carries its own button that says "Edit" and
-//   it opens the form of that milestone.
+//   load - with the field of the VALUE of the load, because a value may be
+//   given later - AND the form of the addresses and the driver of every leg
+//   that may be edited.  Every milestone carries its own button that says
+//   "Edit" and it opens the form of that milestone.
+//
+// A REFUSAL KEEPS THE FORM
+//   A form that is refused is built again with the values that were typed -
+//   the work of the reader is never thrown away (Dennis S9).
 //
 // THE TIMELINE
 //   The milestones of a leg are ordered for the reader by the moment of the
@@ -56,6 +61,13 @@ export interface LoadFieldsValues {
   controller: string;
   loadconSentToTransporterAt: string;
   loadconSentToCustomerAt: string;
+  /**
+   * The value of the load - the STRING that was typed.
+   *
+   * The value of a load may be given LATER, so the form of the edit carries
+   * it and the value goes with the fields of BE-1.
+   */
+  loadValue: string;
 }
 
 /** The values of the form of a leg. */
@@ -99,6 +111,12 @@ export interface LoadDetailContext {
   mayClose: boolean;
   /** Whether the edit of the fields of BE-1 and of the legs is open. */
   editing: boolean;
+  /**
+   * The values that were typed in the form of the edit - they are the
+   * defaults of the form after a refusal, because a refusal may never throw
+   * the work of the reader away (Dennis S9).
+   */
+  editDraft: LoadFieldsValues | null;
   /** Whether the form of a new leg is open. */
   addingLeg: boolean;
   /** The leg whose form of a milestone is open. */
@@ -210,6 +228,17 @@ function refusalOf(scope: string, message: ActionMessage | null): HTMLElement | 
 /**
  * Builds the form of the fields of BE-1 of a load.
  *
+ * THE VALUE OF THE LOAD
+ *   The value may be given LATER, so the form of the edit carries the field
+ *   of the value - with the PLAIN DECIMAL of the load in it and not the money
+ *   of South Africa ('R50 000.00'): a text of money is not a decimal of a
+ *   database and the reader has to be able to change the digits.
+ *
+ * THE VALUES THAT WERE TYPED
+ *   After a refusal the form is built again - and the values that were typed
+ *   are the defaults of it, so that the reader does not type all of it a
+ *   second time (Dennis S9).
+ *
  * @param context what the detail needs
  * @returns the form
  */
@@ -217,18 +246,29 @@ function loadEditForm(context: LoadDetailContext): HTMLElement {
   const scope = 'load-edit';
   const load = context.load;
 
+  // THE DRAFT OF THE FORM - the values that were typed and were refused.
+  const draft = context.editDraft;
+
   const form = el('form', { class: 'form', 'data-form': scope });
 
   const fields = el(
     'div',
     { class: 'form-grid' },
-    textField(scope, 'Customer reference', 'customer_reference', load.customer_reference),
-    textAreaField(scope, 'Request details', 'customer_request_details', load.customer_request_details),
-    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', load.commercial_requirements),
-    textField(scope, 'Depot', 'depot', load.depot),
-    textField(scope, 'Controller', 'controller', load.controller),
-    textField(scope, 'Loadcon sent to the transporter', 'loadcon_sent_to_transporter_at', localInputValue(load.loadcon_sent_to_transporter_at), undefined, 'datetime-local'),
-    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', localInputValue(load.loadcon_sent_to_customer_at), undefined, 'datetime-local'),
+    // THE VALUE OF THE LOAD - it is the plain decimal of the load, and a load
+    // that has no value yet may be given one here.
+    textField(
+      scope,
+      'Load value (ZAR)',
+      'load_value_zar',
+      draft?.loadValue ?? loadValueText(load.load_value_zar),
+    ),
+    textField(scope, 'Customer reference', 'customer_reference', draft?.customerReference ?? load.customer_reference),
+    textAreaField(scope, 'Request details', 'customer_request_details', draft?.customerRequestDetails ?? load.customer_request_details),
+    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', draft?.commercialRequirements ?? load.commercial_requirements),
+    textField(scope, 'Depot', 'depot', draft?.depot ?? load.depot),
+    textField(scope, 'Controller', 'controller', draft?.controller ?? load.controller),
+    textField(scope, 'Loadcon sent to the transporter', 'loadcon_sent_to_transporter_at', draft?.loadconSentToTransporterAt ?? localInputValue(load.loadcon_sent_to_transporter_at), undefined, 'datetime-local'),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', draft?.loadconSentToCustomerAt ?? localInputValue(load.loadcon_sent_to_customer_at), undefined, 'datetime-local'),
   );
 
   // THE HINT OF THE TEXT - once in the form.
@@ -258,12 +298,31 @@ function loadEditForm(context: LoadDetailContext): HTMLElement {
         controller: valueOf(form, 'controller'),
         loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
         loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
+        loadValue: valueOf(form, 'load_value_zar'),
       },
       save,
     );
   });
 
   return form;
+}
+
+/**
+ * The text of the value of the load for the field of the edit.
+ *
+ * The column is read as load_value_zar::text, so the value of the database
+ * arrives as the TEXT of its decimal - and it goes into the field as it is,
+ * so that the reader may change the digits that the database sent.  A value
+ * that arrives as a number is turned into its own text first (the way
+ * formatZar does) and it is NEVER read as a number of JavaScript.
+ *
+ * @param value the value of the load
+ * @returns the text of the field - an empty text when there is no value
+ */
+function loadValueText(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return '';
+
+  return String(value);
 }
 
 /**

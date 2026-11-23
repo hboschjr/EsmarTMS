@@ -1,29 +1,572 @@
 // ---------------------------------------------------------------------------
-// src/views/load-detail.ts - one load with its legs.
+// src/views/load-detail.ts - one load with its legs and their timelines.
 //
 // The load carries its own buttons of the closing and every leg carries its
 // own.  The buttons are shown to operations and management only, and only
 // while the record is open.
 //
-// The refusal of the database is shown UNCHANGED in a box next to the record
-// that it belongs to.
+// THE REFUSAL OF THE DATABASE
+//   The refusal of the closing is shown UNCHANGED in a box next to the record
+//   that it belongs to.  The refusal of an action of UI-2A is shown
+//   UNCHANGED in a box with the role "alert" next to the action that was
+//   refused - and there is ONE box of that kind on the screen: the last
+//   refusal of the last action.
+//
+// THE EDIT BUTTON
+//   The button that says "Edit" opens the form of the fields of BE-1 of the
+//   load AND the form of the addresses and the driver of every leg that may
+//   be edited.  Every milestone carries its own button that says "Edit" and
+//   it opens the form of that milestone.
+//
+// THE TIMELINE
+//   The milestones of a leg are ordered for the reader by the moment of the
+//   milestone, then by the moment of its creation and then by its id.
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
 import { formatZar } from '../format';
-import type { LegRow, LoadRow } from '../api';
+import { canActivateLoad, canAddLeg, canEditLeg, canEditLoadFields, canWriteMilestone } from '../roles';
+import type { DriverRow, LegRow, LoadRow, MilestoneRow, TransporterRow, VehicleRow } from '../api';
+import { MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
+import {
+  cancelButton,
+  saveButton,
+  selectField,
+  textAreaField,
+  textField,
+  valueOf,
+  type Option,
+} from './fields';
+
+/** The message of a refusal and the place where it belongs. */
+export interface ActionMessage {
+  /** Where the box of the refusal stands - the scope of the action. */
+  scope: string;
+  /** The words of the refusal - the message of the server, unchanged. */
+  text: string;
+}
+
+/** The values of the fields of BE-1 of a load. */
+export interface LoadFieldsValues {
+  customerReference: string;
+  customerRequestDetails: string;
+  commercialRequirements: string;
+  depot: string;
+  controller: string;
+  loadconSentToTransporterAt: string;
+  loadconSentToCustomerAt: string;
+}
+
+/** The values of the form of a leg. */
+export interface LegValues {
+  transporterId: string | null;
+  vehicleId: string | null;
+  deliveryDate: string | null;
+  loadingAddress: string | null;
+  offloadingAddress: string | null;
+  driverId: string | null;
+}
+
+/** The values of the form of a milestone. */
+export interface MilestoneValues {
+  milestoneType: string;
+  occurredAt: string;
+  comment: string | null;
+}
+
+/** The pick-lists of a transporter - the trucks and the drivers. */
+export interface PickLists {
+  vehicles: VehicleRow[];
+  drivers: DriverRow[];
+  error: string | null;
+}
 
 /** What the detail needs. */
 export interface LoadDetailContext {
   load: LoadRow;
   legs: LegRow[];
+  /** The milestones of every leg - by the id of the leg. */
+  milestones: Map<string, MilestoneRow[]>;
+  /** The drivers of the transporters of the legs - by the id of the driver. */
+  drivers: Map<string, DriverRow>;
+  /** The transporters of the pick-list. */
+  transporters: TransporterRow[];
   /** The registration of the truck of a leg - when it could be read. */
   registrations: Map<string, string>;
+  /** The role of the caller - it chooses the buttons. */
+  role: string | null;
   mayClose: boolean;
+  /** Whether the edit of the fields of BE-1 and of the legs is open. */
+  editing: boolean;
+  /** Whether the form of a new leg is open. */
+  addingLeg: boolean;
+  /** The leg whose form of a milestone is open. */
+  addingMilestoneFor: string | null;
+  /** The milestone whose form of the edit is open. */
+  editingMilestone: string | null;
+  /** The refusal of the last action - and the place where it belongs. */
+  message: ActionMessage | null;
   errors: Map<string, string>;
   onClose: LoadsContext['onClose'];
   onBack: () => void;
+  onEdit: () => void;
+  onCancelEdit: () => void;
+  onAddLeg: () => void;
+  onCancelAddLeg: () => void;
+  onActivate: (loadId: string, button: HTMLButtonElement) => void;
+  onSaveFields: (values: LoadFieldsValues, button: HTMLButtonElement) => void;
+  onSaveLeg: (values: LegValues, button: HTMLButtonElement) => void;
+  onSaveLegEdit: (legId: string, values: LegValues, button: HTMLButtonElement) => void;
+  onAddMilestone: (legId: string) => void;
+  onEditMilestone: (milestoneId: string) => void;
+  onCancelMilestone: () => void;
+  onCancelMilestoneEdit: () => void;
+  onSaveMilestone: (legId: string, values: MilestoneValues, button: HTMLButtonElement) => void;
+  onSaveMilestoneEdit: (milestoneId: string, values: MilestoneValues, button: HTMLButtonElement) => void;
+  onPickLists: (transporterId: string) => Promise<PickLists>;
+}
+
+/** The words of the six types of a milestone. */
+const MILESTONE_LABELS: Record<string, string> = {
+  loading: 'Loading',
+  loaded: 'Loaded',
+  in_transit: 'In transit',
+  border_post: 'Border post',
+  offloading: 'Offloading',
+  offloaded: 'Offloaded',
+};
+
+/** The words of the loadcon that was not sent. */
+export const NOT_SENT = 'Not sent';
+
+/**
+ * The options of the six types of a milestone.
+ *
+ * @returns the options
+ */
+function milestoneOptions(): Option[] {
+  return MILESTONE_TYPES.map((type) => ({ value: type, label: MILESTONE_LABELS[type] }));
+}
+
+/**
+ * The label of a driver - the name and the licence number when there is one.
+ *
+ * @param driver the driver
+ * @returns the words of the option
+ */
+function driverLabel(driver: DriverRow): string {
+  const name = typeof driver.full_name === 'string' ? driver.full_name : '';
+  const licence = typeof driver.licence_number === 'string' ? driver.licence_number : '';
+
+  if (licence === '') return name;
+
+  return `${name} — ${licence}`;
+}
+
+/**
+ * The options of the drivers of a transporter - "No driver" is always there.
+ *
+ * @param drivers the drivers
+ * @returns the options
+ */
+function driverOptions(drivers: DriverRow[]): Option[] {
+  const options: Option[] = [{ value: '', label: 'No driver' }];
+
+  for (const driver of drivers) options.push({ value: driver.id, label: driverLabel(driver) });
+
+  return options;
+}
+
+/**
+ * The options of the trucks of a transporter.
+ *
+ * @param vehicles the trucks
+ * @returns the options
+ */
+function vehicleOptions(vehicles: VehicleRow[]): Option[] {
+  const options: Option[] = [{ value: '', label: 'No truck' }];
+
+  for (const vehicle of vehicles) {
+    options.push({ value: vehicle.id, label: text(vehicle.registration) });
+  }
+
+  return options;
+}
+
+/**
+ * The box of a refusal - when the refusal belongs to the scope.
+ *
+ * @param scope   the scope of the action
+ * @param message the refusal of the last action
+ * @returns the box, or null when the refusal belongs somewhere else
+ */
+function refusalOf(scope: string, message: ActionMessage | null): HTMLElement | null {
+  if (!message || message.scope !== scope) return null;
+
+  return alertBox(message.text);
+}
+
+/**
+ * Builds the form of the fields of BE-1 of a load.
+ *
+ * @param context what the detail needs
+ * @returns the form
+ */
+function loadEditForm(context: LoadDetailContext): HTMLElement {
+  const scope = 'load-edit';
+  const load = context.load;
+
+  const form = el('form', { class: 'form', 'data-form': scope });
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    textField(scope, 'Customer reference', 'customer_reference', load.customer_reference),
+    textAreaField(scope, 'Request details', 'customer_request_details', load.customer_request_details),
+    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', load.commercial_requirements),
+    textField(scope, 'Depot', 'depot', load.depot),
+    textField(scope, 'Controller', 'controller', load.controller),
+    textField(scope, 'Loadcon sent to the transporter', 'loadcon_sent_to_transporter_at', localInputValue(load.loadcon_sent_to_transporter_at), undefined, 'datetime-local'),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', localInputValue(load.loadcon_sent_to_customer_at), undefined, 'datetime-local'),
+  );
+
+  // THE HINT OF THE TEXT - once in the form.
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  const refusal = refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelEdit());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveFields(
+      {
+        customerReference: valueOf(form, 'customer_reference'),
+        customerRequestDetails: valueOf(form, 'customer_request_details'),
+        commercialRequirements: valueOf(form, 'commercial_requirements'),
+        depot: valueOf(form, 'depot'),
+        controller: valueOf(form, 'controller'),
+        loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
+        loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
+ * Builds the form of a new leg.
+ *
+ * @param context what the detail needs
+ * @returns the form
+ */
+function legAddForm(context: LoadDetailContext): HTMLElement {
+  const scope = 'leg-add';
+  const form = el('form', { class: 'form', 'data-form': scope });
+
+  const transporters: Option[] = [{ value: '', label: 'No transporter' }];
+
+  for (const transporter of context.transporters) {
+    transporters.push({ value: transporter.id, label: text(transporter.name) });
+  }
+
+  const transporterField = selectField(scope, 'Transporter', 'transporter_id', transporters, '');
+  const vehicleField = selectField(scope, 'Truck', 'vehicle_id', vehicleOptions([]), '');
+  const driverField = selectField(scope, 'Driver', 'driver_id', driverOptions([]), '');
+
+  const transporter = transporterField.querySelector('select');
+  const vehicle = vehicleField.querySelector('select');
+  const driver = driverField.querySelector('select');
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    transporterField,
+    vehicleField,
+    textField(scope, 'Delivery date', 'delivery_date', null, undefined, 'date'),
+    textField(scope, 'Loading address', 'loading_address', ''),
+    textField(scope, 'Offloading address', 'offloading_address', ''),
+    driverField,
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  const refusal = refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelAddLeg());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  // THE TRANSPORTER CHANGES - the truck and the driver of the transporter that
+  // was there before are NOT the truck and the driver of this one.
+  if (transporter && vehicle && driver) {
+    transporter.addEventListener('change', () => {
+      const transporterId = transporter.value;
+
+      // THE TRUCK AND THE DRIVER OF THE TRANSPORTER THAT WAS THERE BEFORE
+      // ARE NOT THE TRUCK AND THE DRIVER OF THIS ONE.
+      vehicle.replaceChildren();
+      driver.replaceChildren();
+
+      if (transporterId === '') return;
+
+      void context.onPickLists(transporterId).then((lists) => {
+        if (lists.error !== null) return;
+
+        // THE TRANSPORTER MAY HAVE CHANGED - the answer of the transporter
+        // that was left behind is LATE and it never reaches the lists of the
+        // form: the lists of the form are the lists of the transporter that
+        // is chosen NOW.
+        if (transporter.value !== transporterId) return;
+
+        for (const option of vehicleOptions(lists.vehicles)) {
+          vehicle.appendChild(el('option', { value: option.value }, option.label));
+        }
+
+        for (const option of driverOptions(lists.drivers)) {
+          driver.appendChild(el('option', { value: option.value }, option.label));
+        }
+      });
+    });
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveLeg(
+      {
+        transporterId: valueOf(form, 'transporter_id'),
+        vehicleId: valueOf(form, 'vehicle_id'),
+        deliveryDate: valueOf(form, 'delivery_date'),
+        loadingAddress: valueOf(form, 'loading_address'),
+        offloadingAddress: valueOf(form, 'offloading_address'),
+        driverId: valueOf(form, 'driver_id'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
+ * Builds the form of the addresses and the driver of an existing leg.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @returns the form
+ */
+function legEditForm(context: LoadDetailContext, leg: LegRow): HTMLElement {
+  const scope = `leg-edit:${leg.id}`;
+  const form = el('form', { class: 'form', 'data-form': 'leg-edit' });
+
+  // THE DRIVERS OF THE TRANSPORTER OF THE LEG - the map of the drivers is
+  // keyed by the id of the DRIVER (paintLoad), so the transporter is not
+  // looked up in it: the drivers that belong to the transporter of the leg
+  // are the ones that carry it.
+  const drivers: DriverRow[] = [];
+
+  if (leg.transporter_id) {
+    for (const driver of context.drivers.values()) {
+      if (driver.transporter_id === leg.transporter_id) drivers.push(driver);
+    }
+  }
+
+  const driverOptionsOfLeg = driverOptions(drivers);
+
+  // THE DRIVER OF THE LEG IS ALWAYS IN THE LIST - a driver that may not be
+  // read is never lost by the save of the form.
+  if (leg.driver_id && !driverOptionsOfLeg.some((option) => option.value === leg.driver_id)) {
+    driverOptionsOfLeg.push({ value: leg.driver_id, label: text(leg.driver_id) });
+  }
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    textField(scope, 'Loading address', 'loading_address', leg.loading_address),
+    textField(scope, 'Offloading address', 'offloading_address', leg.offloading_address),
+    selectField(scope, 'Driver', 'driver_id', driverOptionsOfLeg, leg.driver_id ?? ''),
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  const refusal = refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelEdit());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveLegEdit(
+      leg.id,
+      {
+        transporterId: leg.transporter_id ?? null,
+        vehicleId: leg.vehicle_id ?? null,
+        deliveryDate: leg.delivery_date ?? null,
+        loadingAddress: valueOf(form, 'loading_address'),
+        offloadingAddress: valueOf(form, 'offloading_address'),
+        driverId: valueOf(form, 'driver_id'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
+ * Builds the form of a new milestone of a leg.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @returns the form
+ */
+function milestoneAddForm(context: LoadDetailContext, leg: LegRow): HTMLElement {
+  const scope = `milestone-add:${leg.id}`;
+  const form = el('form', { class: 'form', 'data-form': 'milestone-add' });
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    selectField(scope, 'Type', 'milestone_type', milestoneOptions(), MILESTONE_TYPES[0]),
+    textField(scope, 'Occurred at', 'occurred_at', localNow(), undefined, 'datetime-local'),
+    textField(scope, 'Comment', 'comment', ''),
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  const refusal = refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelMilestone());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveMilestone(
+      leg.id,
+      {
+        milestoneType: valueOf(form, 'milestone_type'),
+        occurredAt: valueOf(form, 'occurred_at'),
+        comment: valueOf(form, 'comment'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
+ * Builds the form of the edit of a milestone.
+ *
+ * @param context   what the detail needs
+ * @param milestone the milestone
+ * @returns the form
+ */
+function milestoneEditForm(context: LoadDetailContext, milestone: MilestoneRow): HTMLElement {
+  const scope = `milestone-edit:${milestone.id}`;
+  const form = el('form', { class: 'form', 'data-form': 'milestone-edit' });
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    selectField(scope, 'Type', 'milestone_type', milestoneOptions(), milestone.milestone_type ?? ''),
+    textField(scope, 'Occurred at', 'occurred_at', localValue(milestone.occurred_at), undefined, 'datetime-local'),
+    textField(scope, 'Comment', 'comment', milestone.comment),
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  const refusal = refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelMilestoneEdit());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveMilestoneEdit(
+      milestone.id,
+      {
+        milestoneType: valueOf(form, 'milestone_type'),
+        occurredAt: valueOf(form, 'occurred_at'),
+        comment: valueOf(form, 'comment'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
+ * The local date and time of now - the moment that a new milestone gets.
+ *
+ * @returns the local date and time
+ */
+function localNow(): string {
+  const moment = new Date();
+
+  return localValue(moment.toISOString());
+}
+
+/**
+ * The local date and time of an ISO of the server.
+ *
+ * @param iso the ISO of the server
+ * @returns the local date and time, or an empty text
+ */
+function localValue(iso: string | null | undefined): string {
+  if (typeof iso !== 'string' || iso.trim() === '') return '';
+
+  const moment = new Date(iso);
+
+  if (Number.isNaN(moment.getTime())) return '';
+
+  const pad = (value: number): string => String(value).padStart(2, '0');
+
+  return `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}T${pad(moment.getHours())}:${pad(moment.getMinutes())}`;
 }
 
 /**
@@ -42,6 +585,27 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
   if (context.mayClose && isOpen(context.load.status)) {
     loadActions.appendChild(closeButton('Deliver', 'loads', context.load.id, 'delivered', context));
     loadActions.appendChild(closeButton('Cancel', 'loads', context.load.id, 'cancelled', context));
+  }
+
+  const mayActivate = canActivateLoad(context.role, context.load.status);
+
+  if (mayActivate) {
+    const activate = el('button', { type: 'button', class: 'button button-primary' }, 'Activate');
+
+    activate.addEventListener('click', () => context.onActivate(context.load.id, activate));
+
+    loadActions.appendChild(activate);
+  }
+
+  const mayEditFields = canEditLoadFields(context.role, context.load.status);
+
+  if (mayEditFields) {
+    const edit = el('button', { type: 'button', class: 'button' }, 'Edit');
+
+    edit.setAttribute('aria-pressed', context.editing ? 'true' : 'false');
+    edit.addEventListener('click', () => context.onEdit());
+
+    loadActions.appendChild(edit);
   }
 
   const loadStatus = el('dd', { class: 'cell-status' }, text(context.load.status));
@@ -70,6 +634,41 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     loadActions,
   );
 
+  const activationRefusal = refusalOf('activate', context.message);
+
+  if (activationRefusal) load.appendChild(activationRefusal);
+
+  // THE FIELDS OF BE-1 -------------------------------------------------------
+
+  const be1 = el('section', { class: 'card' }, el('h2', {}, 'The fields of BE-1'));
+
+  if (mayEditFields && context.editing) {
+    be1.appendChild(loadEditForm(context));
+  } else {
+    be1.appendChild(
+      el(
+        'dl',
+        { class: 'facts' },
+        el('dt', {}, 'Customer reference'),
+        el('dd', {}, text(context.load.customer_reference)),
+        el('dt', {}, 'Request details'),
+        el('dd', {}, text(context.load.customer_request_details)),
+        el('dt', {}, 'Commercial requirements'),
+        el('dd', {}, text(context.load.commercial_requirements)),
+        el('dt', {}, 'Depot'),
+        el('dd', {}, text(context.load.depot)),
+        el('dt', {}, 'Controller'),
+        el('dd', {}, text(context.load.controller)),
+        el('dt', {}, 'Loadcon sent to the transporter'),
+        el('dd', {}, sentText(context.load.loadcon_sent_to_transporter_at)),
+        el('dt', {}, 'Loadcon sent to the customer'),
+        el('dd', {}, sentText(context.load.loadcon_sent_to_customer_at)),
+      ),
+    );
+  }
+
+  // THE LEGS -----------------------------------------------------------------
+
   const legRows = context.legs.map((leg) => {
     const status = el('td', { class: 'cell-status', 'data-label': 'Status' }, text(leg.status));
     const refusal = context.errors.get(leg.id);
@@ -88,8 +687,10 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     return el(
       'tr',
       // The id of the record in the markup - two legs with the same words
-      // have the same text, and only the id tells them apart.
-      { 'data-id': leg.id },
+      // have the same text, and only the id tells them apart.  The attribute
+      // is NOT "data-id": the rows of the timeline of the legs carry that
+      // one, and the reader of the timeline finds them by it.
+      { 'data-leg-id': leg.id },
       el('td', { 'data-label': 'Leg' }, text(leg.seq)),
       status,
       el('td', { 'data-label': 'Delivery date' }, text(leg.delivery_date)),
@@ -98,10 +699,19 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     );
   });
 
-  const legs = el(
-    'section',
-    { class: 'card' },
-    el('h2', {}, 'The legs'),
+  const legsCard = el('section', { class: 'card' }, el('h2', {}, 'The legs'));
+
+  if (canAddLeg(context.role, context.load.status)) {
+    const addLeg = el('button', { type: 'button', class: 'button button-primary' }, 'Add leg');
+
+    addLeg.addEventListener('click', () => context.onAddLeg());
+
+    legsCard.appendChild(el('div', { class: 'actions' }, addLeg));
+  }
+
+  if (context.addingLeg) legsCard.appendChild(legAddForm(context));
+
+  legsCard.appendChild(
     el(
       'table',
       { class: 'table' },
@@ -123,11 +733,142 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     ),
   );
 
-  return el(
+  for (const leg of context.legs) {
+    legsCard.appendChild(legBlock(context, leg));
+  }
+
+  // THE PAGE -----------------------------------------------------------------
+
+  const page = el(
     'main',
     { class: 'page' },
     el('div', { class: 'page-head' }, el('h1', {}, 'The load'), el('div', { class: 'actions' }, back)),
-    load,
-    legs,
   );
+
+  const pageRefusal = refusalOf('page', context.message);
+
+  if (pageRefusal) page.appendChild(pageRefusal);
+
+  page.appendChild(load);
+  page.appendChild(be1);
+  page.appendChild(legsCard);
+
+  return page;
+}
+
+/**
+ * Builds the block of a leg - its fields of BE-1, its timeline and its
+ * forms.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @returns the block
+ */
+function legBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
+  const block = el('section', { class: 'leg-block' }, el('h3', {}, `Leg ${text(leg.seq)}`));
+
+  const driver = leg.driver_id ? context.drivers.get(leg.driver_id) : undefined;
+
+  block.appendChild(
+    el(
+      'dl',
+      { class: 'facts' },
+      el('dt', {}, 'Loading address'),
+      el('dd', {}, text(leg.loading_address)),
+      el('dt', {}, 'Offloading address'),
+      el('dd', {}, text(leg.offloading_address)),
+      el('dt', {}, 'Driver'),
+      el('dd', {}, driver ? text(driver.full_name) : text(leg.driver_id)),
+    ),
+  );
+
+  const mayWrite = canWriteMilestone(context.role, context.load.status, leg.status);
+  // THE TIMELINE IS ORDERED FOR THE READER - by the moment of the
+  // milestone, then by the moment of its creation and then by its id.
+  const milestones = orderMilestones(context.milestones.get(leg.id) ?? []);
+
+  const timeline = el('div', { class: 'timeline' }, el('h4', {}, 'The timeline of the leg'));
+
+  const rows = milestones.map((milestone) => {
+    const actions = el('td', { class: 'cell-actions', 'data-label': 'Actions' });
+
+    if (mayWrite) {
+      const edit = el('button', { type: 'button', class: 'button button-small' }, 'Edit');
+
+      edit.addEventListener('click', () => context.onEditMilestone(milestone.id));
+
+      actions.appendChild(edit);
+    }
+
+    return el(
+      'tr',
+      // The id of the record in the markup - the reader of the timeline finds
+      // the milestones by it.
+      { 'data-id': milestone.id },
+      el('td', { 'data-label': 'Type' }, text(milestone.milestone_type)),
+      el('td', { 'data-label': 'Occurred at' }, text(milestone.occurred_at)),
+      el('td', { 'data-label': 'Comment' }, text(milestone.comment)),
+      el('td', { 'data-label': 'Created at' }, text(milestone.created_at)),
+      actions,
+    );
+  });
+
+  timeline.appendChild(
+    el(
+      'table',
+      { class: 'table' },
+      el('caption', { class: 'visually-hidden' }, `The timeline of leg ${text(leg.seq)}`),
+      el(
+        'thead',
+        {},
+        el(
+          'tr',
+          {},
+          el('th', { scope: 'col' }, 'Type'),
+          el('th', { scope: 'col' }, 'Occurred at'),
+          el('th', { scope: 'col' }, 'Comment'),
+          el('th', { scope: 'col' }, 'Created at'),
+          el('th', { scope: 'col' }, 'Actions'),
+        ),
+      ),
+      el('tbody', {}, ...rows),
+    ),
+  );
+
+  if (mayWrite) {
+    const add = el('button', { type: 'button', class: 'button button-small' }, 'Add milestone');
+
+    add.addEventListener('click', () => context.onAddMilestone(leg.id));
+
+    timeline.appendChild(el('div', { class: 'actions' }, add));
+  }
+
+  if (context.addingMilestoneFor === leg.id) timeline.appendChild(milestoneAddForm(context, leg));
+
+  for (const milestone of milestones) {
+    if (context.editingMilestone === milestone.id) {
+      timeline.appendChild(milestoneEditForm(context, milestone));
+    }
+  }
+
+  block.appendChild(timeline);
+
+  if (context.editing && canEditLeg(context.role, context.load.status, leg.status)) {
+    block.appendChild(legEditForm(context, leg));
+  }
+
+  return block;
+}
+
+/**
+ * The words of a loadcon that was sent - or the words of a loadcon that was
+ * not sent at all.
+ *
+ * @param value the moment of the server
+ * @returns the words
+ */
+function sentText(value: string | null | undefined): string {
+  if (typeof value !== 'string' || value.trim() === '') return NOT_SENT;
+
+  return value;
 }

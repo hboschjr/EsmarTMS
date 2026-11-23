@@ -8,23 +8,60 @@
 // The buttons that close a load are shown to operations and management only,
 // and only while the load is open.  The refusal of the database is shown
 // UNCHANGED in the row that it belongs to.
+//
+// THE FORM OF A NEW LOAD
+//   Operations and management get the button that creates a draft load -
+//   finance and administration keep a list that they only read.  The form
+//   sends the kind, the customer of the pick-list, the notes, the value, the
+//   fields of BE-1 and the two moments of the loadcon: the loadcon and the
+//   status belong to the database.
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
 import { formatZar } from '../format';
 import type { CloseStatus, CloseTable } from '../close';
-import type { LoadRow } from '../api';
+import type { CustomerRow, LoadRow } from '../api';
+import { canCreateLoad } from '../roles';
+import { cancelButton, saveButton, selectField, textAreaField, textField, valueOf, type Option } from './fields';
+import type { ActionMessage } from './load-detail';
+
+/** The values of the form of a new load. */
+export interface LoadValues {
+  kind: string;
+  customerId: string | null;
+  notes: string | null;
+  loadValue: string | null;
+  customerReference: string | null;
+  customerRequestDetails: string | null;
+  commercialRequirements: string | null;
+  depot: string | null;
+  controller: string | null;
+  /** The moments of the loadcon - they are the moments of the edit. */
+  loadconSentToTransporterAt: string | null;
+  loadconSentToCustomerAt: string | null;
+}
 
 /** What the list needs. */
 export interface LoadsContext {
   loads: LoadRow[];
   /** Whether the role of the caller may close. */
   mayClose: boolean;
+  /** The role of the caller - it chooses the buttons. */
+  role: string | null;
+  /** The customers of the pick-list of the form of a new load. */
+  customers: CustomerRow[];
+  /** Whether the form of a new load is open. */
+  creating: boolean;
+  /** The refusal of the last action - and the place where it belongs. */
+  message: ActionMessage | null;
   /** The refusal of the server, per record. */
   errors: Map<string, string>;
   onOpen: (id: string) => void;
   onClose: (table: CloseTable, id: string, status: CloseStatus, button: HTMLButtonElement) => void;
   onLogout: () => void;
+  onCreate: () => void;
+  onCancelCreate: () => void;
+  onSaveLoad: (values: LoadValues, button: HTMLButtonElement) => void;
 }
 
 /**
@@ -82,6 +119,92 @@ export function alertBox(message: string): HTMLElement {
 }
 
 /**
+ * Builds the form of a new load.
+ *
+ * @param context what the list needs
+ * @returns the form
+ */
+function loadCreateForm(context: LoadsContext): HTMLElement {
+  const scope = 'load-create';
+  const form = el('form', { class: 'form', 'data-form': scope });
+
+  const customers: Option[] = [{ value: '', label: 'No customer' }];
+
+  for (const customer of context.customers) {
+    customers.push({ value: customer.id, label: text(customer.name) });
+  }
+
+  const kinds: Option[] = [
+    { value: 'LC', label: 'LC' },
+    { value: 'ML', label: 'ML' },
+  ];
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    selectField(scope, 'Kind', 'kind', kinds, 'LC'),
+    selectField(scope, 'Customer', 'customer_id', customers, ''),
+    textField(scope, 'Notes', 'notes', ''),
+    textField(scope, 'Load value (ZAR)', 'load_value_zar', ''),
+    textField(scope, 'Customer reference', 'customer_reference', ''),
+    textAreaField(scope, 'Request details', 'customer_request_details', ''),
+    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', ''),
+    textField(scope, 'Depot', 'depot', ''),
+    textField(scope, 'Controller', 'controller', ''),
+    // THE MOMENTS OF THE LOADCON - the same labels as the form of the edit:
+    // the reader of the screen learns ONE thing about the loadcon and not
+    // two.
+    textField(
+      scope,
+      'Loadcon sent to the transporter',
+      'loadcon_sent_to_transporter_at',
+      '',
+      undefined,
+      'datetime-local',
+    ),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', '', undefined, 'datetime-local'),
+  );
+
+  // THE HINT OF THE TEXT - once in the form.
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  if (context.message && context.message.scope === scope) {
+    fields.appendChild(alertBox(context.message.text));
+  }
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelCreate());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveLoad(
+      {
+        kind: valueOf(form, 'kind'),
+        customerId: valueOf(form, 'customer_id'),
+        notes: valueOf(form, 'notes'),
+        loadValue: valueOf(form, 'load_value_zar'),
+        customerReference: valueOf(form, 'customer_reference'),
+        customerRequestDetails: valueOf(form, 'customer_request_details'),
+        commercialRequirements: valueOf(form, 'commercial_requirements'),
+        depot: valueOf(form, 'depot'),
+        controller: valueOf(form, 'controller'),
+        loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
+        loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
  * Builds the list of the loads.
  *
  * @param context what the list needs
@@ -91,6 +214,18 @@ export function renderLoads(context: LoadsContext): HTMLElement {
   const logOut = el('button', { type: 'button', class: 'button' }, 'Log out');
 
   logOut.addEventListener('click', () => context.onLogout());
+
+  const actions = el('div', { class: 'actions' });
+
+  if (canCreateLoad(context.role)) {
+    const create = el('button', { type: 'button', class: 'button button-primary' }, 'Create load');
+
+    create.addEventListener('click', () => context.onCreate());
+
+    actions.appendChild(create);
+  }
+
+  actions.appendChild(logOut);
 
   const rows = context.loads.map((load) => {
     const open = el('button', { type: 'button', class: 'button button-quiet button-small' }, 'Open');
@@ -109,11 +244,11 @@ export function renderLoads(context: LoadsContext): HTMLElement {
       actions.appendChild(closeButton('Cancel', 'loads', load.id, 'cancelled', context));
     }
 
-    return el(
+    const row = el(
       'tr',
       // The id of the record in the markup - two loads with the same text
       // have the same words, and only the id tells them apart.
-      { 'data-id': load.id },
+      { 'data-id': load.id, class: 'opens' },
       el('td', { class: 'cell-notes', 'data-label': 'Notes' }, open, ' ', text(load.notes)),
       el('td', { 'data-label': 'Loadcon' }, text(load.loadcon)),
       el('td', { 'data-label': 'Kind' }, text(load.kind)),
@@ -121,6 +256,18 @@ export function renderLoads(context: LoadsContext): HTMLElement {
       el('td', { class: 'cell-value', 'data-label': 'Value (ZAR)' }, formatZar(load.load_value_zar)),
       actions,
     );
+
+    // THE ROW OPENS THE LOAD - the reader may click anywhere in the row.  A
+    // button of the row does its own work and never opens the load.
+    row.addEventListener('click', (event) => {
+      const target = event.target;
+
+      if (target instanceof Element && target.closest('button') !== null) return;
+
+      context.onOpen(load.id);
+    });
+
+    return row;
   });
 
   const table = el(
@@ -144,10 +291,15 @@ export function renderLoads(context: LoadsContext): HTMLElement {
     el('tbody', {}, ...rows),
   );
 
+  const pageRefusal =
+    context.message && context.message.scope === 'page' ? alertBox(context.message.text) : null;
+
   return el(
     'main',
     { class: 'page' },
-    el('div', { class: 'page-head' }, el('h1', {}, 'Loads'), el('div', { class: 'actions' }, logOut)),
+    el('div', { class: 'page-head' }, el('h1', {}, 'Loads'), actions),
+    pageRefusal,
+    context.creating ? loadCreateForm(context) : null,
     // The table scrolls inside its own box on a wide screen - and on a NARROW
     // screen the rows of the table become CARDS (the style sheet): every row
     // keeps its elements - it is still a table, a row is still a row and a

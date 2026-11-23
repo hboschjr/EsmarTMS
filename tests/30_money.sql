@@ -1,4 +1,4 @@
--- plan: 108
+-- plan: 123
 -- tests/30_money.sql
 --
 -- THE MONEY OF HERMAN (the scope item M of the clean-up PR 1).
@@ -19,9 +19,10 @@
 --   M-2*   EVERY money column of the schema public: the stored value of the
 --          eight amounts of Herman's rule (seven columns), the two amounts
 --          that are NOT amounts (an Infinity and a -Infinity - both are
---          refused and nothing is stored) and the three catalog facts of
+--          refused and nothing is stored), the three catalog facts of
 --          every column (the plain numeric, the check of two decimals and
---          the trigger that rounds);
+--          the trigger that rounds) and the rule of the no-negatives of
+--          every column;
 --   M-3*   the catalog: NO money-like numeric column of the schema public is
 --          left without the check and without the trigger;
 --   M-4*   the conversion of a currency in SQL numeric (18.5 * 1.0335);
@@ -30,7 +31,12 @@
 --          (leg_margins.margin_zar);
 --   M-6*   the view of the margins: it is dropped and recreated by the
 --          migration and it has to be the SAME view (the grants, the comment
---          and the security_invoker setting included).
+--          and the security_invoker setting included);
+--   M-7*   the NO-NEGATIVES of the TWO COPIED columns (the snapshot of a leg
+--          and the granted cover of an override): a negative amount is
+--          refused, a zero and a NULL are accepted, a NaN behaves like the
+--          NaN of the other money columns and the catalog holds the two
+--          checks - VALIDATED on a fresh database.
 --
 -- THE MONEY COLUMNS OF THE SCHEMA public (the catalog of the application):
 --   public.loads.load_value_zar                numeric(14,2)
@@ -83,6 +89,14 @@ begin;
 --   tap.m_refused(p_write, p_restore, p_read, p_nothing, p_name)
 --                            - the assertion of a REFUSAL: the write has to
 --                              be refused and nothing may be stored;
+--   tap.m_outcome(p_write, p_restore, p_read, p_nothing)
+--                            - 'refused' when the write was refused and
+--                              nothing was stored, 'stored: ...' when the
+--                              write ran - the comparison of the BEHAVIOUR
+--                              of two columns;
+--   tap.m_id(p_prefix, p_ord, p_n)
+--                            - the id of a fixture of this file ('3a' is the
+--                              row itself, '3b' is the load of the row);
 --   tap.m_column_ok(p_ord)   - the three catalog facts of a money column: the
 --                              plain numeric, the check of two decimals and
 --                              the trigger that rounds and fires FIRST.
@@ -227,6 +241,77 @@ $$;
 grant execute on all functions in schema tap to anon, authenticated, public;
 
 -- ---------------------------------------------------------------------------
+-- tap.m_outcome(p_write, p_restore, p_read, p_nothing)
+--                            - the OUTCOME of a write: 'refused' when the
+--                              write was refused and nothing was stored,
+--                              'stored: ...' when the write ran.
+--
+-- It is the comparison of the BEHAVIOUR of two columns: the outcome of the
+-- column under test and the outcome of the reference column have to be the
+-- same word - so the assertion does not say what the behaviour IS, it says
+-- that the two columns behave alike.
+--
+-- Every statement of the write runs in its OWN subtransaction (the same
+-- pattern as tap.m_refused) and the guard that the fixture switched off is
+-- switched on again by the restore - whatever the write did.
+-- ---------------------------------------------------------------------------
+create or replace function tap.m_outcome(p_write text, p_restore text,
+                                         p_read text, p_nothing text) returns text
+language plpgsql
+as $$
+declare
+  v_parts   text[];
+  v_restore text[];
+  v_i       int;
+  v_run     text := 'ok';
+  v_got     text;
+begin
+  v_parts := tap.statements(p_write);
+  for v_i in 1 .. coalesce(array_length(v_parts, 1), 0) loop
+    begin
+      execute v_parts[v_i];
+    exception
+      when others then
+        v_run := 'refused: ' || regexp_replace(sqlerrm, '[\r\n]+', ' ', 'g');
+    end;
+    exit when v_run like 'refused:%';
+  end loop;
+
+  -- the guard of the table is switched on again - ALWAYS and IMMEDIATELY
+  v_restore := tap.statements(p_restore);
+  for v_i in 1 .. coalesce(array_length(v_restore, 1), 0) loop
+    execute v_restore[v_i];
+  end loop;
+
+  v_got := tap.m_read(p_read);
+
+  if v_run like 'refused:%' and v_got = p_nothing then
+    return 'refused';
+  end if;
+  return 'stored: ' || v_run || ' and ' || v_got;
+end
+$$;
+
+grant execute on all functions in schema tap to anon, authenticated, public;
+
+-- ---------------------------------------------------------------------------
+-- tap.m_id(p_prefix, p_ord, p_n) - the id of a fixture of this file
+--
+--   '3a' is the row itself, '3b' is the load that carries the row and the
+--   number is the number of the column (p_ord) and the number of the write
+--   (p_n) - so every write of this file has its own ids.
+-- ---------------------------------------------------------------------------
+create or replace function tap.m_id(p_prefix text, p_ord int, p_n int) returns text
+language sql
+immutable
+as $$
+  select p_prefix || '000000-0000-4000-8000-'
+         || lpad((p_ord * 100 + p_n)::text, 12, '0')
+$$;
+
+grant execute on all functions in schema tap to anon, authenticated, public;
+
+-- ---------------------------------------------------------------------------
 -- tap.m_round(p_value) - the value that private.round_zar gives, as text.
 -- The function does not exist yet on the main branch: the answer is then
 -- 'missing' and the assertion is a clean `not ok` - the file is never
@@ -272,18 +357,23 @@ grant execute on all functions in schema tap to anon, authenticated, public;
 --              (the guard that the fixture switched off has to be switched on
 --              again IMMEDIATELY - also when the write was refused).
 --
--- THE TWO COLUMNS WITHOUT A RULE OF THE NO-NEGATIVES (and this is a FACT of
--- the catalog of today, not a rule that this file invents):
---   public.legs.git_snapshot_cover_limit_zar  - the snapshot of a leg has no
---     check of its own; the server owns the column, so the application never
---     writes it - but the DATABASE has no rule that forbids a negative cover
---     in a snapshot;
---   public.git_overrides.granted_cover_limit_zar - the granted cover is the
---     cover of the truck of the grant (the server writes it) and the column
---     has no check of its own.
--- The granted VALUE of an override, on the other hand, HAS a check of the
--- no-negatives (git_overrides_granted_value_check) - and the guard of the
--- table refuses a negative one as well.
+-- THE TWO COLUMNS THAT WERE COPIES OF A CHECKED MONEY COLUMN (and this was a
+-- FACT of the catalog of today, not a rule that this file invents):
+--   public.legs.git_snapshot_cover_limit_zar  - the snapshot of a leg is a COPY
+--     of the cover of the truck of the leg (public.transporter_vehicles has a
+--     rule of the no-negatives) and the column had NO check of its own: a
+--     direct write could store -0.01 (the rule of the rounding gives -0.01 of
+--     -0.005) or any other negative cover;
+--   public.git_overrides.granted_cover_limit_zar - the granted cover is a COPY
+--     of the cover of the truck of the grant and the column had NO check of
+--     its own either.
+-- Both columns carry their own rule of the no-negatives NOW (the section
+-- M-7 of this file is the proof) - and the rule is the rule of the other
+-- money columns: the check says ">= 0 AND < 'Infinity'".
+--
+-- The granted VALUE of an override has carried a check of the no-negatives
+-- all along (git_overrides_granted_value_check) - and the guard of the table
+-- refuses a negative one as well.
 -- ---------------------------------------------------------------------------
 create table if not exists tap.m_columns (
   ord     int primary key,
@@ -335,7 +425,7 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5, restore) v
       update public.legs set git_snapshot_cover_limit_zar = %2$s::numeric where id = %1$L;
       alter table public.legs enable trigger legs_trg_delivered_lock;$w$,
     $w$select git_snapshot_cover_limit_zar::text from public.legs where id = %1$L$w$,
-    'null', '-0.01',
+    'null', 'refused',
     $w$alter table public.legs enable trigger legs_trg_delivered_lock;$w$),
 
 (4, 'leg_financials',
@@ -408,7 +498,7 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5, restore) v
       on conflict (id) do nothing;
       alter table public.git_overrides enable trigger git_overrides_trg_granted;$w$,
     $w$select granted_cover_limit_zar::text from public.git_overrides where id = %1$L$w$,
-    'none', '-0.01',
+    'none', 'refused',
     $w$alter table public.git_overrides enable trigger git_overrides_trg_granted;$w$)
 on conflict (ord) do update
    set tbl = excluded.tbl, col = excluded.col, write = excluded.write,
@@ -505,23 +595,46 @@ select tap.m_case(
                      (6, '1.00500', '1.01'),
                      (7, '-0.004', '0.00')) as v(n, value, expected);
 
--- the negative half cent: the rule of the no-negatives refuses it and
--- nothing is stored - and the two columns without that rule keep the value
--- that the rule of the rounding gives them
-select tap.m_case(
+-- the negative half cent: EVERY money column refuses it and nothing is
+-- stored - the two columns that carry no rule of their own (the snapshot of
+-- a leg and the granted cover of an override) carry one now (M-7)
+select tap.m_refused(
          format(c.write,
                 '3a000000-0000-4000-8000-' || lpad((c.ord * 100 + 8)::text, 12, '0'),
                 '-0.005',
                 '3b000000-0000-4000-8000-' || lpad((c.ord * 100 + 8)::text, 12, '0'),
                 '100.00'),
+         c.restore,
          format(c.read,
                 '3a000000-0000-4000-8000-' || lpad((c.ord * 100 + 8)::text, 12, '0')),
-         c.neg5,
          c.nothing,
          'M-2-' || lpad(c.ord::text, 2, '0')
            || '-08: ' || c.tbl || '.' || c.col
            || ' refuses the negative half cent')
   from tap.m_columns c;
+
+-- ---------------------------------------------------------------------------
+-- M-2-14 - EVERY money column carries a rule of the no-negatives
+--
+-- The rule is a CHECK constraint of the catalog that says ">= 0" - and EVERY
+-- money column of the table of the descriptors carries one.  The two columns
+-- that were COPIES of a checked money column (the snapshot of a leg and the
+-- granted cover of an override) had NO rule of their own: that is the root
+-- cause of the section M-7.
+-- ---------------------------------------------------------------------------
+select tap.ok(
+  (select count(*) = (select count(*) from tap.m_columns)
+     from tap.m_columns m
+    where exists (
+            select 1
+              from pg_constraint con
+              join pg_class c on c.oid = con.conrelid
+              join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = 'public'
+               and c.relname = m.tbl
+               and con.contype = 'c'
+               and pg_get_constraintdef(con.oid) ilike '%>= %')),
+  'M-2-14: every money column of the schema public carries a rule of the no-negatives');
 
 -- ---------------------------------------------------------------------------
 -- M-2 - THE TWO VALUES THAT ARE NOT AMOUNTS: an Infinity and a -Infinity
@@ -542,7 +655,8 @@ select tap.m_case(
 --
 -- THE NUMBERS of a column: 01 to 07 are the seven amounts of the rule, 08 is
 -- the negative half cent, 09 is the Infinity, 10 is the -Infinity and 11 to
--- 13 are the three facts of the CATALOG.
+-- 13 are the three facts of the CATALOG.  The number 14 is the rule of the
+-- no-negatives of EVERY money column (one fact of the CATALOG of them all).
 -- ---------------------------------------------------------------------------
 select tap.m_refused(
          format(c.write,
@@ -640,6 +754,183 @@ select tap.ok(
     || '-13: the trigger that rounds ' || m.tbl || '.' || m.col
     || ' fires before every other trigger of the table')
   from tap.m_columns m;
+
+-- ---------------------------------------------------------------------------
+-- M-7 - THE NO-NEGATIVES OF THE TWO COPIED COLUMNS
+--
+-- THE ROOT CAUSE
+--   public.legs.git_snapshot_cover_limit_zar and
+--   public.git_overrides.granted_cover_limit_zar are COPIES of money columns
+--   that carry a rule of the no-negatives:
+--     * the snapshot of a leg is the cover of the truck of the leg, and
+--       public.transporter_vehicles.git_cover_limit_zar carries the rule
+--       (transporter_vehicles_cover_limit_check);
+--     * the granted cover of an override is the cover of the truck of the
+--       grant, and the granted VALUE of the same row carries the rule
+--       (git_overrides_granted_value_check).
+--   The two copies were added WITHOUT a rule of their own: a direct write
+--   could store -0.01 (the rule of the rounding gives -0.01 of -0.005) or
+--   any other negative cover.
+--
+-- WHAT THE TWO COLUMNS HAVE TO DO NOW
+--   -0.005 and -1 are REFUSED and NOTHING is stored (M-7-XX-01 and -02);
+--   0 and -0.004 (which rounds to 0.00) are accepted (M-7-XX-03 and -04);
+--   NULL is accepted - a leg without a cover and an override without a cover
+--   are both legal (M-7-XX-05);
+--   a NaN behaves EXACTLY like the NaN of the other money columns
+--   (M-7-XX-06);
+--   the CATALOG holds the two checks and they are VALIDATED on a fresh
+--   database (M-7-XX-07).  An upgrade of a database that carries a legacy
+--   row which breaks them leaves them NOT VALID - the upgrade test
+--   (tests/upgrade.sh) is the proof of that.
+--
+-- THE NaN - THE FINDING OF THE LOCAL DATABASE
+--   PostgreSQL ranks a NaN ABOVE every number:
+--     'NaN'::numeric >= 0         is TRUE
+--     'NaN'::numeric < 'Infinity'  is FALSE
+--   A check that says ONLY ">= 0" would therefore ACCEPT a NaN.  The money
+--   columns of the database do NOT accept one: their check says
+--   ">= 0 AND < 'Infinity'" and the second half is FALSE for a NaN - so a
+--   NaN is REFUSED by the loads, the trucks, the financials and the granted
+--   value.  The two new checks are written in the SAME shape, so a NaN is
+--   refused exactly as it is in the other money columns.
+--
+-- THE NUMBERS of a column of this section: 01 is the negative half cent, 02
+-- is the whole rander, 03 is the zero, 04 is the negative that rounds to
+-- zero, 05 is the NULL, 06 is the NaN and 07 is the fact of the CATALOG.
+-- ---------------------------------------------------------------------------
+
+-- M-7-XX-01 - the negative half cent is REFUSED and nothing is stored
+select tap.m_refused(
+         format(c.write,
+                tap.m_id('3a', c.ord, 21), '-0.005',
+                tap.m_id('3b', c.ord, 22), '100.00'),
+         c.restore,
+         format(c.read, tap.m_id('3a', c.ord, 21)),
+         c.nothing,
+         'M-7-' || lpad(c.ord::text, 2, '0')
+           || '-01: ' || c.tbl || '.' || c.col
+           || ' refuses the negative half cent')
+  from tap.m_columns c
+ where c.ord in (3, 7)
+ order by c.ord;
+
+-- M-7-XX-02 - a WHOLE RANDER is refused as well and nothing is stored
+select tap.m_refused(
+         format(c.write,
+                tap.m_id('3a', c.ord, 23), '-1',
+                tap.m_id('3b', c.ord, 24), '100.00'),
+         c.restore,
+         format(c.read, tap.m_id('3a', c.ord, 23)),
+         c.nothing,
+         'M-7-' || lpad(c.ord::text, 2, '0')
+           || '-02: ' || c.tbl || '.' || c.col
+           || ' refuses a negative rander')
+  from tap.m_columns c
+ where c.ord in (3, 7)
+ order by c.ord;
+
+-- M-7-XX-03 - the ZERO is accepted and stored as 0.00
+select tap.m_case(
+         format(c.write,
+                tap.m_id('3a', c.ord, 25), '0',
+                tap.m_id('3b', c.ord, 26), '100.00'),
+         format(c.read, tap.m_id('3a', c.ord, 25)),
+         '0.00',
+         c.nothing,
+         'M-7-' || lpad(c.ord::text, 2, '0')
+           || '-03: ' || c.tbl || '.' || c.col
+           || ' accepts the zero')
+  from tap.m_columns c
+ where c.ord in (3, 7)
+ order by c.ord;
+
+-- M-7-XX-04 - the negative that rounds to ZERO is accepted and stored as
+-- 0.00 (the rule of the rounding decides first, the check sees the 0.00)
+select tap.m_case(
+         format(c.write,
+                tap.m_id('3a', c.ord, 27), '-0.004',
+                tap.m_id('3b', c.ord, 28), '100.00'),
+         format(c.read, tap.m_id('3a', c.ord, 27)),
+         '0.00',
+         c.nothing,
+         'M-7-' || lpad(c.ord::text, 2, '0')
+           || '-04: ' || c.tbl || '.' || c.col
+           || ' accepts the negative that rounds to zero')
+  from tap.m_columns c
+ where c.ord in (3, 7)
+ order by c.ord;
+
+-- M-7-XX-05 - the NULL is accepted (a leg without a cover and an override
+-- without a cover are both legal)
+select tap.m_case(
+         format(c.write,
+                tap.m_id('3a', c.ord, 29), 'null',
+                tap.m_id('3b', c.ord, 30), '100.00'),
+         format(c.read, tap.m_id('3a', c.ord, 29)),
+         'null',
+         c.nothing,
+         'M-7-' || lpad(c.ord::text, 2, '0')
+           || '-05: ' || c.tbl || '.' || c.col
+           || ' accepts the missing cover')
+  from tap.m_columns c
+ where c.ord in (3, 7)
+ order by c.ord;
+
+-- M-7-XX-06 - the NaN behaves like the NaN of the OTHER money columns
+--
+-- The reference is the first money column of the table (the value of a
+-- load): the outcome of the write has to be the SAME word as the outcome of
+-- the reference - so the assertion does not guess the behaviour, it proves
+-- that the two columns behave alike.
+select tap.ok(
+  (select tap.m_outcome(
+            format(c.write,
+                   tap.m_id('3a', c.ord, 31), '''NaN''::numeric',
+                   tap.m_id('3b', c.ord, 32), '100.00'),
+            c.restore,
+            format(c.read, tap.m_id('3a', c.ord, 31)),
+            c.nothing)
+        = tap.m_outcome(
+            format(r.write,
+                   tap.m_id('3a', r.ord, 31), '''NaN''::numeric',
+                   tap.m_id('3b', r.ord, 32), '100.00'),
+            r.restore,
+            format(r.read, tap.m_id('3a', r.ord, 31)),
+            r.nothing)),
+  'M-7-' || lpad(c.ord::text, 2, '0')
+    || '-06: the NaN of ' || c.tbl || '.' || c.col
+    || ' behaves like the NaN of the other money columns')
+  from tap.m_columns c
+  join tap.m_columns r on r.ord = 1
+ where c.ord in (3, 7)
+ order by c.ord;
+
+-- M-7-XX-07 - the CATALOG holds the check and it is VALIDATED
+--
+-- The name of the check is the name of the other money checks:
+-- <table>_<column>_check - and the check is VALIDATED on a fresh database
+-- (a database that carries a legacy row which breaks it keeps the check NOT
+-- VALID - the upgrade test is the proof of that).
+select tap.ok(
+  (select count(*) = 1
+     from pg_constraint con
+     join pg_class c on c.oid = con.conrelid
+     join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public'
+      and c.relname = m.tbl
+      and con.conname = m.tbl || '_' || m.col || '_check'
+      and con.contype = 'c'
+      and con.convalidated
+      and pg_get_constraintdef(con.oid) ilike '%' || m.col || '%'
+      and pg_get_constraintdef(con.oid) ilike '%>= %'
+      and pg_get_constraintdef(con.oid) ilike '%Infinity%'),
+  'M-7-' || lpad(m.ord::text, 2, '0')
+    || '-07: the check ' || m.tbl || '_' || m.col
+    || '_check holds the column to no negatives and it is VALIDATED')
+  from tap.m_columns m
+ where m.ord in (3, 7)
+ order by m.ord;
 
 -- ---------------------------------------------------------------------------
 -- M-3 - THE CATALOG: NO money-like numeric column is left without the check

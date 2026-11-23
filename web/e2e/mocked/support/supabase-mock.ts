@@ -175,6 +175,14 @@ export interface MockLoad {
   status: string | null;
   notes: string | null;
   load_value_zar: number | string | null;
+  /** The seven fields of BE-1 - they are there when the load carries them. */
+  customer_reference?: string | null;
+  customer_request_details?: string | null;
+  commercial_requirements?: string | null;
+  depot?: string | null;
+  controller?: string | null;
+  loadcon_sent_to_transporter_at?: string | null;
+  loadcon_sent_to_customer_at?: string | null;
 }
 
 /** A leg of the fake list. */
@@ -185,12 +193,49 @@ export interface MockLeg {
   status: string | null;
   delivery_date: string | null;
   vehicle_id: string | null;
+  /** The three fields of BE-1 of a leg and the transporter of the leg. */
+  transporter_id?: string | null;
+  loading_address?: string | null;
+  offloading_address?: string | null;
+  driver_id?: string | null;
 }
 
 /** A truck of the fake list. */
 export interface MockVehicle {
   id: string;
   registration: string | null;
+  /** The transporter of the truck - the pick-list filters on it. */
+  transporter_id: string | null;
+}
+
+/** A customer of the fake - the source of the pick-list of the new load. */
+export interface MockCustomer {
+  id: string;
+  name: string | null;
+}
+
+/** A transporter of the fake - the source of the pick-list of a leg. */
+export interface MockTransporter {
+  id: string;
+  name: string | null;
+}
+
+/** A driver of the fake - the pick-list of the driver of a leg. */
+export interface MockDriver {
+  id: string;
+  transporter_id: string | null;
+  full_name: string | null;
+  licence_number: string | null;
+}
+
+/** A milestone of the fake - the timeline of a leg. */
+export interface MockMilestone {
+  id: string;
+  leg_id: string | null;
+  milestone_type: string | null;
+  occurred_at: string | null;
+  comment: string | null;
+  created_at: string | null;
 }
 
 /** A write that the browser sent - the record of it. */
@@ -207,6 +252,20 @@ export interface PatchCall {
    */
   sub: string | null;
   /** The body of the write. */
+  body: unknown;
+}
+
+/** An insert that the browser sent - the record of it. */
+export interface InsertCall {
+  /** The table that was written - "loads", "legs" or "leg_milestones". */
+  table: string;
+  /** The whole URL of the call. */
+  url: string;
+  /** The value of the Authorization header - null when there was none. */
+  authorization: string | null;
+  /** The "sub" of the token of the call - the id of the user that wrote. */
+  sub: string | null;
+  /** The body of the insert - the fields of the client and nothing else. */
   body: unknown;
 }
 
@@ -235,6 +294,14 @@ export interface MockState {
   legs: MockLeg[];
   /** The trucks of the legs. */
   vehicles: MockVehicle[];
+  /** The customers of the form of the new load. */
+  customers: MockCustomer[];
+  /** The transporters of the pick-list of a leg. */
+  transporters: MockTransporter[];
+  /** The drivers of the pick-list of a leg. */
+  drivers: MockDriver[];
+  /** The milestones of the timelines. */
+  milestones: MockMilestone[];
   /** The answer of the read of app_users - 200 is the normal one. */
   profileStatus: number;
   /** When it is true, the PATCH answers 200 with [] - a write of no row. */
@@ -286,6 +353,20 @@ export interface MockState {
   logoutCalls: string[];
   /** Every write that the browser sent - with its Authorization header. */
   patchCalls: PatchCall[];
+  /** Every insert that the browser sent - with its Authorization header. */
+  insertCalls: InsertCall[];
+  /**
+   * When it is set, the POST answers 4xx with this message - the refusal
+   * of the server for an insert.
+   */
+  postRefusal: string | null;
+  /** When it is true, the POST answers 200 with [] - a write of no row. */
+  postChangesNoRow: boolean;
+  /**
+   * The reads that are broken - the table and the status of the answer.
+   * A read that is broken is an ERROR and never an empty list.
+   */
+  readFailures: Record<string, number>;
   /** The URLs of the calls of the refresh of the token. */
   refreshCalls: string[];
   /** The URLs of the calls of the exchange of the code of the reset. */
@@ -302,6 +383,8 @@ export interface MockState {
   holdLegs: Promise<void> | null;
   /** The gate of the held answer of the reads of the trucks - null when none. */
   holdVehicles: Promise<void> | null;
+  /** The gate of the held answer of the writes - null when none. */
+  holdWrites: Promise<void> | null;
   /** The number of the reads that wait for their release. */
   heldReads: number;
 }
@@ -339,10 +422,126 @@ export const LEG_ONE: MockLeg = {
   vehicle_id: '33333333-3333-4333-8333-000000000001',
 };
 
+/** The customer of the tests - the source of the pick-list of a new load. */
+export const CUSTOMER_ONE: MockCustomer = {
+  id: '44444444-4444-4444-8444-000000000001',
+  name: 'E2E Test Customer',
+};
+
+/** The second customer of the tests. */
+export const CUSTOMER_TWO: MockCustomer = {
+  id: '44444444-4444-4444-8444-000000000002',
+  name: 'E2E Test Customer Two',
+};
+
+/** The first transporter of the tests. */
+export const TRANSPORTER_ONE: MockTransporter = {
+  id: '55555555-5555-4555-8555-000000000001',
+  name: 'E2E Test Transporter',
+};
+
+/** The second transporter of the tests - the lists are filtered on it. */
+export const TRANSPORTER_TWO: MockTransporter = {
+  id: '55555555-5555-4555-8555-000000000002',
+  name: 'E2E Test Transporter Two',
+};
+
+/** The id of the load that the fake makes of an insert. */
+export const INSERTED_LOAD_ID = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+/** The id of the leg that the fake makes of an insert. */
+export const INSERTED_LEG_ID = 'bbbbbbbb-0000-4000-8000-000000000001';
+
+/** The id of the milestone that the fake makes of an insert. */
+export const INSERTED_MILESTONE_ID = 'cccccccc-0000-4000-8000-000000000001';
+
 /** The truck of the leg. */
 export const VEHICLE_ONE: MockVehicle = {
   id: '33333333-3333-4333-8333-000000000001',
   registration: 'E2E-MOCK-01',
+  transporter_id: TRANSPORTER_ONE.id,
+};
+
+/** The truck of the OTHER transporter - it is never in the list of one. */
+export const VEHICLE_TWO: MockVehicle = {
+  id: '33333333-3333-4333-8333-000000000002',
+  registration: 'E2E-MOCK-02',
+  transporter_id: TRANSPORTER_TWO.id,
+};
+
+/** A driver of the FIRST transporter - with a licence number. */
+export const DRIVER_ONE: MockDriver = {
+  id: '66666666-6666-4666-8666-000000000001',
+  transporter_id: TRANSPORTER_ONE.id,
+  full_name: 'E2E Test Driver One',
+  licence_number: 'E2E-LIC-001',
+};
+
+/** A driver of the FIRST transporter - without a licence number. */
+export const DRIVER_TWO: MockDriver = {
+  id: '66666666-6666-4666-8666-000000000002',
+  transporter_id: TRANSPORTER_ONE.id,
+  full_name: 'E2E Test Driver Two',
+  licence_number: null,
+};
+
+/** A driver of the SECOND transporter - he is never in the list of the first. */
+export const DRIVER_THREE: MockDriver = {
+  id: '66666666-6666-4666-8666-000000000003',
+  transporter_id: TRANSPORTER_TWO.id,
+  full_name: 'E2E Test Driver Three',
+  licence_number: 'E2E-LIC-003',
+};
+
+/** A DRAFT load - the load that may be activated. */
+export const LOAD_DRAFT: MockLoad = {
+  id: '11111111-1111-4111-8111-000000000003',
+  loadcon: 'E2E-MOCK-0003',
+  kind: 'LC',
+  status: 'draft',
+  notes: 'E2E mocked draft load',
+  load_value_zar: '50000.00',
+  customer_reference: 'E2E-REF-001',
+  customer_request_details: 'E2E mocked request details',
+  commercial_requirements: 'E2E mocked commercial requirements',
+  depot: 'E2E Test Depot',
+  controller: 'E2E Test Controller',
+  loadcon_sent_to_transporter_at: null,
+  loadcon_sent_to_customer_at: null,
+};
+
+/** A CLOSED load - the load that may not be edited any more. */
+export const LOAD_CLOSED: MockLoad = {
+  id: '11111111-1111-4111-8111-000000000004',
+  loadcon: 'E2E-MOCK-0004',
+  kind: 'LC',
+  status: 'delivered',
+  notes: 'E2E mocked closed load',
+  load_value_zar: '50000.00',
+};
+
+/** The leg of the draft load - it has a transporter and no driver. */
+export const LEG_TWO: MockLeg = {
+  id: '22222222-2222-4222-8222-000000000002',
+  load_id: LOAD_DRAFT.id,
+  seq: 1,
+  status: 'planned',
+  delivery_date: '2030-01-01',
+  vehicle_id: VEHICLE_ONE.id,
+  transporter_id: TRANSPORTER_ONE.id,
+  loading_address: 'E2E Test Depot',
+  offloading_address: 'E2E Test Port',
+  driver_id: null,
+};
+
+/** A milestone of the timeline of a leg. */
+export const MILESTONE_ONE: MockMilestone = {
+  id: '77777777-7777-4777-8777-000000000001',
+  leg_id: LEG_ONE.id,
+  milestone_type: 'loading',
+  occurred_at: '2030-01-01T08:00:00.000Z',
+  comment: 'E2E mocked milestone',
+  created_at: '2030-01-01T08:00:01.000Z',
 };
 
 /**
@@ -360,9 +559,13 @@ export function freshState(): MockState {
   return {
     role: 'operations',
     active: true,
-    loads: [{ ...LOAD_ONE }, { ...LOAD_TWO }],
-    legs: [{ ...LEG_ONE }],
-    vehicles: [{ ...VEHICLE_ONE }],
+    loads: [{ ...LOAD_ONE }, { ...LOAD_TWO }, { ...LOAD_DRAFT }, { ...LOAD_CLOSED }],
+    legs: [{ ...LEG_ONE }, { ...LEG_TWO }],
+    vehicles: [{ ...VEHICLE_ONE }, { ...VEHICLE_TWO }],
+    customers: [{ ...CUSTOMER_ONE }, { ...CUSTOMER_TWO }],
+    transporters: [{ ...TRANSPORTER_ONE }, { ...TRANSPORTER_TWO }],
+    drivers: [{ ...DRIVER_ONE }, { ...DRIVER_TWO }, { ...DRIVER_THREE }],
+    milestones: [{ ...MILESTONE_ONE }],
     profileStatus: 200,
     patchChangesNoRow: false,
     patchRefusal: null,
@@ -376,6 +579,10 @@ export function freshState(): MockState {
     recoverCalls: [],
     logoutCalls: [],
     patchCalls: [],
+    insertCalls: [],
+    postRefusal: null,
+    postChangesNoRow: false,
+    readFailures: {},
     refreshCalls: [],
     pkceCalls: [],
     pkceBodies: [],
@@ -384,6 +591,7 @@ export function freshState(): MockState {
     holdLoads: null,
     holdLegs: null,
     holdVehicles: null,
+    holdWrites: null,
     heldReads: 0,
   };
 }
@@ -411,6 +619,30 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
     if (table === 'loads') state.holdLoads = null;
     if (table === 'legs') state.holdLegs = null;
     if (table === 'vehicles') state.holdVehicles = null;
+
+    release();
+  };
+}
+
+/**
+ * Holds the answer of the writes - the answer waits for the release of the
+ * test.  A test uses it to prove that a button that is disabled while its
+ * write is on its way does NOT write a second time.
+ *
+ * @param state the state of the fake
+ * @returns the function that releases the answer
+ */
+export function holdWrites(state: MockState): () => void {
+  let release = (): void => {};
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  state.holdWrites = gate;
+
+  return () => {
+    state.holdWrites = null;
 
     release();
   };
@@ -682,17 +914,89 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
   const table = url.pathname.replace('/rest/v1/', '');
   const id = idOf(url.searchParams.get('id'));
 
-  if (request.method() === 'PATCH') {
-    // EVERY write is recorded - with the header that carries the session.
-    // A test may then prove that NO write was sent at all (D1, D2).
-    let body: unknown = {};
+  // THE BODY OF A WRITE - the fields that the browser sent.
+  let body: unknown = {};
 
+  if (request.method() !== 'GET') {
     try {
       body = JSON.parse(request.postData() ?? '{}') as unknown;
     } catch {
       body = null;
     }
+  }
 
+  // A READ THAT IS BROKEN - the table and the status of the answer.  A read
+  // that is broken is an ERROR and never an empty list.
+  const failure = state.readFailures[table];
+
+  if (request.method() === 'GET' && failure !== undefined) {
+    await json(route, failure, {
+      code: 'XX000',
+      message: 'the fake database is broken',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  if (request.method() === 'POST') {
+    // EVERY insert is recorded - with the header that carries the session and
+    // with the body that the browser sent.  A test may then prove that the
+    // client sent ONLY the fields that belong to it.
+    state.insertCalls.push({
+      table,
+      url: request.url(),
+      authorization: request.headers()['authorization'] ?? null,
+      sub: subOf(request.headers()['authorization'] ?? null),
+      body,
+    });
+
+    if (state.holdWrites) {
+      state.heldReads += 1;
+      await state.holdWrites;
+    }
+
+    // The refusal of the server - the answer is shown UNCHANGED.
+    if (state.postRefusal) {
+      await json(route, 409, {
+        code: 'P0001',
+        message: state.postRefusal,
+        details: null,
+        hint: null,
+      });
+
+      return;
+    }
+
+    // An insert that changed NO row: the server answers 200 with an empty
+    // list - the interface must not call that a success.
+    if (state.postChangesNoRow) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    await json(route, 201, [insertedRow(table, body, state)]);
+
+    return;
+  }
+
+  if (request.method() === 'DELETE') {
+    // NOTHING IS EVER DELETED - the interface has no delete at all.
+    await json(route, 405, {
+      code: 'P0001',
+      message: 'refused: the row may not be deleted',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  if (request.method() === 'PATCH') {
+    // EVERY write is recorded - with the header that carries the session.
+    // A test may then prove that NO write was sent at all (D1, D2).
     state.patchCalls.push({
       table,
       url: request.url(),
@@ -700,6 +1004,11 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       sub: subOf(request.headers()['authorization'] ?? null),
       body,
     });
+
+    if (state.holdWrites) {
+      state.heldReads += 1;
+      await state.holdWrites;
+    }
 
     // The refusal of the server - the GIT invariant (C4).  The message of the
     // server is shown UNCHANGED, so the fake answers it as PostgREST does.
@@ -722,7 +1031,25 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
-    const payload = (body ?? {}) as { status?: string };
+    const payload = (body ?? {}) as Record<string, unknown>;
+
+    if (table === 'leg_milestones') {
+      const row = state.milestones.find((candidate) => candidate.id === id);
+
+      if (!row) {
+        await json(route, 200, []);
+
+        return;
+      }
+
+      row.milestone_type = (payload.milestone_type as string) ?? row.milestone_type;
+      row.occurred_at = (payload.occurred_at as string) ?? row.occurred_at;
+      row.comment = (payload.comment as string) ?? row.comment;
+
+      await json(route, 200, [row]);
+
+      return;
+    }
 
     const rows = table === 'loads' ? state.loads : state.legs;
     const row = rows.find((candidate) => candidate.id === id);
@@ -733,7 +1060,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
-    row.status = payload.status ?? row.status;
+    row.status = (payload.status as string) ?? row.status;
 
     await json(route, 200, [row]);
 
@@ -811,8 +1138,14 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     const wanted = idOf(url.searchParams.get('id'));
+    const transporter = idOf(url.searchParams.get('transporter_id'));
+
+    // the list of the trucks is FILTERED on the transporter - the trucks of
+    // another transporter are never in it
     const rows = state.vehicles.filter(
-      (vehicle) => !wanted || vehicle.id === wanted || wanted.includes(vehicle.id),
+      (vehicle) =>
+        (!wanted || vehicle.id === wanted || wanted.includes(vehicle.id)) &&
+        (!transporter || vehicle.transporter_id === transporter),
     );
 
     await json(route, 200, rows);
@@ -820,7 +1153,100 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     return;
   }
 
+  if (table === 'transporter_drivers') {
+    const transporter = idOf(url.searchParams.get('transporter_id'));
+
+    // the list of the drivers is FILTERED on the transporter - the drivers of
+    // another transporter are never in it
+    const rows = state.drivers.filter((driver) => !transporter || driver.transporter_id === transporter);
+
+    await json(route, 200, rows);
+
+    return;
+  }
+
+  if (table === 'customers') {
+    await json(route, 200, state.customers);
+
+    return;
+  }
+
+  if (table === 'transporters') {
+    await json(route, 200, state.transporters);
+
+    return;
+  }
+
+  if (table === 'leg_milestones') {
+    const legId = idOf(url.searchParams.get('leg_id'));
+    const rows = state.milestones.filter((row) => !legId || row.leg_id === legId);
+
+    await json(route, 200, rows);
+
+    return;
+  }
+
   await json(route, 200, []);
+}
+
+/**
+ * The row that the database makes of an insert.
+ *
+ * THE SERVER OWNS THE ID, THE LOADCON AND THE STATUS
+ *   The fake issues the loadcon of a load and forces the status to 'draft' -
+ *   the client may not send them and the row of the fake proves that the
+ *   client did not.
+ *
+ * @param table the table that was written
+ * @param body  the body of the insert
+ * @param state the state of the fake
+ * @returns the row
+ */
+function insertedRow(table: string, body: unknown, state: MockState): Record<string, unknown> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+
+  if (table === 'loads') {
+    const row: MockLoad = {
+      id: INSERTED_LOAD_ID,
+      loadcon: 'E2E-MOCK-9999',
+      kind: (payload.kind as string) ?? 'LC',
+      status: 'draft',
+      notes: (payload.notes as string) ?? null,
+      load_value_zar: (payload.load_value_zar as string) ?? null,
+    };
+
+    state.loads = [row, ...state.loads];
+
+    return { ...row };
+  }
+
+  if (table === 'legs') {
+    const row: MockLeg = {
+      id: INSERTED_LEG_ID,
+      load_id: (payload.load_id as string) ?? '',
+      seq: (payload.seq as number) ?? null,
+      status: 'planned',
+      delivery_date: (payload.delivery_date as string) ?? null,
+      vehicle_id: (payload.vehicle_id as string) ?? null,
+    };
+
+    state.legs = [...state.legs, row];
+
+    return { ...row };
+  }
+
+  const row: MockMilestone = {
+    id: INSERTED_MILESTONE_ID,
+    leg_id: (payload.leg_id as string) ?? null,
+    milestone_type: (payload.milestone_type as string) ?? null,
+    occurred_at: (payload.occurred_at as string) ?? null,
+    comment: (payload.comment as string) ?? null,
+    created_at: '2030-01-01T00:00:00.000Z',
+  };
+
+  state.milestones = [...state.milestones, row];
+
+  return { ...row };
 }
 
 /**
@@ -988,4 +1414,26 @@ export function rowWithNotes(page: Page, notes: string) {
  */
 export function patchCallsOf(state: MockState, table: string): PatchCall[] {
   return state.patchCalls.filter((call) => call.table === table);
+}
+
+/**
+ * The inserts that the browser sent to the table of the records.
+ *
+ * @param state the state of the fake
+ * @param table the table - "loads", "legs" or "leg_milestones"
+ * @returns the inserts
+ */
+export function insertCallsOf(state: MockState, table: string): InsertCall[] {
+  return state.insertCalls.filter((call) => call.table === table);
+}
+
+/**
+ * The load of the fake that carries the given notes.
+ *
+ * @param state the state of the fake
+ * @param notes the notes of the load
+ * @returns the load, or null when there is none
+ */
+export function loadWithNotes(state: MockState, notes: string): MockLoad | null {
+  return state.loads.find((load) => load.notes === notes) ?? null;
 }

@@ -35,6 +35,10 @@
 --   psql -h /tmp -p 54329 -U postgres -d tms_test -v ON_ERROR_STOP=1 \
 --         -f web/e2e/seed.sql
 --
+--   The port is the port of the cluster of the machine: 54329 is the default
+--   of scripts/test.sh, and the cluster of the box of Tommy runs on 54333
+--   (PGHOST=/tmp PGPORT=54333 PGUSER=postgres).
+--
 --   It runs as postgres (the owner of the tables), after every migration.
 --
 -- IT TOPS UP AND IT DOES NOT DOUBLE
@@ -291,6 +295,587 @@ begin
 
     -- the grant is voided (see d above)
     delete from public.git_overrides where id = v_grant;
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 4 - THE FIXTURES OF UI-2A
+--
+-- WHAT THEY ARE
+--   The synthetic rows that the browser tests of UI-2A need:
+--
+--   * a SECOND transporter ('E2E Test Transporter Two') with its own truck and
+--     its own drivers - the pick-lists of the trucks and of the drivers are
+--     filtered on the transporter, and a test needs two transporters to prove
+--     that the list of the one is not the list of the other;
+--   * three drivers - two of the transporter of the seed (one with a licence
+--     number and one without) and one of the second transporter;
+--   * the trucks of the refusals of the GIT: a truck without a policy, a
+--     truck whose policy has expired and a truck whose policy expires before
+--     the delivery date;
+--   * the DRAFT loads of the activation: an LC without a leg, an LC with two
+--     legs, an ML with one leg, an LC with a leg that is not complete, and
+--     one load for every refusal of the GIT that the schema can really
+--     produce;
+--   * an LC and an ML that are ready to be activated - one good leg and two
+--     good legs;
+--   * an ACTIVE LC - the second leg of an activated LC is refused;
+--   * a CLOSED load that carries the seven fields of BE-1 - the read of a
+--     closed load.
+--
+-- THE REFUSAL 'GIT: invalid cover limit'
+--   The schema refuses a cover that is a NaN or a negative amount (the
+--   constraint transporter_vehicles_cover_limit_check), so the database can
+--   NEVER produce that refusal.  The seed does not switch the constraint off
+--   and it does not bypass the GIT invariant: the refusal is proved by the
+--   MOCKED browser tests, where the fake of the database answers it.
+--
+-- THE NAMES
+--   Every name is 'E2E Test ...' and every note starts with 'E2E '.  There is
+--   no user, no auth row and no name of a person.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   The shared rows are looked up first.  A DRAFT load of a scenario is
+--   inserted only when there is no draft load with those notes - a load that
+--   a test activated is left alone and a NEW draft load is added for the
+--   next run.  The CLOSED load is inserted only when there is none with
+--   those notes: a closed load stays closed and the seed never touches it.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_customer        uuid;
+  v_transporter     uuid;
+  v_transporter_two  uuid;
+  v_truck_good      uuid;
+  v_truck_low       uuid;
+  v_truck_nopol     uuid;
+  v_truck_expired   uuid;
+  v_truck_soon      uuid;
+  v_driver_one      uuid;
+  v_driver_two      uuid;
+  v_driver_three    uuid;
+  v_load            uuid;
+  v_leg             uuid;
+  v_grant           uuid;
+  v_notes           text;
+begin
+  -- -------------------------------------------------------------------------
+  -- 4.1 - the rows that the block above made: they are looked up again by
+  --       their own names.
+  -- -------------------------------------------------------------------------
+  select c.id into v_customer
+    from public.customers c
+   where c.name = 'E2E Test Customer'
+      or c.sage_code = 'E2E-CUST-001'
+   order by c.created_at, c.id
+   limit 1;
+
+  select t.id into v_transporter
+    from public.transporters t
+   where t.name = 'E2E Test Transporter'
+      or t.sage_code = 'E2E-TR-001'
+   order by t.id
+   limit 1;
+
+  select v.id into v_truck_good
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-GOOD-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  select v.id into v_truck_low
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-LOW-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  -- -------------------------------------------------------------------------
+  -- 4.2 - the SECOND transporter of the tests and his truck.
+  -- -------------------------------------------------------------------------
+  select t.id into v_transporter_two
+    from public.transporters t
+   where t.sage_code = 'E2E-TR-002'
+   order by t.id
+   limit 1;
+
+  if v_transporter_two is null then
+    insert into public.transporters (id, name, sage_code, sage_name, status)
+    values (gen_random_uuid(), 'E2E Test Transporter Two', 'E2E-TR-002',
+            'E2E Test Transporter Two', 'approved')
+    returning id into v_transporter_two;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.3 - the trucks of the refusals of the GIT.  Every one of them belongs
+  --       to the transporter of the seed, so that the guard of the leg never
+  --       refuses the leg with 'the vehicle does not belong to the
+  --       transporter of the leg'.
+  -- -------------------------------------------------------------------------
+  select v.id into v_truck_nopol
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-NOPOL-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  if v_truck_nopol is null then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values (gen_random_uuid(), v_transporter, 'E2E-NOPOL-01', null,
+            'E2E Test Insurer', 500000.00, current_date + 365, current_date + 900)
+    returning id into v_truck_nopol;
+  end if;
+
+  select v.id into v_truck_expired
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-EXPIRED-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  if v_truck_expired is null then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values (gen_random_uuid(), v_transporter, 'E2E-EXPIRED-01', 'E2E-GIT-EXPIRED-001',
+            'E2E Test Insurer', 500000.00, current_date - 10, current_date + 900)
+    returning id into v_truck_expired;
+  end if;
+
+  select v.id into v_truck_soon
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-SOON-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  if v_truck_soon is null then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values (gen_random_uuid(), v_transporter, 'E2E-SOON-01', 'E2E-GIT-SOON-001',
+            'E2E Test Insurer', 500000.00, current_date + 5, current_date + 900)
+    returning id into v_truck_soon;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.4 - the drivers of the tests.
+  -- -------------------------------------------------------------------------
+  select d.id into v_driver_one
+    from public.transporter_drivers d
+   where d.transporter_id = v_transporter
+     and d.licence_number = 'E2E-LIC-001'
+   order by d.id
+   limit 1;
+
+  if v_driver_one is null then
+    insert into public.transporter_drivers
+      (id, transporter_id, full_name, licence_number, licence_expiry, phone)
+    values (gen_random_uuid(), v_transporter, 'E2E Test Driver One', 'E2E-LIC-001',
+            current_date + 900, null)
+    returning id into v_driver_one;
+  end if;
+
+  select d.id into v_driver_two
+    from public.transporter_drivers d
+   where d.transporter_id = v_transporter
+     and d.full_name = 'E2E Test Driver Two'
+   order by d.id
+   limit 1;
+
+  if v_driver_two is null then
+    insert into public.transporter_drivers
+      (id, transporter_id, full_name, licence_number, licence_expiry, phone)
+    values (gen_random_uuid(), v_transporter, 'E2E Test Driver Two', null,
+            current_date + 900, null)
+    returning id into v_driver_two;
+  end if;
+
+  select d.id into v_driver_three
+    from public.transporter_drivers d
+   where d.transporter_id = v_transporter_two
+     and d.full_name = 'E2E Test Driver Three'
+   order by d.id
+   limit 1;
+
+  if v_driver_three is null then
+    insert into public.transporter_drivers
+      (id, transporter_id, full_name, licence_number, licence_expiry, phone)
+    values (gen_random_uuid(), v_transporter_two, 'E2E Test Driver Three', 'E2E-LIC-003',
+            current_date + 900, null)
+    returning id into v_driver_three;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.5 - the DRAFT loads of the activation.
+  --
+  -- Every load of this list is inserted only when there is no DRAFT load
+  -- with these notes: a load that a test activated stays activated and a NEW
+  -- draft load is made for the next run.
+  -- -------------------------------------------------------------------------
+  -- the LC without a leg: 'activation refused: an LC needs exactly 1 leg,
+  -- this load has 0'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a lc-zero'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a lc-zero')
+    returning id into v_load;
+  end if;
+
+  -- the LC with two legs: '... this load has 2'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a lc-two'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a lc-two')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 2, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+  end if;
+
+  -- the ML with one leg: 'activation refused: an ML needs at least 2 legs,
+  -- this load has 1'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a ml-one'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'ML', v_customer, 50000.00, 'E2E ui2a ml-one')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+  end if;
+
+  -- the leg that is not complete: 'activation refused: leg 1 needs a
+  -- transporter, a vehicle and a delivery date'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a incomplete'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a incomplete')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, null, null, null)
+    returning id into v_leg;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.6 - the loads of the refusals of the GIT.
+  --
+  -- THE WAY THERE - THE SAME AS THE SCENARIO 'E2E git-block' ABOVE:
+  --   a) the leg starts WITHOUT a truck - a draft load may have a leg without
+  --      a truck and the check of the GIT does not run on it;
+  --   b) MANAGEMENT grants the load over the cover of the truck of the
+  --      scenario - the grant of public.git_overrides is the server's own way
+  --      of saying "this load goes over the cover of this truck on this day
+  --      for this amount";
+  --   c) the truck is assigned to the leg - the step passes because the grant
+  --      covers it;
+  --   d) THE GRANT IS VOIDED - the voiding belongs to the server, so the
+  --      seed - which runs as postgres, the owner of the table - removes THE
+  --      GRANT THAT IT HAS JUST INSERTED and nothing else.
+  --
+  --   The activation of the load is then refused by the database with the
+  --   refusal of the scenario and the browser test shows it unchanged.
+  --
+  -- THE REFUSALS THAT THE SCHEMA CAN NEVER PRODUCE
+  --   'GIT: missing policy' - a truck without a policy may not be given to a
+  --     leg: the grant that lets the assignment through has to name the live
+  --     policy of the truck, and a truck without a policy has none.
+  --   'GIT: missing load value' - a load whose value is NULL may not have a
+  --     leg: the check of the GIT runs on the INSERT of the leg and it refuses
+  --     the leg of a load that has no value.  A load without a value and
+  --     without a leg is refused by the count of the legs first.
+  --   'GIT: invalid cover limit' - the constraint
+  --     transporter_vehicles_cover_limit_check refuses a cover that is a NaN
+  --     or a negative amount.
+  --   The seed does not switch a constraint off and it does not bypass the
+  --   GIT invariant: those two refusals are proved by the MOCKED browser
+  --   tests, where the fake of the database answers them.
+  -- -------------------------------------------------------------------------
+  -- the scenario 'E2E ui2a git-expired'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a git-expired'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.0, 'E2E ui2a git-expired')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, null, current_date + 10)
+    returning id into v_leg;
+
+    insert into public.git_overrides
+      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+    values (v_leg, 'E2E seed: a synthetic management grant for the browser tests',
+            v_truck_expired, 50000.0, current_date + 10)
+    returning id into v_grant;
+
+    -- the truck is assigned under the grant
+    update public.legs set vehicle_id = v_truck_expired where id = v_leg;
+
+    -- the grant is voided (see d above)
+    delete from public.git_overrides where id = v_grant;
+  end if;
+
+  -- the scenario 'E2E ui2a git-delivery'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a git-delivery'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.0, 'E2E ui2a git-delivery')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, null, current_date + 30)
+    returning id into v_leg;
+
+    insert into public.git_overrides
+      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+    values (v_leg, 'E2E seed: a synthetic management grant for the browser tests',
+            v_truck_soon, 50000.0, current_date + 30)
+    returning id into v_grant;
+
+    -- the truck is assigned under the grant
+    update public.legs set vehicle_id = v_truck_soon where id = v_leg;
+
+    -- the grant is voided (see d above)
+    delete from public.git_overrides where id = v_grant;
+  end if;
+
+  -- the scenario 'E2E ui2a git-over'
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a git-over'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.0, 'E2E ui2a git-over')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, null, current_date + 10)
+    returning id into v_leg;
+
+    insert into public.git_overrides
+      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+    values (v_leg, 'E2E seed: a synthetic management grant for the browser tests',
+            v_truck_low, 50000.0, current_date + 10)
+    returning id into v_grant;
+
+    -- the truck is assigned under the grant
+    update public.legs set vehicle_id = v_truck_low where id = v_leg;
+
+    -- the grant is voided (see d above)
+    delete from public.git_overrides where id = v_grant;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.7 - the loads that MAY be activated: an LC with one good leg and an ML
+  --       with two good legs.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a valid-lc'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a valid-lc')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+  end if;
+
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a valid-ml'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'ML', v_customer, 50000.00, 'E2E ui2a valid-ml')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 2, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.8 - the OPEN load that carries the seven fields of BE-1 and the
+  --       milestones of the timeline.  It is ACTIVE, so that a test may edit
+  --       it and so that the fields of BE-1 survive a reload.
+  --
+  --       The milestones are made only when the leg has none - the seed never
+  --       touches a milestone that a test has added.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a open'
+     and l.status = 'active'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads
+      (id, kind, customer_id, load_value_zar, notes, customer_reference,
+       customer_request_details, commercial_requirements, depot, controller)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a open',
+            'E2E-REF-001', 'E2E test request details',
+            'E2E test commercial requirements', 'E2E Test Depot',
+            'E2E Test Controller')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+
+    update public.legs
+       set status = 'active',
+           loading_address = 'E2E Test Depot',
+           offloading_address = 'E2E Test Port'
+     where id = v_leg;
+
+    update public.loads set status = 'active' where id = v_load;
+
+    -- the timeline of the leg: two milestones that are NOT in the order of
+    -- their instants - the screen orders them for the reader
+    --
+    -- THE CREATOR OF A MILESTONE BELONGS TO THE SERVER: the guard of the
+    -- table writes auth.uid() and the column is NOT NULL.  The seed runs
+    -- without a session, so it borrows a claim of a SYNTHETIC session for
+    -- the moment of the insert - there is no user row and no auth row
+    -- anywhere in the seed.
+    perform set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001"}', true);
+
+    if not exists (select 1 from public.leg_milestones m where m.leg_id = v_leg) then
+      insert into public.leg_milestones
+        (id, leg_id, milestone_type, occurred_at, comment, created_by)
+      values (gen_random_uuid(), v_leg, 'offloaded', current_date + 5,
+              'E2E test later milestone', gen_random_uuid());
+
+      insert into public.leg_milestones
+        (id, leg_id, milestone_type, occurred_at, comment, created_by)
+      values (gen_random_uuid(), v_leg, 'loading', current_date + 1,
+              'E2E test earlier milestone', gen_random_uuid());
+    end if;
+
+    -- the claim of the synthetic session is given back
+    perform set_config('request.jwt.claims', '', true);
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.9 - the ACTIVE LC: the second leg of an activated LC is refused with
+  --       'activation refused: an activated LC does not get another leg'.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a active-lc'
+     and l.status = 'active'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a active-lc')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+
+    update public.legs set status = 'active' where id = v_leg;
+
+    update public.loads set status = 'active' where id = v_load;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.10 - the CLOSED load that carries the seven fields of BE-1: the read
+  --        of a closed load and the proof that it has no form of the edit.
+  --
+  --        It is inserted only when there is none with these notes: a closed
+  --        load stays closed and the seed never touches it.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a closed'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads
+      (id, kind, customer_id, load_value_zar, notes, customer_reference,
+       customer_request_details, commercial_requirements, depot, controller)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui2a closed',
+            'E2E-REF-CLOSED', 'E2E test closed request details',
+            'E2E test closed commercial requirements', 'E2E Test Closed Depot',
+            'E2E Test Closed Controller')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg;
+
+    update public.legs set status = 'active' where id = v_leg;
+
+    update public.loads set status = 'cancelled' where id = v_load;
   end if;
 end
 $$;

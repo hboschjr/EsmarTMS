@@ -764,7 +764,7 @@ export async function createLoad(payload: Row): Promise<WriteResult> {
       .from('loads')
       .insert(payload)
       .select('id, loadcon, kind, status, notes, load_value_zar::text')
-      .single(),
+      .maybeSingle(),
   );
 }
 
@@ -776,7 +776,7 @@ export async function createLoad(payload: Row): Promise<WriteResult> {
  */
 export async function addLeg(payload: Row): Promise<WriteResult> {
   return write(() =>
-    supabase.from('legs').insert(payload).select('id, load_id, seq, status').single(),
+    supabase.from('legs').insert(payload).select('id, load_id, seq, status').maybeSingle(),
   );
 }
 
@@ -794,7 +794,7 @@ export async function activateLoad(loadId: string): Promise<WriteResult> {
       .update({ status: 'active' })
       .eq('id', loadId)
       .select('id, loadcon, status')
-      .single(),
+      .maybeSingle(),
   );
 }
 
@@ -807,7 +807,7 @@ export async function activateLoad(loadId: string): Promise<WriteResult> {
  */
 export async function updateLoadFields(loadId: string, payload: Row): Promise<WriteResult> {
   return write(() =>
-    supabase.from('loads').update(payload).eq('id', loadId).select('id, loadcon, status').single(),
+    supabase.from('loads').update(payload).eq('id', loadId).select('id, loadcon, status').maybeSingle(),
   );
 }
 
@@ -820,7 +820,7 @@ export async function updateLoadFields(loadId: string, payload: Row): Promise<Wr
  */
 export async function updateLeg(legId: string, payload: Row): Promise<WriteResult> {
   return write(() =>
-    supabase.from('legs').update(payload).eq('id', legId).select('id, status').single(),
+    supabase.from('legs').update(payload).eq('id', legId).select('id, status').maybeSingle(),
   );
 }
 
@@ -836,7 +836,7 @@ export async function addMilestone(payload: Row): Promise<WriteResult> {
       .from('leg_milestones')
       .insert(payload)
       .select('id, leg_id, milestone_type, occurred_at, comment, created_at')
-      .single(),
+      .maybeSingle(),
   );
 }
 
@@ -854,6 +854,6 @@ export async function updateMilestone(milestoneId: string, payload: Row): Promis
       .update(payload)
       .eq('id', milestoneId)
       .select('id, leg_id, milestone_type, occurred_at, comment, created_at')
-      .single(),
+      .maybeSingle(),
   );
 }

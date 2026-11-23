@@ -27,7 +27,7 @@ import { el, text } from '../dom';
 import { formatZar } from '../format';
 import { canActivateLoad, canAddLeg, canEditLeg, canEditLoadFields, canWriteMilestone } from '../roles';
 import type { DriverRow, LegRow, LoadRow, MilestoneRow, TransporterRow, VehicleRow } from '../api';
-import { MILESTONE_TYPES, localInputValue } from '../api';
+import { MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
 import {
   cancelButton,
@@ -321,8 +321,10 @@ function legAddForm(context: LoadDetailContext): HTMLElement {
     transporter.addEventListener('change', () => {
       const transporterId = transporter.value;
 
-      vehicle.replaceChildren(el('option', { value: '' }, 'No truck'));
-      driver.replaceChildren(el('option', { value: '' }, 'No driver'));
+      // THE TRUCK AND THE DRIVER OF THE TRANSPORTER THAT WAS THERE BEFORE
+      // ARE NOT THE TRUCK AND THE DRIVER OF THIS ONE.
+      vehicle.replaceChildren();
+      driver.replaceChildren();
 
       if (transporterId === '') return;
 
@@ -771,7 +773,9 @@ function legBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
   );
 
   const mayWrite = canWriteMilestone(context.role, context.load.status, leg.status);
-  const milestones = context.milestones.get(leg.id) ?? [];
+  // THE TIMELINE IS ORDERED FOR THE READER - by the moment of the
+  // milestone, then by the moment of its creation and then by its id.
+  const milestones = orderMilestones(context.milestones.get(leg.id) ?? []);
 
   const timeline = el('div', { class: 'timeline' }, el('h4', {}, 'The timeline of the leg'));
 

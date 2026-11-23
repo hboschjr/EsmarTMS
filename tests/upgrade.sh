@@ -1,4 +1,4 @@
-# plan: 55
+# plan: 62
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -35,6 +35,14 @@
 #     cancelled before BE-1 refuse a milestone (BE1-U2) and an open draft of
 #     the upgrade uses the new columns and the timeline of the milestones like
 #     a fresh database (BE1-U3).
+#   * the ATOMIC ABORT of the clean-up on an out-of-range legacy override
+#     (M-U3 to M-U8): a legacy override whose granted value or whose granted
+#     cover carries 1e12 or an Infinity makes the migration of the clean-up
+#     ABORT - it exits nonzero, the error names the check of the two decimals
+#     of the column and the database is left exactly as it was;
+#   * the FRESH INSTALL and the CLEAN UPGRADE end with the SAME SCHEMA
+#     (BE1-U4): the two dumps of the two databases (pg_dump -s -N tap) have
+#     to be the same - the diff has to be empty.
 #
 # The migrations of PR3 are NOT a list in this file: the script globs
 # supabase/migrations/*.sql in filename order and applies every migration
@@ -308,7 +316,14 @@ NAMES=(
   'CL8-U5: the checks of the CLEAN upgrade are VALIDATED (the fresh path)',
   'BE1-U1: the catalog of BE-1 of the upgraded database is the catalog of the fresh database',
   'BE1-U2: the legs that were delivered and cancelled before BE-1 refuse a milestone',
-  'BE1-U3: an upgraded open draft uses the new columns and the timeline of the milestones like a fresh database'
+  'BE1-U3: an upgraded open draft uses the new columns and the timeline of the milestones like a fresh database',
+  'M-U3: the clean-up ABORTS on an override whose granted value is 1e12 (the _2dp check of the column fails)',
+  'M-U4: the clean-up ABORTS on an override whose granted cover is 1e12 (the _2dp check of the column fails)',
+  'M-U5: the clean-up ABORTS on an override whose granted value is an Infinity (the _2dp check of the column fails)',
+  'M-U6: the clean-up ABORTS on an override whose granted value is a -Infinity (the _2dp check of the column fails)',
+  'M-U7: the clean-up ABORTS on an override whose granted cover is an Infinity (the _2dp check of the column fails)',
+  'M-U8: the clean-up ABORTS on an override whose granted cover is a -Infinity (the _2dp check of the column fails)',
+  'BE1-U4: the schema of a fresh install is the schema of the clean upgrade (the dumps of the two databases are the same)'
 )
 
 # the number of the result lines this file prints
@@ -2148,6 +2163,130 @@ if [ "$be1_u3_load" = "1" ] && [ "$be1_u3_milestone" = "1" ]; then
   result_ok 55
 else
   result_not_ok 55 "the new columns of the open draft are [${be1_u3_load:-not countable}] (1 is expected) and the milestone is [${be1_u3_milestone:-not countable}] (1 is expected) - both of them have to be stored"
+fi
+
+# ---------------------------------------------------------------------------
+# 56 - 61 - THE ATOMIC ABORT OF THE CLEAN-UP ON AN OUT-OF-RANGE OVERRIDE
+#
+# THE ROOT CAUSE
+#   The migration of the clean-up converts the two money columns of an
+#   override with private.round_zar() and it adds the check of the two
+#   decimals to them:
+#
+#     git_overrides_granted_value_zar_2dp
+#     git_overrides_granted_cover_limit_zar_2dp
+#
+#   The check holds the amount to the range of the column of before
+#   (abs(v) < 1e12) and it refuses an Infinity.  The migration is ONE
+#   transaction, so a check violation ROLLS THE WHOLE MIGRATION BACK: the
+#   database is left exactly as it was and the migration exits nonzero.
+#
+#   The legacy money of the clean-up is a snapshot that was written BEFORE
+#   the rule of the rounding existed: the granted value and the granted
+#   cover were plain numerics and they kept EVERY decimal - and every
+#   amount that is out of the range of the new check.
+#
+# WHAT EVERY CASE PROVES
+#   * the migration EXITS NONZERO;
+#   * the error of the server NAMES the check of the two decimals of the
+#     column (not some other error);
+#   * the value of the legacy row is UNCHANGED;
+#   * the SCHEMA is UNCHANGED: the check of the two decimals is not in the
+#     catalog and the function of the rounding does not exist - the
+#     migration rolled back, it did not half-apply.
+#
+# THE HARNESS
+#   The abort cases need a database of their own - the pre-cleanup1 state
+#   of the world, with a legacy override that carries the amount of the
+#   case.  The harness builds it, runs the migration of the clean-up on it
+#   and reports what happened.
+#
+#   IT IS NOT IMPLEMENTED YET: every abort case is red until it is.
+# ---------------------------------------------------------------------------
+
+# abort_case <column> <amount> <constraint> - the verdict of one abort case:
+# 'ok' when the migration aborted the way it has to and the reason of the
+# failure otherwise.
+abort_case() {
+  printf 'the harness of the abort case is not implemented yet'
+}
+
+# 56 - the granted value is 1e12 (the upper bound of the column of before)
+m_u3="$(abort_case 'granted_value_zar' '1000000000000' 'git_overrides_granted_value_zar_2dp')"
+if [ "$m_u3" = 'ok' ]; then
+  result_ok 56
+else
+  result_not_ok 56 "$m_u3"
+fi
+
+# 57 - the granted cover is 1e12
+m_u4="$(abort_case 'granted_cover_limit_zar' '1000000000000' 'git_overrides_granted_cover_limit_zar_2dp')"
+if [ "$m_u4" = 'ok' ]; then
+  result_ok 57
+else
+  result_not_ok 57 "$m_u4"
+fi
+
+# 58 - the granted value is an Infinity
+m_u5="$(abort_case 'granted_value_zar' "'Infinity'::numeric" 'git_overrides_granted_value_zar_2dp')"
+if [ "$m_u5" = 'ok' ]; then
+  result_ok 58
+else
+  result_not_ok 58 "$m_u5"
+fi
+
+# 59 - the granted value is a -Infinity
+m_u6="$(abort_case 'granted_value_zar' "'-Infinity'::numeric" 'git_overrides_granted_value_zar_2dp')"
+if [ "$m_u6" = 'ok' ]; then
+  result_ok 59
+else
+  result_not_ok 59 "$m_u6"
+fi
+
+# 60 - the granted cover is an Infinity
+m_u7="$(abort_case 'granted_cover_limit_zar' "'Infinity'::numeric" 'git_overrides_granted_cover_limit_zar_2dp')"
+if [ "$m_u7" = 'ok' ]; then
+  result_ok 60
+else
+  result_not_ok 60 "$m_u7"
+fi
+
+# 61 - the granted cover is a -Infinity
+m_u8="$(abort_case 'granted_cover_limit_zar' "'-Infinity'::numeric" 'git_overrides_granted_cover_limit_zar_2dp')"
+if [ "$m_u8" = 'ok' ]; then
+  result_ok 61
+else
+  result_not_ok 61 "$m_u8"
+fi
+
+# ---------------------------------------------------------------------------
+# 62 - THE FRESH INSTALL AND THE CLEAN UPGRADE ARE THE SAME SCHEMA (BE1-U4)
+#
+# BE1-U1 compares the names and the types of the columns of BE-1 - it does
+# NOT prove that a fresh install and a clean upgrade end with the same
+# schema.  This assertion proves it: the two databases are dumped with
+#   pg_dump -s -N tap
+# (the schema of the test toolkit is left out) and the two dumps have to be
+# the same - every line of the diff has to be zero.
+#
+# THE HARNESS
+#   The fresh install needs a database of its own - the same stubs and the
+#   same migrations as the clean upgrade, and no legacy row at all.
+#
+#   IT IS NOT IMPLEMENTED YET: the assertion is red until it is.
+# ---------------------------------------------------------------------------
+
+# fresh_schema_diff - the verdict of the comparison of the two dumps: 'ok'
+# when the two dumps are the same and the reason of the failure otherwise.
+fresh_schema_diff() {
+  printf 'the harness of the fresh schema dump is not implemented yet'
+}
+
+be1_u4="$(fresh_schema_diff)"
+if [ "$be1_u4" = 'ok' ]; then
+  result_ok 62
+else
+  result_not_ok 62 "$be1_u4"
 fi
 
 # ---------------------------------------------------------------------------

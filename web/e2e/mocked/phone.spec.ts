@@ -21,13 +21,19 @@ import { expect, test, type Page } from '@playwright/test';
 //   there but out of reach is no button for the man in the yard.
 // ---------------------------------------------------------------------------
 
-import { freshState, installMock, loadRows, rowWithNotes, signIn } from './support/supabase-mock';
+import { freshState, installMock, loadRows, rowWithNotes, signIn, LOAD_ONE } from './support/supabase-mock';
 
 /** The width of a small phone, in pixels. */
 const PHONE_WIDTH = 375;
 
 /** The height of a small phone, in pixels. */
 const PHONE_HEIGHT = 667;
+
+/**
+ * A note of ONE word of 300 characters - a word without a space never breaks
+ * itself, and the cell of the notes had no "overflow-wrap".
+ */
+const LONG_NOTES = 'x'.repeat(300);
 
 /**
  * The buttons of the delivery and of the cancellation that lie on the screen.
@@ -157,6 +163,40 @@ test.describe('the phone', () => {
 
       await expectButtonsOnScreen(page, width);
       expect(await sidewaysScroll(page)).toEqual([]);
+    });
+  }
+
+  for (const width of [375, 320]) {
+    test(`S-c: a note of 300 characters without a space fits a phone of ${width} pixels`, async ({
+      context,
+    }) => {
+      const state = freshState();
+
+      // the note of the load is ONE word of 300 characters
+      state.loads = [{ ...LOAD_ONE, notes: LONG_NOTES }];
+
+      await installMock(context, state);
+
+      const page = await context.newPage();
+
+      await page.setViewportSize({ width, height: PHONE_HEIGHT });
+
+      await signIn(page);
+
+      const row = page.getByRole('row').filter({ hasText: 'E2E-MOCK-0001' }).first();
+
+      await expect(row).toBeVisible();
+
+      // THE PAGE DOES NOT SCROLL SIDEWAYS - the word of the note may not push
+      // the page out of the screen
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+
+      expect(overflow, 'the page scrolls sideways because of the long note').toBeLessThanOrEqual(1);
+
+      // AND THE BUTTONS OF THE CLOSING ARE ON THE SCREEN
+      await expectButtonsOnScreen(page, width);
     });
   }
 });

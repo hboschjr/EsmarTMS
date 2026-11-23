@@ -24,13 +24,20 @@
 //                                               refreshed the token (C2)
 //   * POST /auth/v1/token?grant_type=pkce       the exchange of the code of
 //                                               the reset - the fake session
-//                                               or the refusal of the switch
-//                                               pkceError (K1, K3, K5) - the
-//                                               BODY of the call is RECORDED,
-//                                               so that a test may prove that
-//                                               the code and the code VERIFIER
-//                                               of the exchange came from this
-//                                               browser (K1)
+//                                               of the SECOND fake user U2
+//                                               (the session of the browser is
+//                                               SHARED: the exchange of another
+//                                               tab takes the session of the
+//                                               user of that tab) or the refusal
+//                                               of the switch pkceError
+//                                               (K1, K3, K5) - the BODY of the
+//                                               call is RECORDED, so that a test
+//                                               may prove that the code and the
+//                                               code VERIFIER of the exchange
+//                                               came from this browser (K1)
+//   * POST /auth/v1/recover                     the link of the reset of the
+//                                               password - the call is
+//                                               RECORDED
 //   * PUT  /auth/v1/user                        the new password - the call
 //                                               is RECORDED (K1)
 //   * POST /auth/v1/logout                       the end of the session - the
@@ -48,9 +55,13 @@
 //   * GET  /rest/v1/transporter_vehicles         the trucks of the legs
 //   * PATCH /rest/v1/loads and /rest/v1/legs     the closing of a record -
 //                                               every call is RECORDED with
-//                                               its Authorization header, so
-//                                               that a test may prove that
-//                                               NO write was sent (D1, D2)
+//                                               its Authorization header AND
+//                                               with the "sub" of its token, so
+//                                               that a test may prove that NO
+//                                               write was sent (D1, D2) and
+//                                               that no write went out under
+//                                               the session of ANOTHER user
+//                                               (N2b)
 //
 // THE SWITCHES - a test may break the fake on purpose:
 //   profileStatus      the answer of the read of app_users (500 = broken)
@@ -63,6 +74,10 @@
 //                      that expires soon makes the SDK refresh it (C2)
 //   pkceError          the exchange of the code of the reset answers 4xx
 //                      with this message (K3, K5)
+//   pkceUserId         the user whose session the exchange of the code of the
+//                      reset answers with - the SECOND user U2 by default
+//                      (N2b): the session of the browser is SHARED, so the
+//                      exchange of another tab takes the session of that user
 // ---------------------------------------------------------------------------
 
 import type { BrowserContext, Page, Route } from '@playwright/test';
@@ -128,6 +143,21 @@ export const USER_ID = 'e2e0000-0000-4000-8000-000000000001';
 /** The e-mail of the fake user. */
 export const USER_EMAIL = 'operations@example.com';
 
+/**
+ * The id of the SECOND fake user - another user of the same fake project.
+ *
+ * The session of the browser is SHARED by the tabs: a reset link that is
+ * opened in another tab replaces the session of this tab with the session of
+ * the user of that link (N2b).
+ */
+export const USER_ID_TWO = 'e2e0000-0000-4000-8000-000000000002';
+
+/** The e-mail of the second fake user - management of the fake project. */
+export const USER_EMAIL_TWO = 'management@example.com';
+
+/** The role of the second fake user - management may close a record. */
+export const ROLE_TWO = 'management';
+
 /** The password that the tests type - a word, never a secret. */
 export const USER_PASSWORD = 'fake-password';
 
@@ -171,6 +201,11 @@ export interface PatchCall {
   url: string;
   /** The value of the Authorization header - null when there was none. */
   authorization: string | null;
+  /**
+   * The "sub" of the token of the call - the id of the user whose session
+   * wrote.  It is null when the call carried no token at all.
+   */
+  sub: string | null;
   /** The body of the write. */
   body: unknown;
 }
@@ -221,6 +256,32 @@ export interface MockState {
    * this message - the link of the reset has expired (K3, K5).
    */
   pkceError: string | null;
+  /**
+   * When it is set, the exchange of the code of the reset FAILS like a
+   * broken network does: "abort" cuts the call off, "server" answers 503.
+   * The interface cannot tell the two apart from a link that expired (K6).
+   */
+  pkceFailure: 'abort' | 'server' | null;
+  /**
+   * When it is set, the sign in with the password answers 4xx with this
+   * message - the refusal of the server (L2).
+   */
+  signInError: string | null;
+  /**
+   * The user whose session the exchange of the code of the reset answers
+   * with - the SECOND user U2 by default (N2b).  The session of the browser
+   * is SHARED by the tabs: the exchange of another tab takes the session of
+   * that user.
+   */
+  pkceUserId: string;
+  /**
+   * The user of the last session that the fake answered - the answers of
+   * the user of Auth follow it, so that the fake never answers with the
+   * user of another one.
+   */
+  currentUserId: string;
+  /** The URLs of the calls of the link of the reset of the password. */
+  recoverCalls: string[];
   /** The URLs of the calls of the logout - the scope is in them. */
   logoutCalls: string[];
   /** Every write that the browser sent - with its Authorization header. */
@@ -308,6 +369,11 @@ export function freshState(): MockState {
     zeroRows: false,
     sessionExpiresIn: 86_400,
     pkceError: null,
+    pkceFailure: null,
+    signInError: null,
+    pkceUserId: USER_ID_TWO,
+    currentUserId: USER_ID,
+    recoverCalls: [],
     logoutCalls: [],
     patchCalls: [],
     refreshCalls: [],
@@ -350,8 +416,19 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
   };
 }
 
-/** The fake session of the fake user. */
-function fakeSession(state: MockState): Record<string, unknown> {
+/**
+ * The fake session of a fake user.
+ *
+ * @param state  the state of the fake
+ * @param userId the id of the user of the session
+ * @param email  the e-mail of the user of the session
+ * @returns the session
+ */
+function fakeSession(
+  state: MockState,
+  userId: string = USER_ID,
+  email: string = USER_ID === userId ? USER_EMAIL : USER_EMAIL_TWO,
+): Record<string, unknown> {
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = now + state.sessionExpiresIn;
 
@@ -360,10 +437,10 @@ function fakeSession(state: MockState): Record<string, unknown> {
 
   const header = encode({ alg: 'HS256', typ: 'JWT' });
   const payload = encode({
-    sub: USER_ID,
+    sub: userId,
     aud: 'authenticated',
     role: 'authenticated',
-    email: USER_EMAIL,
+    email,
     iat: now,
     exp: expiresAt,
   });
@@ -375,10 +452,10 @@ function fakeSession(state: MockState): Record<string, unknown> {
     expires_at: expiresAt,
     refresh_token: 'fake-refresh-token',
     user: {
-      id: USER_ID,
+      id: userId,
       aud: 'authenticated',
       role: 'authenticated',
-      email: USER_EMAIL,
+      email,
       email_confirmed_at: new Date(now * 1000).toISOString(),
       phone: '',
       confirmed_at: new Date(now * 1000).toISOString(),
@@ -391,6 +468,32 @@ function fakeSession(state: MockState): Record<string, unknown> {
       is_anonymous: false,
     },
   };
+}
+
+/**
+ * The "sub" of the token of a call - the id of the user whose session it is.
+ *
+ * @param authorization the value of the Authorization header - null when
+ *                       there was none
+ * @returns the id of the user, or null when the header carries no token
+ */
+export function subOf(authorization: string | null): string | null {
+  if (!authorization) return null;
+
+  const token = authorization.replace(/^Bearer\s+/i, '');
+  const part = token.split('.')[1];
+
+  if (!part) return null;
+
+  try {
+    const payload = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as {
+      sub?: unknown;
+    };
+
+    return typeof payload.sub === 'string' ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -447,7 +550,11 @@ async function answerAuth(route: Route, state: MockState): Promise<void> {
     if (grant === 'refresh_token') {
       state.refreshCalls.push(url.toString());
 
-      await json(route, 200, fakeSession(state));
+      const refreshed = fakeSession(state, state.currentUserId);
+
+      state.currentUserId = state.currentUserId;
+
+      await json(route, 200, refreshed);
 
       return;
     }
@@ -485,12 +592,54 @@ async function answerAuth(route: Route, state: MockState): Promise<void> {
         return;
       }
 
-      await json(route, 200, fakeSession(state));
+      // THE NETWORK IS BROKEN - the exchange never reaches the server (K6)
+      if (state.pkceFailure === 'abort') {
+        await route.abort('failed');
+
+        return;
+      }
+
+      if (state.pkceFailure === 'server') {
+        await json(route, 503, { message: 'the server is busy', code: 'XX000' });
+
+        return;
+      }
+
+      // THE SESSION OF THE OTHER USER (N2b) - the session of the browser is
+      // SHARED by the tabs: the exchange of another tab takes the session of
+      // the user of that link.
+      state.currentUserId = state.pkceUserId;
+
+      await json(route, 200, fakeSession(state, state.pkceUserId));
 
       return;
     }
 
-    await json(route, 200, fakeSession(state));
+    // The sign in with the password - the fake user of the tests.
+    if (state.signInError) {
+      await json(route, 401, {
+        code: 'invalid_credentials',
+        error_code: 'invalid_credentials',
+        message: state.signInError,
+        msg: state.signInError,
+      });
+
+      return;
+    }
+
+    state.currentUserId = USER_ID;
+
+    await json(route, 200, fakeSession(state, USER_ID));
+
+    return;
+  }
+
+  if (path === '/auth/v1/recover') {
+    // The link of the reset of the password - the call is recorded, so that a
+    // test may prove that the link was asked for (N2b).
+    state.recoverCalls.push(url.toString());
+
+    await json(route, 200, {});
 
     return;
   }
@@ -511,7 +660,9 @@ async function answerAuth(route: Route, state: MockState): Promise<void> {
       state.userUpdates += 1;
     }
 
-    await json(route, 200, fakeSession(state).user);
+    // The user of the session that the browser holds - never the user of
+    // another one.
+    await json(route, 200, fakeSession(state, state.currentUserId).user);
 
     return;
   }
@@ -546,6 +697,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       table,
       url: request.url(),
       authorization: request.headers()['authorization'] ?? null,
+      sub: subOf(request.headers()['authorization'] ?? null),
       body,
     });
 
@@ -598,7 +750,11 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
-    await json(route, 200, [{ role: state.role, active: state.active }]);
+    // The row of the caller - the second user of the fake project is
+    // MANAGEMENT, the first one is the role of the state of the test.
+    const role = state.currentUserId === USER_ID_TWO ? ROLE_TWO : state.role;
+
+    await json(route, 200, [{ role, active: state.active }]);
 
     return;
   }
@@ -731,10 +887,21 @@ export function loadRows(page: Page) {
  * may make a session that expires soon, so that the SDK refreshes it by
  * itself (C2).
  *
+ * A write in the SAME tab fires NO event of the storage: the app of that tab
+ * hears nothing of it (N2c).
+ *
  * @param page              the page of the browser
  * @param expiresInSeconds  the life of the session in seconds
+ * @param userId            the id of the user of the session - the fake user
+ *                           of the tests by default
+ * @param email             the e-mail of the user of the session
  */
-export async function writeSession(page: Page, expiresInSeconds: number): Promise<void> {
+export async function writeSession(
+  page: Page,
+  expiresInSeconds: number,
+  userId: string = USER_ID,
+  email: string = USER_ID === userId ? USER_EMAIL : USER_EMAIL_TWO,
+): Promise<void> {
   await page.evaluate(
     ({ seconds, key, userId, email }) => {
       const now = Math.floor(Date.now() / 1000);
@@ -774,8 +941,32 @@ export async function writeSession(page: Page, expiresInSeconds: number): Promis
 
       window.localStorage.setItem(key, JSON.stringify(session));
     },
-    { seconds: expiresInSeconds, key: STORAGE_KEY, userId: USER_ID, email: USER_EMAIL },
+    { seconds: expiresInSeconds, key: STORAGE_KEY, userId, email },
   );
+}
+
+/**
+ * The id of the flow of PKCE that the browser keeps a verifier for.
+ *
+ * The SDK stores the verifier of a flow under the key of the session, the name
+ * of the flow and "-code-verifier" - the name of the flow is a UUID that the
+ * SDK itself made, and the link of the reset carries it as "sb_flow_id".
+ *
+ * @param page the page of the browser
+ * @returns the id of the flow, or null when the browser keeps no verifier
+ */
+export async function flowIdOfVerifier(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const key = Object.keys(window.localStorage).find(
+      (name) => name.includes('-flow-') && name.endsWith('-code-verifier'),
+    );
+
+    if (!key) return null;
+
+    const flow = key.split('-flow-')[1] ?? '';
+
+    return flow.replace('-code-verifier', '') || null;
+  });
 }
 
 /**

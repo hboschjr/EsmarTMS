@@ -44,6 +44,14 @@ import {
 /** The message of a link of the reset that expired or that was used already. */
 const EXPIRED = 'This reset link has expired or was already used. Ask for a new link on the sign-in page.';
 
+/**
+ * The message of a link of the reset that could NOT BE CHECKED - the network
+ * is broken or the server is down.  It is not the message of a link that
+ * expired: the link may be perfectly good.
+ */
+const FAILED =
+  'The reset link could not be checked. Check your connection and open the link again.';
+
 /** The message of a link that was opened in another browser. */
 const FOREIGN =
   'This link was opened in a different browser. It only works in the browser where you asked for the new password - open the link there again, or ask for a new link.';
@@ -226,6 +234,58 @@ test.describe('the link of the reset of the password', () => {
     await expect(page.getByText(EXPIRED, { exact: true })).toBeVisible();
 
     // and there is NO form - a form that can never work
+    await expect(page.locator('#new-password')).toHaveCount(0);
+  });
+
+  test('K6: a reset whose exchange fails on the network says to try again, not expired', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    // THE NETWORK IS BROKEN - the exchange of the code never reaches the
+    // server
+    state.pkceFailure = 'abort';
+
+    await installMock(context, state);
+
+    // the verifier IS there - the link was opened in this browser
+    await putVerifier(context);
+
+    await page.goto(linkOfReset('the-code-of-the-link'));
+
+    // the exchange really was tried
+    await expect.poll(() => state.pkceCalls.length, { timeout: 20_000 }).toBeGreaterThan(0);
+
+    // THE INTERFACE SAYS THAT THE LINK COULD NOT BE CHECKED
+    await expect(page.getByText(FAILED, { exact: true })).toBeVisible();
+
+    // it does NOT say that the link expired - the link may be perfectly good
+    await expect(page.getByText(EXPIRED, { exact: true })).toHaveCount(0);
+
+    // and there is NO form - a form that can never work
+    await expect(page.locator('#new-password')).toHaveCount(0);
+  });
+
+  test('K6b: a reset whose exchange answers 503 says to try again, not expired', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    // THE SERVER IS DOWN - the exchange answers 503
+    state.pkceFailure = 'server';
+
+    await installMock(context, state);
+
+    await putVerifier(context);
+
+    await page.goto(linkOfReset('the-code-of-the-link'));
+
+    await expect.poll(() => state.pkceCalls.length, { timeout: 20_000 }).toBeGreaterThan(0);
+
+    await expect(page.getByText(FAILED, { exact: true })).toBeVisible();
+    await expect(page.getByText(EXPIRED, { exact: true })).toHaveCount(0);
     await expect(page.locator('#new-password')).toHaveCount(0);
   });
 });

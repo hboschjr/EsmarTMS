@@ -165,3 +165,58 @@ describe('the limits of the value of a load', () => {
     expect(formatZar(undefined)).toBe('-');
   });
 });
+
+// ---------------------------------------------------------------------------
+// S-d of the review of Dennis (round 3) - ONLY THE PLAIN DECIMALS.
+//
+// THE BUG
+//   A value that comes as a STRING was read with Number(), and Number() knows
+//   the forms of JavaScript and not the forms of a decimal number: "0x10" is
+//   the sixteen, "0b11" is the three, "1e3" is the thousand, "+5" is the
+//   five, ".5" is the half and "5." is the five.  The interface then showed
+//   money that the database never sent - and a value above 2^53 loses its
+//   precision, and the column numeric(14,2) can never reach it.
+//
+// THE TEST
+//   * only a plain decimal string is a number: the forms of JavaScript are a
+//     dash;
+//   * the zero of the negative zero is a zero: "-0", "-0.00" and the number
+//     -0 are "R 0,00" and never "-R 0,00";
+//   * the plain decimals are untouched.
+//
+// THE SPACE - the space between the "R" and the number is a NO-BREAK SPACE
+// (U+00A0) and the one between the thousands is a NO-BREAK SPACE as well.
+// ---------------------------------------------------------------------------
+
+describe('the plain decimals only', () => {
+  it('is a dash for the forms of JavaScript', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('0x10')).toBe('-');
+    expect(formatZar('0b11')).toBe('-');
+    expect(formatZar('0o7')).toBe('-');
+    expect(formatZar('1e3')).toBe('-');
+    expect(formatZar('1E3')).toBe('-');
+    expect(formatZar('Infinity')).toBe('-');
+    expect(formatZar('+5')).toBe('-');
+    expect(formatZar('.5')).toBe('-');
+    expect(formatZar('5.')).toBe('-');
+    expect(formatZar('1_000')).toBe('-');
+  });
+
+  it('is the zero of the negative zero', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar(-0)).toBe('R\u00A00,00');
+    expect(formatZar('-0')).toBe('R\u00A00,00');
+    expect(formatZar('-0.00')).toBe('R\u00A00,00');
+  });
+
+  it('leaves the plain decimals alone', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('400000')).toBe('R\u00A0400\u00A0000,00');
+    expect(formatZar('1234567.5')).toBe('R\u00A01\u00A0234\u00A0567,50');
+    expect(formatZar('-1500.5')).toBe('-R\u00A01\u00A0500,50');
+  });
+});

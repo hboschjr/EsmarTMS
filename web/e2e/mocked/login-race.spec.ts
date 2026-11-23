@@ -107,3 +107,58 @@ test.describe('the race of the sign in', () => {
     await expect(loadRows(page).first()).toBeVisible();
   });
 });
+
+// ---------------------------------------------------------------------------
+// L2 of the review of Dennis (round 3) - THE PASSWORD OF A REFUSED SIGN IN.
+//
+// THE BUG
+//   The sign in that fails shows the refusal of the server.  The page of the
+//   sign in is painted again - but a page that is ALREADY on the screen is
+//   not painted again when its HTML did not change, and the second refusal
+//   carries the SAME words as the first one: the HTML is the same, the page
+//   stays as it is, and the password of the user stays in the field.
+//
+//   A password that stays in the field is a password that the next person at
+//   this computer sends to the server.
+//
+// THE TEST
+//   The sign in fails twice with the same error - and the field of the
+//   password must be EMPTY after the second refusal.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+test.describe('the password of a refused sign in', () => {
+  test('L2: a second failed sign-in with the same error clears the password field', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    // THE SERVER REFUSES THE SIGN IN
+    state.signInError = 'Invalid login credentials';
+
+    await installMock(context, state);
+
+    await page.goto('/login');
+
+    await page.locator('input[name="email"]').fill(USER_EMAIL);
+    await page.locator('input[name="password"]').fill('the-wrong-password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+
+    await expect(page.getByRole('alert')).toHaveText('Invalid login credentials');
+
+    // THE SAME REFUSAL, THE SECOND TIME - the words are the same, so the
+    // page on the screen is the same.  The user types the password again.
+    await page.locator('input[name="email"]').fill(USER_EMAIL);
+    await page.locator('input[name="password"]').fill('the-wrong-password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+
+    await expect(page.getByRole('alert')).toHaveText('Invalid login credentials');
+
+    // THE PASSWORD MUST BE EMPTY - the refusal of the server stays, the
+    // password does not
+    await expect(page.locator('input[name="password"]')).toHaveValue('');
+  });
+});

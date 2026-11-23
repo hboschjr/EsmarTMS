@@ -1,4 +1,4 @@
--- plan: 98
+-- plan: 107
 -- tests/31_be1.sql
 --
 -- BE-1 - THE FAILING TESTS OF THE OPERATIONAL LOAD FIELDS, OF THE LEG
@@ -18,12 +18,12 @@
 --           policies and the absence of money - 22 assertions;
 --   BE1-2*  the BEHAVIOUR: the normalisation of the text (trimmed, blank is
 --           NULL, a length cap), the two sent timestamps, the driver of a
---           leg and the milestones - 27 assertions;
+--           leg and the milestones - 31 assertions;
 --   BE1-3*  the ACCESS MATRIX: finance, administration, operations,
 --           management, hermes, a user without a row and anon - 14 assertions;
 --   BE1-4*  the LOCKS: the delivered and the cancelled parents, the
 --           milestones that lock with their parent and the management edit
---           with a reason - 21 assertions;
+--           with a reason - 26 assertions;
 --   BE1-5*  the RULES OF THE MILESTONES: the server stamp, the immovable
 --           leg, the audit, the no-delete trigger, the required columns, the
 --           repeats and the cap of the comment - 14 assertions.
@@ -64,6 +64,9 @@
 --   10000000-...-0000000000b6  L-CLEG2  - the open load with a CANCELLED leg
 --   10000000-...-0000000000b7  L-ROLE   - the load of the access matrix
 --   10000000-...-0000000000b8  L-TEXT   - the load of the normalisation
+--   10000000-...-0000000000c3  L-NBSP   - the load of the unicode whitespace
+--   20000000-...-0000000000c3  G-NBSP   - the leg of L-NBSP
+--   50000000-...-0000000000e1  M-NBSP   - the milestone of G-OPEN
 --   20000000-...-0000000000b1  G-OPEN   - the open leg of L-OPEN (tr. A)
 --   20000000-...-0000000000b2  G-DEL    - the delivered leg of L-DEL
 --   20000000-...-0000000000b3  G-CANC   - the cancelled leg of L-CANC
@@ -1579,6 +1582,221 @@ select tap.is_true($sql$
   select true;$sql$,
   'BE1-2l: the address and the comment of a milestone are trimmed on the write');
 
+-- ---------------------------------------------------------------------------
+-- BE1-2m: the UNICODE whitespace at both ends is trimmed on the write
+--
+-- Max's rule is "trimmed" - and private.be1_clean_text() trims the ASCII
+-- whitespace only (btrim(p_text, E' \t\n\r\f\v')).  A no-break space
+-- (U+00A0), an em space (U+2003), a narrow no-break space (U+202F), an
+-- ideographic space (U+3000) and a medium mathematical space (U+205F) are
+-- the whitespace that private.visible_text() already knows - they have to be
+-- trimmed at both ends as well.
+--
+-- The SPACE in the middle of the text stays as it is: only the ends are
+-- trimmed.
+--
+-- The rows of this test are NEW (the load L-NBSP, the leg G-NBSP and the
+-- milestone M-NBSP) and every test of this group builds its OWN rows: a
+-- failing assertion may never take the fixture of the next one with it.
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  begin
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.loads (id, kind, customer_id, load_value_zar,
+                                customer_reference)
+      values ('10000000-0000-4000-8000-0000000000c3', 'LC',
+              'c0000000-0000-4000-8000-000000000001', 1000.00,
+              'ORIGINAL NBSP')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                               delivery_date, loading_address, offloading_address,
+                               driver_id)
+      values ('20000000-0000-4000-8000-0000000000c3', '10000000-0000-4000-8000-0000000000c3', 1,
+              'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+              current_date + 10, 'ORIGINAL NBSP', 'ORIGINAL NBSP',
+              'd0000000-0000-4000-8000-000000000001')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
+      values ('50000000-0000-4000-8000-0000000000e1', '20000000-0000-4000-8000-0000000000b1',
+              'border_post', now(), 'ORIGINAL NBSP')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.loads
+         set customer_reference = E'\u00a0\u2003\u202f REF NBSP \u202f\u2003\u00a0'
+       where id = '10000000-0000-4000-8000-0000000000c3'$q$);
+
+    if not exists (select 1 from public.loads
+                    where id = '10000000-0000-4000-8000-0000000000c3'
+                      and customer_reference = 'REF NBSP') then
+      raise exception 'the unicode whitespace at the ends of the text of the load was not trimmed';
+    end if;
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.legs
+         set loading_address = E'\u00a0\u3000 Load Address NBSP \u3000\u00a0'
+       where id = '20000000-0000-4000-8000-0000000000c3'$q$);
+
+    if not exists (select 1 from public.legs
+                    where id = '20000000-0000-4000-8000-0000000000c3'
+                      and loading_address = 'Load Address NBSP') then
+      raise exception 'the unicode whitespace at the ends of the address was not trimmed';
+    end if;
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.leg_milestones
+         set comment = E'\u00a0\u205f the comment NBSP \u205f\u00a0'
+       where id = '50000000-0000-4000-8000-0000000000e1'$q$);
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000e1'
+                      and comment = 'the comment NBSP') then
+      raise exception 'the unicode whitespace at the ends of the comment was not trimmed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-2m: the unicode whitespace at both ends of a text is trimmed on the write');
+
+-- ---------------------------------------------------------------------------
+-- BE1-2n: a text that holds nothing but UNICODE whitespace is MISSING
+--
+-- A text of no-break spaces only is stored as NULL - never as an empty
+-- string and never as a string of no-break spaces.
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  begin
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.loads (id, kind, customer_id, load_value_zar,
+                                customer_reference)
+      values ('10000000-0000-4000-8000-0000000000c4', 'LC',
+              'c0000000-0000-4000-8000-000000000001', 1000.00,
+              'ORIGINAL NBSP')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
+                               delivery_date, loading_address, offloading_address,
+                               driver_id)
+      values ('20000000-0000-4000-8000-0000000000c4', '10000000-0000-4000-8000-0000000000c4', 1,
+              'b0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000001',
+              current_date + 10, 'ORIGINAL NBSP', 'ORIGINAL NBSP',
+              'd0000000-0000-4000-8000-000000000001')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
+      values ('50000000-0000-4000-8000-0000000000e2', '20000000-0000-4000-8000-0000000000b1',
+              'border_post', now(), 'ORIGINAL NBSP')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.loads set customer_reference = E'\u00a0\u2003\u202f'
+       where id = '10000000-0000-4000-8000-0000000000c4'$q$);
+
+    if not exists (select 1 from public.loads
+                    where id = '10000000-0000-4000-8000-0000000000c4'
+                      and customer_reference is null) then
+      raise exception 'the unicode whitespace only was not stored as NULL';
+    end if;
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.legs set offloading_address = E'\u00a0\u3000'
+       where id = '20000000-0000-4000-8000-0000000000c4'$q$);
+
+    if not exists (select 1 from public.legs
+                    where id = '20000000-0000-4000-8000-0000000000c4'
+                      and offloading_address is null) then
+      raise exception 'the unicode whitespace only was not stored as NULL';
+    end if;
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.leg_milestones set comment = E'\u00a0\u205f'
+       where id = '50000000-0000-4000-8000-0000000000e2'$q$);
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000e2'
+                      and comment is null) then
+      raise exception 'the unicode whitespace only was not stored as NULL';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-2n: a text that holds nothing but unicode whitespace is stored as NULL');
+
+-- ---------------------------------------------------------------------------
+-- BE1-2o: the CAP of 200 characters is counted AFTER the trim
+--
+-- A no-break space at both ends of a text of exactly 200 visible characters
+-- is trimmed and the 200 characters are stored - the cap is a REFUSAL and
+-- not a truncation, so a text of 201 characters is still refused.
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  begin
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.loads (id, kind, customer_id, load_value_zar,
+                                customer_reference)
+      values ('10000000-0000-4000-8000-0000000000c5', 'LC',
+              'c0000000-0000-4000-8000-000000000001', 1000.00,
+              'ORIGINAL NBSP')$q$);
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.loads
+         set customer_reference = E'\u00a0' || repeat('X', 200) || E'\u00a0'
+       where id = '10000000-0000-4000-8000-0000000000c5'$q$);
+
+    if not exists (select 1 from public.loads
+                    where id = '10000000-0000-4000-8000-0000000000c5'
+                      and customer_reference = repeat('X', 200)
+                      and length(customer_reference) = 200) then
+      raise exception 'the 200 characters around the no-break space were not stored';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-2o: the cap of 200 characters is counted after the trim of the unicode whitespace');
+
+-- ---------------------------------------------------------------------------
+-- BE1-2p: 201 characters after the trim are REFUSED and are not stored
+--
+-- The no-break spaces at the ends do not make the text shorter than it is:
+-- the text of 201 visible characters is still longer than the cap.
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  declare
+    v_before text;
+    v_after  text;
+  begin
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      insert into public.loads (id, kind, customer_id, load_value_zar,
+                                customer_reference)
+      values ('10000000-0000-4000-8000-0000000000c6', 'LC',
+              'c0000000-0000-4000-8000-000000000001', 1000.00,
+              'ORIGINAL NBSP')$q$);
+
+    select l.customer_reference into v_before
+      from public.loads l
+     where l.id = '10000000-0000-4000-8000-0000000000c6';
+
+    if v_before is null then
+      raise exception 'the fixture is missing - the load of the test does not exist yet';
+    end if;
+
+    perform tap.p3_run('a0000000-0000-4000-8000-000000000003'::uuid, $q$
+      update public.loads
+         set customer_reference = E'\u00a0' || repeat('Y', 201) || E'\u00a0'
+       where id = '10000000-0000-4000-8000-0000000000c6'$q$);
+
+    select l.customer_reference into v_after
+      from public.loads l
+     where l.id = '10000000-0000-4000-8000-0000000000c6';
+
+    if v_after is distinct from v_before then
+      raise exception 'the 201 characters were stored';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-2p: a text of 201 characters is refused after the trim and is not stored');
+
 -- ===========================================================================
 -- BE1-3: THE ACCESS MATRIX
 -- ===========================================================================
@@ -2895,6 +3113,308 @@ select tap.is_true($sql$
   end $$;
   select true;$sql$,
   'BE1-4i: a delivered leg is never deleted - the rule of the lock is not weakened');
+
+-- ---------------------------------------------------------------------------
+-- BE1-4j: a DECOY leg_id may not edit a milestone of a DELIVERED LOAD
+--
+-- The guard has to judge the parent of the milestone that is being written
+-- and NEVER the parent that the statement names.  A statement that names an
+-- OPEN leg (the DECOY - 20000000-...-0000000000b1, G-OPEN) and that carries
+-- a new comment, a new type and a new instant may not edit a milestone of a
+-- locked parent: the WHOLE stored milestone has to stay as it was.
+--
+-- The milestone of the fixture is M-DEL (50000000-...-0000000000b2) - it
+-- belongs to the leg G-DEL (20000000-...-0000000000b2) and that leg belongs
+-- to the DELIVERED load L-DEL (10000000-...-0000000000b2).
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  declare
+    v_st          text;
+    v_leg_id      uuid;
+    v_type        text;
+    v_occurred_at timestamptz;
+    v_comment     text;
+    v_created_by  uuid;
+    v_created_at  timestamptz;
+  begin
+    select m.leg_id, m.milestone_type, m.occurred_at, m.comment,
+           m.created_by, m.created_at
+      into v_leg_id, v_type, v_occurred_at, v_comment, v_created_by, v_created_at
+      from public.leg_milestones m
+     where m.id = '50000000-0000-4000-8000-0000000000b2';
+
+    if v_leg_id is null then
+      raise exception 'the fixture is missing - the milestone does not exist yet';
+    end if;
+
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
+      update public.leg_milestones
+         set comment = 'EDITED AFTER THE LOCK',
+             milestone_type = 'offloaded',
+             occurred_at = '2020-01-01 00:00:00+00',
+             leg_id = '20000000-0000-4000-8000-0000000000b1'
+       where id = %L$q$, '50000000-0000-4000-8000-0000000000b2'::text));
+    if v_st = 'missing' then
+      raise exception 'the table of the milestones does not exist yet';
+    end if;
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000b2') then
+      raise exception 'the milestone was deleted';
+    end if;
+
+    if exists (select 1
+                 from public.leg_milestones m
+                where m.id = '50000000-0000-4000-8000-0000000000b2'
+                  and (m.leg_id         is distinct from v_leg_id
+                    or m.milestone_type is distinct from v_type
+                    or m.occurred_at    is distinct from v_occurred_at
+                    or m.comment        is distinct from v_comment
+                    or m.created_by     is distinct from v_created_by
+                    or m.created_at     is distinct from v_created_at)) then
+      raise exception 'the milestone of the delivered load was changed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-4j: a decoy leg_id may not edit a milestone of a delivered load');
+
+-- ---------------------------------------------------------------------------
+-- BE1-4j: a DECOY leg_id may not edit a milestone of a CANCELLED LOAD
+--
+-- The milestone is M-CANC (50000000-...-0000000000b3) of the leg G-CANC
+-- (20000000-...-0000000000b3) and that leg belongs to the CANCELLED load
+-- L-CANC (10000000-...-0000000000b3).
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  declare
+    v_st          text;
+    v_leg_id      uuid;
+    v_type        text;
+    v_occurred_at timestamptz;
+    v_comment     text;
+    v_created_by  uuid;
+    v_created_at  timestamptz;
+  begin
+    select m.leg_id, m.milestone_type, m.occurred_at, m.comment,
+           m.created_by, m.created_at
+      into v_leg_id, v_type, v_occurred_at, v_comment, v_created_by, v_created_at
+      from public.leg_milestones m
+     where m.id = '50000000-0000-4000-8000-0000000000b3';
+
+    if v_leg_id is null then
+      raise exception 'the fixture is missing - the milestone does not exist yet';
+    end if;
+
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
+      update public.leg_milestones
+         set comment = 'EDITED AFTER THE LOCK',
+             milestone_type = 'offloaded',
+             occurred_at = '2020-01-01 00:00:00+00',
+             leg_id = '20000000-0000-4000-8000-0000000000b1'
+       where id = %L$q$, '50000000-0000-4000-8000-0000000000b3'::text));
+    if v_st = 'missing' then
+      raise exception 'the table of the milestones does not exist yet';
+    end if;
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000b3') then
+      raise exception 'the milestone was deleted';
+    end if;
+
+    if exists (select 1
+                 from public.leg_milestones m
+                where m.id = '50000000-0000-4000-8000-0000000000b3'
+                  and (m.leg_id         is distinct from v_leg_id
+                    or m.milestone_type is distinct from v_type
+                    or m.occurred_at    is distinct from v_occurred_at
+                    or m.comment        is distinct from v_comment
+                    or m.created_by     is distinct from v_created_by
+                    or m.created_at     is distinct from v_created_at)) then
+      raise exception 'the milestone of the cancelled load was changed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-4j: a decoy leg_id may not edit a milestone of a cancelled load');
+
+-- ---------------------------------------------------------------------------
+-- BE1-4j: a DECOY leg_id may not edit a milestone of a DELIVERED LEG
+--
+-- The milestone is M-DLEG (50000000-...-0000000000b4) of the DELIVERED leg
+-- G-DLEG (20000000-...-0000000000b4).  The load of that leg (L-DLEG) is
+-- still OPEN - the leg alone locks the milestone.
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  declare
+    v_st          text;
+    v_leg_id      uuid;
+    v_type        text;
+    v_occurred_at timestamptz;
+    v_comment     text;
+    v_created_by  uuid;
+    v_created_at  timestamptz;
+  begin
+    select m.leg_id, m.milestone_type, m.occurred_at, m.comment,
+           m.created_by, m.created_at
+      into v_leg_id, v_type, v_occurred_at, v_comment, v_created_by, v_created_at
+      from public.leg_milestones m
+     where m.id = '50000000-0000-4000-8000-0000000000b4';
+
+    if v_leg_id is null then
+      raise exception 'the fixture is missing - the milestone does not exist yet';
+    end if;
+
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
+      update public.leg_milestones
+         set comment = 'EDITED AFTER THE LOCK',
+             milestone_type = 'offloaded',
+             occurred_at = '2020-01-01 00:00:00+00',
+             leg_id = '20000000-0000-4000-8000-0000000000b1'
+       where id = %L$q$, '50000000-0000-4000-8000-0000000000b4'::text));
+    if v_st = 'missing' then
+      raise exception 'the table of the milestones does not exist yet';
+    end if;
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000b4') then
+      raise exception 'the milestone was deleted';
+    end if;
+
+    if exists (select 1
+                 from public.leg_milestones m
+                where m.id = '50000000-0000-4000-8000-0000000000b4'
+                  and (m.leg_id         is distinct from v_leg_id
+                    or m.milestone_type is distinct from v_type
+                    or m.occurred_at    is distinct from v_occurred_at
+                    or m.comment        is distinct from v_comment
+                    or m.created_by     is distinct from v_created_by
+                    or m.created_at     is distinct from v_created_at)) then
+      raise exception 'the milestone of the delivered leg was changed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-4j: a decoy leg_id may not edit a milestone of a delivered leg');
+
+-- ---------------------------------------------------------------------------
+-- BE1-4j: a DECOY leg_id may not edit a milestone of a DELIVERED LEG under a
+-- CANCELLED LOAD
+--
+-- The milestone is M-CLEG (50000000-...-0000000000b5) of the DELIVERED leg
+-- G-CLEG (20000000-...-0000000000b5) and that leg belongs to the CANCELLED
+-- load L-CLEG (10000000-...-0000000000b5).
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  declare
+    v_st          text;
+    v_leg_id      uuid;
+    v_type        text;
+    v_occurred_at timestamptz;
+    v_comment     text;
+    v_created_by  uuid;
+    v_created_at  timestamptz;
+  begin
+    select m.leg_id, m.milestone_type, m.occurred_at, m.comment,
+           m.created_by, m.created_at
+      into v_leg_id, v_type, v_occurred_at, v_comment, v_created_by, v_created_at
+      from public.leg_milestones m
+     where m.id = '50000000-0000-4000-8000-0000000000b5';
+
+    if v_leg_id is null then
+      raise exception 'the fixture is missing - the milestone does not exist yet';
+    end if;
+
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
+      update public.leg_milestones
+         set comment = 'EDITED AFTER THE LOCK',
+             milestone_type = 'offloaded',
+             occurred_at = '2020-01-01 00:00:00+00',
+             leg_id = '20000000-0000-4000-8000-0000000000b1'
+       where id = %L$q$, '50000000-0000-4000-8000-0000000000b5'::text));
+    if v_st = 'missing' then
+      raise exception 'the table of the milestones does not exist yet';
+    end if;
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000b5') then
+      raise exception 'the milestone was deleted';
+    end if;
+
+    if exists (select 1
+                 from public.leg_milestones m
+                where m.id = '50000000-0000-4000-8000-0000000000b5'
+                  and (m.leg_id         is distinct from v_leg_id
+                    or m.milestone_type is distinct from v_type
+                    or m.occurred_at    is distinct from v_occurred_at
+                    or m.comment        is distinct from v_comment
+                    or m.created_by     is distinct from v_created_by
+                    or m.created_at     is distinct from v_created_at)) then
+      raise exception 'the milestone of the delivered leg under the cancelled load was changed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-4j: a decoy leg_id may not edit a milestone of a delivered leg under a cancelled load');
+
+-- ---------------------------------------------------------------------------
+-- BE1-4j: a DECOY leg_id may not edit a milestone of a CANCELLED LEG
+--
+-- The milestone is M-CLEG2 (50000000-...-0000000000b6) of the CANCELLED leg
+-- G-CLEG2 (20000000-...-0000000000b6).  The load of that leg (L-CLEG2) is
+-- still OPEN - the leg alone locks the milestone.
+-- ---------------------------------------------------------------------------
+select tap.is_true($sql$
+  do $$
+  declare
+    v_st          text;
+    v_leg_id      uuid;
+    v_type        text;
+    v_occurred_at timestamptz;
+    v_comment     text;
+    v_created_by  uuid;
+    v_created_at  timestamptz;
+  begin
+    select m.leg_id, m.milestone_type, m.occurred_at, m.comment,
+           m.created_by, m.created_at
+      into v_leg_id, v_type, v_occurred_at, v_comment, v_created_by, v_created_at
+      from public.leg_milestones m
+     where m.id = '50000000-0000-4000-8000-0000000000b6';
+
+    if v_leg_id is null then
+      raise exception 'the fixture is missing - the milestone does not exist yet';
+    end if;
+
+    v_st := tap.be1_write('a0000000-0000-4000-8000-000000000003'::uuid, format($q$
+      update public.leg_milestones
+         set comment = 'EDITED AFTER THE LOCK',
+             milestone_type = 'offloaded',
+             occurred_at = '2020-01-01 00:00:00+00',
+             leg_id = '20000000-0000-4000-8000-0000000000b1'
+       where id = %L$q$, '50000000-0000-4000-8000-0000000000b6'::text));
+    if v_st = 'missing' then
+      raise exception 'the table of the milestones does not exist yet';
+    end if;
+
+    if not exists (select 1 from public.leg_milestones
+                    where id = '50000000-0000-4000-8000-0000000000b6') then
+      raise exception 'the milestone was deleted';
+    end if;
+
+    if exists (select 1
+                 from public.leg_milestones m
+                where m.id = '50000000-0000-4000-8000-0000000000b6'
+                  and (m.leg_id         is distinct from v_leg_id
+                    or m.milestone_type is distinct from v_type
+                    or m.occurred_at    is distinct from v_occurred_at
+                    or m.comment        is distinct from v_comment
+                    or m.created_by     is distinct from v_created_by
+                    or m.created_at     is distinct from v_created_at)) then
+      raise exception 'the milestone of the cancelled leg was changed';
+    end if;
+  end $$;
+  select true;$sql$,
+  'BE1-4j: a decoy leg_id may not edit a milestone of a cancelled leg');
 
 -- ===========================================================================
 -- BE1-5: THE RULES OF THE MILESTONES

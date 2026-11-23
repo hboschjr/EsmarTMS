@@ -194,4 +194,47 @@ $$;
 revoke all on function private.legs_delivered_lock() from public, anon, authenticated;
 
 
+
+-- ===========================================================================
+-- 2 - B3: the nine foreign keys of the schema public have a covering index
+-- ===========================================================================
+--
+-- The advisor reported eight foreign keys without an index and the test of the
+-- catalog (CL3-1i) found a ninth one: transporter_drivers.transporter_id.
+--
+-- A foreign key without an index costs a scan of the WHOLE table for every
+-- delete and every update of the other side of the key - and the leg and the
+-- load are written a lot.
+--
+-- The index is NOT created with CONCURRENTLY: the migration is transactional
+-- and CONCURRENTLY may not run inside a transaction.  Apply the migration in
+-- a quiet window.
+-- ===========================================================================
+create index if not exists compliance_documents_driver_id_idx
+  on public.compliance_documents (driver_id);
+
+create index if not exists compliance_documents_transporter_id_idx
+  on public.compliance_documents (transporter_id);
+
+create index if not exists compliance_documents_vehicle_id_idx
+  on public.compliance_documents (vehicle_id);
+
+create index if not exists customer_contacts_customer_id_idx
+  on public.customer_contacts (customer_id);
+
+create index if not exists git_overrides_leg_id_idx
+  on public.git_overrides (leg_id);
+
+create index if not exists legs_transporter_id_idx
+  on public.legs (transporter_id);
+
+create index if not exists legs_vehicle_id_idx
+  on public.legs (vehicle_id);
+
+create index if not exists loads_related_load_id_idx
+  on public.loads (related_load_id);
+
+create index if not exists transporter_drivers_transporter_id_idx
+  on public.transporter_drivers (transporter_id);
+
 commit;

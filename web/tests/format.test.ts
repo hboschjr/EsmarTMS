@@ -133,6 +133,19 @@ describe('the limits of the value of a load', () => {
     expect(formatZar('0')).toBe('R0.00');
   });
 
+  it('shows the amount of a value whose text carries leading zeroes', async () => {
+    const formatZar = await loadFormatZar();
+
+    // THE LEADING ZEROES ARE NOT PART OF THE AMOUNT: the amount is the
+    // number and not its text - "00012" is twelve rand and never twelve
+    // hundred and twelve.
+    expect(formatZar('00012')).toBe('R12.00');
+
+    // and the zero of the zeros is still the zero
+    expect(formatZar('000')).toBe('R0.00');
+    expect(formatZar('000.00')).toBe('R0.00');
+  });
+
   it('shows a value below zero', async () => {
     const formatZar = await loadFormatZar();
 

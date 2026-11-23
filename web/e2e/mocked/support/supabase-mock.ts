@@ -25,7 +25,12 @@
 //   * POST /auth/v1/token?grant_type=pkce       the exchange of the code of
 //                                               the reset - the fake session
 //                                               or the refusal of the switch
-//                                               pkceError (K1, K3, K5)
+//                                               pkceError (K1, K3, K5) - the
+//                                               BODY of the call is RECORDED,
+//                                               so that a test may prove that
+//                                               the code and the code VERIFIER
+//                                               of the exchange came from this
+//                                               browser (K1)
 //   * PUT  /auth/v1/user                        the new password - the call
 //                                               is RECORDED (K1)
 //   * POST /auth/v1/logout                       the end of the session - the
@@ -79,9 +84,9 @@ export const STORAGE_KEY = 'sb-example-auth-token';
  *
  * The SDK writes the verifier of a flow under the key of the session, the
  * name of the flow and "-code-verifier" - and the verifier of a reset of the
- * password carries "/recovery" behind it, so that the SDK knows that the
- * session is a recovery.  The name of the flow travels in the address of the
- * browser behind "sb_flow_id".
+ * password carries the tell of the recovery behind it (PKCE_STORED_VERIFIER),
+ * so that the SDK knows that the session is a recovery.  The name of the flow
+ * travels in the address of the browser behind "sb_flow_id".
  */
 export const PKCE_FLOW_ID = 'fakeflowid1234';
 
@@ -95,8 +100,27 @@ export const PKCE_VERIFIER_KEY = `${STORAGE_KEY}-flow-${PKCE_FLOW_ID}-code-verif
  */
 export const PKCE_VERIFIER_OLD_KEY = `${STORAGE_KEY}-code-verifier`;
 
-/** The verifier of a reset of the password - the "/recovery" is the tell. */
-export const PKCE_VERIFIER = 'fake-code-verifier-of-the-test/recovery';
+/**
+ * The code VERIFIER of the flow of PKCE - the value that the SDK sends as the
+ * "code_verifier" of the exchange.
+ *
+ * The SDK takes it out of the STORED value: it splits the stored value on "/"
+ * and the part in front of the slash is the code VERIFIER that travels, the
+ * part behind it is the tell of the recovery (PKCE_STORED_VERIFIER).
+ */
+export const PKCE_VERIFIER = 'fake-code-verifier-of-the-test';
+
+/** The tell of a recovery - the SDK knows that the session is a recovery. */
+export const PKCE_RECOVERY_TELL = 'recovery';
+
+/**
+ * What really goes into the storage of the browser: the code VERIFIER and the
+ * tell of the recovery behind a slash.
+ *
+ * The SDK writes it that way when the browser asks for a reset of the
+ * password, and it sends the part in front of the slash for the exchange.
+ */
+export const PKCE_STORED_VERIFIER = `${PKCE_VERIFIER}/${PKCE_RECOVERY_TELL}`;
 
 /** The id of the fake user - a fixed UUID, never a real one. */
 export const USER_ID = 'e2e0000-0000-4000-8000-000000000001';
@@ -151,6 +175,19 @@ export interface PatchCall {
   body: unknown;
 }
 
+/**
+ * The body of the exchange of the code of the reset - the record of it.
+ *
+ * The body of the SDK carries two fields: the code of the link ("auth_code")
+ * and the code VERIFIER that the browser sent ("code_verifier").
+ */
+export interface PkceBody {
+  /** The code of the link that the browser sent - "auth_code". */
+  authCode: string | null;
+  /** The code VERIFIER that the browser sent - "code_verifier". */
+  codeVerifier: string | null;
+}
+
 /** The state of the fake - a test may change it while it runs. */
 export interface MockState {
   /** The role of the ONE row of app_users of the caller. */
@@ -192,6 +229,8 @@ export interface MockState {
   refreshCalls: string[];
   /** The URLs of the calls of the exchange of the code of the reset. */
   pkceCalls: string[];
+  /** The bodies of the calls of the exchange of the code of the reset. */
+  pkceBodies: PkceBody[];
   /** The number of the writes of the new password. */
   userUpdates: number;
   /** The number of the reads of the list of the loads. */
@@ -273,6 +312,7 @@ export function freshState(): MockState {
     patchCalls: [],
     refreshCalls: [],
     pkceCalls: [],
+    pkceBodies: [],
     userUpdates: 0,
     loadReads: 0,
     holdLoads: null,
@@ -415,6 +455,25 @@ async function answerAuth(route: Route, state: MockState): Promise<void> {
     // The exchange of the code of the reset - the flow of PKCE (K1, K3, K5).
     if (grant === 'pkce') {
       state.pkceCalls.push(url.toString());
+
+      // The BODY of the exchange is recorded too: it carries the code of the
+      // link and the code VERIFIER that the browser sent.  A test may then
+      // prove that the verifier really came from THIS browser (K1) - the
+      // storage of the browser is NOT read for that, because the SDK deletes
+      // the verifier as soon as the exchange is answered and a read of it
+      // races the SDK.
+      let body: { auth_code?: unknown; code_verifier?: unknown } = {};
+
+      try {
+        body = JSON.parse(request.postData() ?? '{}') as typeof body;
+      } catch {
+        body = {};
+      }
+
+      state.pkceBodies.push({
+        authCode: typeof body.auth_code === 'string' ? body.auth_code : null,
+        codeVerifier: typeof body.code_verifier === 'string' ? body.code_verifier : null,
+      });
 
       if (state.pkceError) {
         await json(route, 400, {

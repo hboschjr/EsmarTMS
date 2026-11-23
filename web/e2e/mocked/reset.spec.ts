@@ -35,6 +35,7 @@ import {
   freshState,
   installMock,
   PKCE_FLOW_ID,
+  PKCE_STORED_VERIFIER,
   PKCE_VERIFIER,
   PKCE_VERIFIER_KEY,
   PKCE_VERIFIER_OLD_KEY,
@@ -55,6 +56,10 @@ const FLOW_EXPIRED = 'invalid flow state, flow state has expired';
  * - as the browser that asked for the reset has it.  The name of the flow
  * travels in the address of the browser behind "sb_flow_id".
  *
+ * The stored value is the verifier with the tell of the recovery behind a
+ * slash: the SDK splits the stored value and sends the part in front of the
+ * slash as the "code_verifier" of the exchange.
+ *
  * @param context the context of the browser
  */
 async function putVerifier(context: BrowserContext): Promise<void> {
@@ -64,7 +69,11 @@ async function putVerifier(context: BrowserContext): Promise<void> {
       window.localStorage.setItem(key, JSON.stringify(value));
       window.localStorage.setItem(oldKey, JSON.stringify(value));
     },
-    { key: PKCE_VERIFIER_KEY, oldKey: PKCE_VERIFIER_OLD_KEY, value: PKCE_VERIFIER },
+    {
+      key: PKCE_VERIFIER_KEY,
+      oldKey: PKCE_VERIFIER_OLD_KEY,
+      value: PKCE_STORED_VERIFIER,
+    },
   );
 }
 
@@ -92,13 +101,19 @@ test.describe('the link of the reset of the password', () => {
 
     await page.goto(linkOfReset('the-code-of-the-link'));
 
-    // the verifier is really in the storage of the browser
-    expect(await page.evaluate((key) => window.localStorage.getItem(key), PKCE_VERIFIER_KEY)).toBe(
-      JSON.stringify(PKCE_VERIFIER),
-    );
-
     // the code of the link was exchanged for a session
     await expect.poll(() => state.pkceCalls.length, { timeout: 20_000 }).toBeGreaterThan(0);
+
+    // the exchange carried the code of the link AND the code VERIFIER of this
+    // browser.  The proof is the REQUEST itself and not a read of the storage
+    // of the browser: the SDK deletes the verifier as soon as the exchange is
+    // answered, and a read of it races the SDK.
+    await expect.poll(() => state.pkceBodies.length, { timeout: 20_000 }).toBeGreaterThan(0);
+
+    const exchange = state.pkceBodies[0];
+
+    expect(exchange.authCode).toBe('the-code-of-the-link');
+    expect(exchange.codeVerifier).toBe(PKCE_VERIFIER);
 
     // the form of the new password is there
     await expect(page.getByRole('heading', { name: 'Set a new password' })).toBeVisible();

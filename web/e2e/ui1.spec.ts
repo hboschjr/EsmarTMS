@@ -46,8 +46,9 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 //   right after the dialog closed and the PATCH never left the browser.
 //
 // THE ROWS - THE NEWEST OF THEM:
-//   the seed of the browser tests adds a FRESH set of rows every time it is
-//   applied, so the tests take the NEWEST row that carries the notes: the
+//   the seed of the browser tests is IDEMPOTENT: it tops up every scenario to
+//   ONE active row instead of adding a fresh set of rows every time it is
+//   applied.  The tests still take the NEWEST row that carries the notes: the
 //   list of the loads is ordered by the newest first.
 //
 // THE LIST - THE TESTS WAIT FOR IT:
@@ -135,11 +136,11 @@ function rowsWith(page: Page, notes: string) {
  *
  * The list of the loads is ordered by the newest first, so the FIRST row that
  * carries the notes is the newest of them - and the seed of the browser tests
- * adds a fresh set of rows every time it is applied, so the newest row is
- * the open one that the test may close.  When the newest row is already
- * closed (the seed was applied more than once and an earlier run closed it),
- * the newest row that is still open is taken: the test always closes a row
- * that the database may change.
+ * tops up every scenario to ONE active row, so the newest row is the open
+ * one that the test may close.  When the newest row is already closed (an
+ * earlier run closed it and the seed has not run again), the newest row that
+ * is still open is taken: the test always closes a row that the database may
+ * change.
  *
  * @param page  the page of the list
  * @param notes the notes of the load

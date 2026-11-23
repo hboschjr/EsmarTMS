@@ -319,10 +319,6 @@ async function handleClose(
   status: CloseStatus,
   button: HTMLButtonElement,
 ): Promise<void> {
-  // The stamp of the moment: the write takes time and the user may sign out
-  // in the meantime.
-  const stamp: RenderStamp = { count: renderCount };
-
   button.disabled = true;
   errors.delete(id);
 
@@ -337,7 +333,13 @@ async function handleClose(
 
     // The user may have signed out while the write was on its way: then the
     // record is not read again and nothing is painted over the sign in.
-    if (!isCurrent(stamp)) return;
+    //
+    // A RENDER in the meantime is NOT a reason to drop the answer: the
+    // answer of the server belongs to the record and not to the render - a
+    // render that happens on its own (the switch of the tab, the refresh of
+    // the token) may never hide a refusal of the GIT invariant or a load
+    // that was delivered.
+    if (session === null) return;
 
     if (!result.ok && result.message) {
       // The refusal of the server, unchanged, next to the record.

@@ -248,15 +248,21 @@ export const VEHICLE_ONE: MockVehicle = {
 /**
  * A fresh state of the fake.
  *
+ * EVERY TEST GETS ITS OWN ROWS: the constants above are the SHAPE of the
+ * rows, not the rows of this state.  A test that closes a load changes the
+ * row in its own fake - and the next test must not find that load already
+ * delivered, because the fake of a test is fresh and not the state of the
+ * test before it.
+ *
  * @returns the state
  */
 export function freshState(): MockState {
   return {
     role: 'operations',
     active: true,
-    loads: [LOAD_ONE, LOAD_TWO],
-    legs: [LEG_ONE],
-    vehicles: [VEHICLE_ONE],
+    loads: [{ ...LOAD_ONE }, { ...LOAD_TWO }],
+    legs: [{ ...LEG_ONE }],
+    vehicles: [{ ...VEHICLE_ONE }],
     profileStatus: 200,
     patchChangesNoRow: false,
     patchRefusal: null,

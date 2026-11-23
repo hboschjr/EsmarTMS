@@ -19,7 +19,7 @@
 //   the sign in.  The sign out is there to clear an unattended screen.
 // ---------------------------------------------------------------------------
 
-import type { Session } from '@supabase/supabase-js';
+import { isAuthPKCECodeVerifierMissingError, type AuthError, type Session } from '@supabase/supabase-js';
 
 import { fetchLegs, fetchLoad, fetchLoads, fetchProfile, fetchRegistrations } from './api';
 import type { LegRow, LoadRow } from './api';
@@ -35,7 +35,7 @@ import { renderLoads } from './views/loads';
 import { renderLogin } from './views/login';
 import { renderNoAccess } from './views/no-access';
 import { PROFILE_ERROR, renderProfileError } from './views/profile-error';
-import { renderResetPassword } from './views/reset-password';
+import { renderResetPassword, type ResetLinkState } from './views/reset-password';
 
 import './styles.css';
 
@@ -136,6 +136,52 @@ function resetCode(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The state of the link of the reset of the password.
+ *
+ * The page of the new password does not guess why a link does not work: the
+ * exchange of the code of the link is the only thing that knows.
+ *
+ *   'none'          there is no link of the reset in the address
+ *   'ok'            the link was exchanged for the session of the recovery
+ *   'other-browser' the code VERIFIER of the flow of PKCE is not in this
+ *                   browser: the link was opened somewhere else and it can
+ *                   never be exchanged
+ *   'expired'       the exchange failed: the link has expired or it was
+ *                   used already
+ */
+let resetLink: ResetLinkState = 'none';
+
+/**
+ * The state of the link of the reset - read from the result of the exchange
+ * of the code.
+ *
+ * @param error the error of the exchange of the code - null when there was none
+ * @param code  the code of the link - null when the address carries none
+ * @returns the state of the link
+ */
+function resetLinkState(error: AuthError | null, code: string | null): ResetLinkState {
+  if (error) {
+    // The code VERIFIER of the flow of PKCE is not in this browser: the link
+    // was opened in another browser and it can never be exchanged.
+    if (isAuthPKCECodeVerifierMissingError(error)) return 'other-browser';
+
+    // Every other refusal of the exchange - the link has expired, it was
+    // used already, or the server says no.
+    return 'expired';
+  }
+
+  if (code === null) return 'none';
+
+  // The exchange worked: the session of the recovery is here.
+  if (session !== null) return 'ok';
+
+  // There was a code, the SDK exchanged nothing and there is no session:
+  // the code VERIFIER is not in this browser - the link was opened
+  // somewhere else.
+  return 'other-browser';
 }
 
 /**
@@ -490,17 +536,13 @@ async function render(): Promise<void> {
 
   // The page of the new password is shown with a session and without one.
   if (route.name === 'reset-password') {
-    // The link of the reset carries a code, and the code VERIFIER of the
-    // flow of PKCE lives in the browser that asked for the reset.  When the
-    // link is opened in another browser the code may not be exchanged and
-    // there is no session: the user is told so instead of a form that can
-    // never work.
-    const foreign = resetCode() !== null && session === null;
-
+    // The state of the link is read from the exchange of the code: a link
+    // that was opened in another browser and a link that expired are two
+    // different reasons, and a link that does not work shows NO form.
     paint(
       renderResetPassword({
         error: resetError,
-        foreign,
+        link: resetLink,
         onSubmit: (password) => {
           void handleResetPassword(password);
         },
@@ -666,9 +708,23 @@ onRouteChange(() => {
  * Starts the interface.
  */
 async function start(): Promise<void> {
+  // The code of the link of the reset is read BEFORE the SDK looks at the
+  // address of the browser: a link that is exchanged well takes its code
+  // out of the address.
+  const code = resetCode();
+
+  // The SDK looks at the address of the browser and exchanges the code of
+  // the link of the reset for a session.  The result of that exchange is
+  // the ONLY thing that tells the reasons of a link that does not work
+  // apart: the code VERIFIER of the flow of PKCE is not in this browser
+  // (the link was opened elsewhere) or the server refused the code (the
+  // link has expired or it was used already).
+  const { error } = await supabase.auth.initialize();
+
   const { data } = await supabase.auth.getSession();
 
   session = data.session;
+  resetLink = resetLinkState(error, code);
 
   await render();
 }

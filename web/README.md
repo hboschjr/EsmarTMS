@@ -100,6 +100,22 @@ page of the new password says so - it asks for the link to be opened in the
 browser where the reset was asked for, or for a new link - and it never
 shows a form that could not work.
 
+The page of the new password does not **guess** why a link does not work: it
+reads the result of the exchange of the code, and the two reasons are told
+apart.
+
+* The **code verifier is not in this browser** - the link was opened
+  somewhere else: the page asks for the link to be opened in the browser
+  where the reset was asked for, or for a new link.
+* The **exchange failed** - the link has expired or it was used already
+  (the server refuses the code, or the link comes back with an
+  `error_code`): the page says "This reset link has expired or was already
+  used. Ask for a new link on the sign-in page."
+
+With either of the two the page shows **no form** - a form that could never
+work is worse than no form - and it shows no form even when another session
+is signed in on the same browser.
+
 The event `PASSWORD_RECOVERY` of the SDK is handled like every other event
 of the session: the page of the new password is shown with the session of
 the recovery.

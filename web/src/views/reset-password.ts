@@ -9,18 +9,46 @@
 // browser that asked for the reset.  A link that is opened in another
 // browser can therefore never be exchanged: the page says so instead of
 // showing a form that can not work.
+//
+// THE STATE OF THE LINK - the page does not guess why a link does not work:
+// it knows the reason of the exchange of the code.
+//
+//   'none'          there is no link of the reset in the address
+//   'ok'            the link was exchanged for the session of the recovery
+//   'other-browser' the code VERIFIER is not in this browser: the link was
+//                   opened somewhere else and it can never be exchanged
+//   'expired'       the exchange failed: the link has expired or it was
+//                   used already
+//
+// With 'other-browser' and with 'expired' the page shows the reason and NO
+// form - a form that could never work is worse than no form.
 // ---------------------------------------------------------------------------
 
 import { el } from '../dom';
+
+/**
+ * The state of the link of the reset of the password.
+ */
+export type ResetLinkState = 'ok' | 'other-browser' | 'expired' | 'none';
+
+/**
+ * The message of a link that was opened in another browser.
+ */
+export const FOREIGN_MESSAGE =
+  'This link was opened in a different browser. It only works in the browser where you asked for the new password - open the link there again, or ask for a new link.';
+
+/**
+ * The message of a link that expired or that was used already.
+ */
+export const EXPIRED_MESSAGE =
+  'This reset link has expired or was already used. Ask for a new link on the sign-in page.';
 
 /** What the new password needs. */
 export interface ResetPasswordContext {
   /** The refusal of the last attempt. */
   error: string | null;
-  /**
-   * Whether the link was opened in a browser that did not ask for the reset.
-   */
-  foreign: boolean;
+  /** The state of the link of the reset. */
+  link: ResetLinkState;
   onSubmit: (password: string) => void;
   onBack: () => void;
 }
@@ -32,20 +60,19 @@ export interface ResetPasswordContext {
  * @returns the page
  */
 export function renderResetPassword(context: ResetPasswordContext): HTMLElement {
-  if (context.foreign) {
+  if (context.link === 'other-browser' || context.link === 'expired') {
     const back = el('button', { type: 'button', class: 'button' }, 'Back to the sign in');
 
     back.addEventListener('click', () => context.onBack());
+
+    const message =
+      context.link === 'other-browser' ? FOREIGN_MESSAGE : EXPIRED_MESSAGE;
 
     return el(
       'main',
       { class: 'page page-narrow' },
       el('h1', {}, 'Set a new password'),
-      el(
-        'p',
-        { class: 'notice notice-strong' },
-        'This link was opened in a different browser. It only works in the browser where you asked for the new password - open the link there again, or ask for a new link.',
-      ),
+      el('p', { class: 'notice notice-strong' }, message),
       el('div', { class: 'actions' }, back),
     );
   }

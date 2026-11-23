@@ -1,14 +1,14 @@
 # Esmar TMS UI-2 plan — revised
 
-**Status:** plan only; no application code until Phase 2 confirms this revised plan. Synthetic build data only.
+**Status:** plan only; this PR still contains no application code. Synthetic build data only. Phase 2 confirmation is on record in section 6. Coding of UI-2A is in PR #10.
 
 > Revised by Kimi CLI (K3.1 Pro, thinking high; session `session_2c7e9582-49fa-4b0e-91d3-2ea93a56ccfb`, verified in the session log) from a code-only kit of main `2ae051d` plus the shipped UI-1, BE-1/clean-up 2, draft PR #4, the previous PR #9 plan at `ff714b2`, and Herman’s 23 Nov 2026 18:45 SAST answers (card t64s272). Lightly reviewed by Tommy (verbatim answers, typo). **No application code in this PR.**
 
-**Status:** plan only. This replaces plan `ff714b2`; no application code, schema change, deployment or data change until Phase 2 confirms coding.
+**Status:** plan only. This replaces plan `ff714b2`. This PR still has no application code, schema change, deployment or data change. Phase 2 confirmation is on record in section 6; coding of UI-2A is in PR #10.
 
 ## 1. Status and basis
 
-- Herman’s 23 Nov 2026 18:45 SAST OK to start UI-2 is recorded, but coding still waits for Phase 2 confirmation of this revised plan.
+- Herman’s own reply, 23 Nov 2026 18:45 SAST, in Tommy’s DM on card `t64s272`, step 4 (“OK, start UI-2”), is the Phase 2 confirmation. Herman confirmed the same directly to Dennis at 22:09 SAST on 23 Nov 2026.
 - This document is the revised plan on record for `docs/web-ui-2-plan.md` and draft PR #9, satisfying rule 15o.
 - Basis: main `2ae051d8ee4396d77c5415f7f09c9b994e7bf7f8`, shipped UI-1, merged BE-1 and clean-up 2, applicable PR #4 decisions, and Herman’s four answers in section 6.
 - The previous edit-only limitation and its three open questions are replaced by the create, activation and financial-entry scope below.
@@ -205,7 +205,7 @@ Recorded from Herman, **23 Nov 2026, 18:45 SAST, card `t64s272`**:
 1. **YES create draft loads and legs.** The old create question is closed; section 3 includes both.
 2. **YES activation button.** The old activation question is closed; draft activation and exact refusals are included.
 3. **YES leg_financials money entry.** The old financial-entry question is closed; entry, update and lock behaviour follow existing RLS.
-4. **OK start UI-2.** Recorded as approval to proceed in principle. Coding still waits on Phase 2 confirmation of this revised plan.
+4. **OK start UI-2.** This is Herman’s own reply, 23 Nov 2026 18:45 SAST, in Tommy’s DM on card `t64s272`, step 4: “Can Tommy start coding UI-2 with these answers? → OK, start UI-2”. This is the Phase 2 confirmation. Herman confirmed the same directly to Dennis at 22:09 SAST on 23 Nov 2026.
 
 There are no remaining open questions from section 6 of plan `ff714b2`.
 

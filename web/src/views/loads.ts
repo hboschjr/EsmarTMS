@@ -111,7 +111,9 @@ export function renderLoads(context: LoadsContext): HTMLElement {
 
     return el(
       'tr',
-      {},
+      // The id of the record in the markup - two loads with the same text
+      // have the same words, and only the id tells them apart.
+      { 'data-id': load.id },
       el('td', { class: 'cell-notes', 'data-label': 'Notes' }, open, ' ', text(load.notes)),
       el('td', { 'data-label': 'Loadcon' }, text(load.loadcon)),
       el('td', { 'data-label': 'Kind' }, text(load.kind)),

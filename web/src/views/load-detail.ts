@@ -87,7 +87,9 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
 
     return el(
       'tr',
-      {},
+      // The id of the record in the markup - two legs with the same words
+      // have the same text, and only the id tells them apart.
+      { 'data-id': leg.id },
       el('td', { 'data-label': 'Leg' }, text(leg.seq)),
       status,
       el('td', { 'data-label': 'Delivery date' }, text(leg.delivery_date)),

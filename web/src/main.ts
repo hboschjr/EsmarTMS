@@ -232,7 +232,18 @@ function resetLinkState(error: AuthError | null, code: string | null): ResetLink
 function paint(node: HTMLElement): void {
   // The page on the screen and the page that is about to be painted are the
   // SAME page - the user may be typing in it: the page stays as it is.
-  if (app.innerHTML === node.outerHTML) return;
+  //
+  // BUT ONLY WHEN THE USER MAY BE TYPING IN IT.  The words of a user live in
+  // the fields of the DOM and not in its markup, so the form of the sign in,
+  // of the forgotten password and of the new password survives every paint
+  // that shows the same screen.
+  //
+  // Every other page is painted again, ALWAYS.  The rows of the list of the
+  // loads carry no id in their markup: two loads with the same text have the
+  // same HTML, a page that is not painted again keeps the OLD buttons, and
+  // the button of the row then closes a load that is not the load of that
+  // row any more (KM1).
+  if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return;
 
   clear(app);
   app.appendChild(node);

@@ -9,7 +9,10 @@ import { expect, test } from '@playwright/test';
 //   * the body of the INSERT carries ONLY the fields of the client - never
 //     the id, the loadcon, the status, the created_by and the created_at,
 //     which all belong to the server;
-//   * the value of the load is the string that was typed;
+//   * the value of the load is the string that was typed - and a value that
+//     is not a plain decimal is never a value at all;
+//   * the form of a new load carries the two moments of the loadcon, under
+//     the labels of the form of the edit;
 //   * the screen opens the load that the database made.
 //
 // The Supabase of this test is a FAKE - there is no user, no password and no
@@ -227,5 +230,161 @@ test.describe('the create of a load', () => {
 
     await expect(alert).toBeVisible();
     await expect(alert).toHaveText('No change was saved.');
+  });
+
+  test('the form of a new load carries the two moments of the loadcon', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    // THE SAME LABELS AS THE FORM OF THE EDIT - the reader of the screen
+    // learns ONE thing about the loadcon and not two.
+    const toTransporter = form.getByLabel('Loadcon sent to the transporter', { exact: true });
+    const toCustomer = form.getByLabel('Loadcon sent to the customer', { exact: true });
+
+    await expect(toTransporter).toHaveAttribute('type', 'datetime-local');
+    await expect(toCustomer).toHaveAttribute('type', 'datetime-local');
+
+    await expect(toTransporter).toHaveAttribute('name', 'loadcon_sent_to_transporter_at');
+    await expect(toCustomer).toHaveAttribute('name', 'loadcon_sent_to_customer_at');
+  });
+
+  test('the two moments of the loadcon go as the instants that were typed', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    // THE FORM HAS THE TWO MOMENTS - without them there is nothing to fill.
+    await expect(form.locator('input[name="loadcon_sent_to_transporter_at"]')).toHaveCount(1);
+    await expect(form.locator('input[name="loadcon_sent_to_customer_at"]')).toHaveCount(1);
+
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.locator('input[name="loadcon_sent_to_transporter_at"]').fill('2030-01-02T10:30');
+    await form.locator('input[name="loadcon_sent_to_customer_at"]').fill('2030-01-03T11:45');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'loads').length).toBe(1);
+
+    const body = insertCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE SAME CONVERSION AS THE EDIT - the wall clock that was typed goes
+    // as an instant with the offset of the machine.
+    expect(String(body.loadcon_sent_to_transporter_at)).toMatch(
+      /^2030-01-02T10:30:00\.000([+-]\d{2}:\d{2}|Z)$/,
+    );
+    expect(String(body.loadcon_sent_to_customer_at)).toMatch(
+      /^2030-01-03T11:45:00\.000([+-]\d{2}:\d{2}|Z)$/,
+    );
+  });
+
+  test('a moment of the loadcon that was left empty sends nothing', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    // THE FORM HAS THE TWO MOMENTS - and they are empty.
+    await expect(form.locator('input[name="loadcon_sent_to_transporter_at"]')).toHaveCount(1);
+    await expect(form.locator('input[name="loadcon_sent_to_customer_at"]')).toHaveCount(1);
+
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'loads').length).toBe(1);
+
+    const body = insertCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // NOTHING THAT LOOKS LIKE A MOMENT OF THE SERVER - the moment was not
+    // typed, so it is NULL or it is not there at all.
+    expect(body.loadcon_sent_to_transporter_at ?? null).toBeNull();
+    expect(body.loadcon_sent_to_customer_at ?? null).toBeNull();
+  });
+
+  test('a value that is not a plain decimal is never sent as a value', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.locator('input[name="load_value_zar"]').fill('1e3');
+
+    // THE WRITE - it may go out without a value or it may be refused, and
+    // the test does not care which one of the two it is.
+    const answered = page
+      .waitForResponse((response) => response.url().includes('/rest/v1/loads'), { timeout: 5000 })
+      .catch(() => undefined);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await answered;
+
+    // "1e3" IS NOT A DECIMAL - and the number that JavaScript reads in it
+    // (1000) is a value that nobody typed: Postgres would store 1000.00 and
+    // the reader of the screen would see a value of his own making.
+    for (const body of insertCallsOf(state, 'loads').map(
+      (call) => call.body as Record<string, unknown>,
+    )) {
+      expect(String(body.load_value_zar)).not.toBe('1e3');
+      expect(String(body.load_value_zar)).not.toBe('1000');
+      expect(String(body.load_value_zar)).not.toBe('1000.00');
+    }
+  });
+
+  test('a value that is a plain decimal goes as it was typed', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.locator('input[name="load_value_zar"]').fill('1.005');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'loads').length).toBe(1);
+
+    const body = insertCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE RULE MAY NOT BE STRICTER THAN "A PLAIN DECIMAL" - the decimals
+    // that a double would lose are the business of the database.
+    expect(body.load_value_zar).toBe('1.005');
   });
 });

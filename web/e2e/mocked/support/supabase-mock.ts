@@ -387,6 +387,16 @@ export interface MockState {
   holdWrites: Promise<void> | null;
   /** The number of the reads that wait for their release. */
   heldReads: number;
+  /**
+   * The transporter whose pick-list waits for the release of the test - the
+   * answer of the pick-list of a transporter that was left behind may be
+   * LATE, and a late answer must never reach the lists of the form (S2).
+   */
+  holdPickListTransporterId: string | null;
+  /** The gate of the held pick-list - null when none. */
+  holdPickListGate: Promise<void> | null;
+  /** The number of the pick-lists that wait for their release. */
+  heldPickLists: number;
 }
 
 /** The tables whose answer a test may hold. */
@@ -529,7 +539,9 @@ export const LEG_TWO: MockLeg = {
   delivery_date: '2030-01-01',
   vehicle_id: VEHICLE_ONE.id,
   transporter_id: TRANSPORTER_ONE.id,
-  loading_address: 'E2E Test Depot',
+  // THE ADDRESS OF THE LEG IS NOT THE DEPOT OF THE LOAD - the two texts are
+  // different, so a test may name them one by one without a ".first()".
+  loading_address: 'E2E Test Loading Address',
   offloading_address: 'E2E Test Port',
   driver_id: null,
 };
@@ -593,6 +605,9 @@ export function freshState(): MockState {
     holdVehicles: null,
     holdWrites: null,
     heldReads: 0,
+    holdPickListTransporterId: null,
+    holdPickListGate: null,
+    heldPickLists: 0,
   };
 }
 
@@ -646,6 +661,60 @@ export function holdWrites(state: MockState): () => void {
 
     release();
   };
+}
+
+/**
+ * Holds the answer of the pick-list of ONE transporter - the trucks and the
+ * drivers of that transporter wait for the release of the test.
+ *
+ * A test uses it to prove that a LATE answer of the transporter that was left
+ * behind never reaches the lists of the form (S2): the answer of the
+ * transporter that is chosen NOW must be the only one that is in the lists.
+ *
+ * @param state         the state of the fake
+ * @param transporterId the id of the transporter whose answer is held
+ * @returns the function that releases the answer
+ */
+export function holdPickList(state: MockState, transporterId: string): () => void {
+  let release = (): void => {};
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  state.holdPickListTransporterId = transporterId;
+  state.holdPickListGate = gate;
+
+  return () => {
+    state.holdPickListTransporterId = null;
+    state.holdPickListGate = null;
+
+    release();
+  };
+}
+
+/**
+ * Waits for the release of the test when the pick-list of the transporter of
+ * the query is held.
+ *
+ * A query that is NOT filtered on a transporter - the registrations of the
+ * trucks of the legs, for instance - is never held: it is not a pick-list.
+ *
+ * @param state       the state of the fake
+ * @param transporter the id of the transporter of the query - null when the
+ *                    query carries none
+ * @returns nothing
+ */
+async function holdPickListOf(state: MockState, transporter: string | null): Promise<void> {
+  if (transporter === null) return;
+  if (state.holdPickListGate === null) return;
+  if (state.holdPickListTransporterId !== transporter) return;
+
+  const gate = state.holdPickListGate;
+
+  state.heldPickLists += 1;
+
+  await gate;
 }
 
 /**
@@ -1140,6 +1209,9 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     const wanted = idOf(url.searchParams.get('id'));
     const transporter = idOf(url.searchParams.get('transporter_id'));
 
+    // THE ANSWER OF THE PICK-LIST MAY BE LATE - a test holds it (S2).
+    await holdPickListOf(state, transporter);
+
     // the list of the trucks is FILTERED on the transporter - the trucks of
     // another transporter are never in it
     const rows = state.vehicles.filter(
@@ -1155,6 +1227,9 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
   if (table === 'transporter_drivers') {
     const transporter = idOf(url.searchParams.get('transporter_id'));
+
+    // THE ANSWER OF THE PICK-LIST MAY BE LATE - a test holds it (S2).
+    await holdPickListOf(state, transporter);
 
     // the list of the drivers is FILTERED on the transporter - the drivers of
     // another transporter are never in it

@@ -79,3 +79,21 @@ export function addLegButton(page: Page) {
 export function activateButton(page: Page) {
   return page.getByRole('button', { name: /^activate$/i });
 }
+
+/**
+ * The button that opens the form of the fields of BE-1 of the load.
+ *
+ * It is NOT a ".first()" of the buttons that say "Edit": the card of a leg
+ * carries a button of its own that says "Edit" too, and the form of the leg
+ * is not the form of the load.  The button of the load is the one of the card
+ * that carries the heading "The load".
+ *
+ * @param page the page of the browser
+ * @returns the button
+ */
+export function loadEditButton(page: Page) {
+  return page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'The load', exact: true }) })
+    .getByRole('button', { name: /^edit$/i });
+}

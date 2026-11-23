@@ -4,9 +4,11 @@ import { expect, test } from '@playwright/test';
 // THE FIELDS OF BE-1 AND THE TIMELINE OF A LEG - UI-2A.
 //
 // WHAT IS PROVED HERE
-//   * the seven fields of BE-1 are on the screen and everybody reads them;
+//   * the seven fields of BE-1 are on the screen and everybody reads them -
+//     and every one of them is read by its own name;
 //   * only Operations and Management may edit them and only while the load
 //     is open;
+//   * a field that was edited is still there after the load was read again;
 //   * the screen says "Up to 200 characters" and does NOTHING about the text
 //     that is typed - a text of 201 characters goes as it was typed;
 //   * a field that looks like markup is TEXT and never markup;
@@ -30,7 +32,7 @@ import {
   patchCallsOf,
   type MockMilestone,
 } from './support/supabase-mock';
-import { FORM, signIn } from './support/ui2a';
+import { FORM, loadEditButton, signIn } from './support/ui2a';
 
 /** A milestone of the fake - the timeline of the leg of the draft load. */
 const MILESTONE_LATE: MockMilestone = {
@@ -70,12 +72,46 @@ test.describe('the fields of BE-1', () => {
       'E2E Test Depot',
       'E2E Test Controller',
     ]) {
-      // THE WORDS MAY STAND IN MORE THAN ONE PLACE ON THE SCREEN: the
-      // fixture gives the depot of the load and the loading address of its
-      // leg the SAME words ('E2E Test Depot'), and the plan wants both of
-      // them on the screen.  The first of them is the one that is read.
-      await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
+      // THE TEXT IS NAMED EXACTLY AND IT IS READ ONCE - the fixture gives the
+      // depot of the load ('E2E Test Depot') and the loading address of its
+      // leg ('E2E Test Loading Address') DIFFERENT words, so no word of the
+      // screen stands in two places and no ".first()" is needed.
+      await expect(page.getByText(text, { exact: true })).toHaveCount(1);
     }
+
+    // THE DEPOT OF THE LOAD AND THE LOADING ADDRESS OF ITS LEG ARE TWO
+    // DIFFERENT TEXTS - each of them is on the screen once, and each of them
+    // is where it belongs.
+    await expect(page.getByText('E2E Test Depot', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('E2E Test Loading Address', { exact: true })).toHaveCount(1);
+  });
+
+  test('a field of BE-1 that was edited is still there after the load was read again', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-777');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    // THE LOAD IS READ AGAIN - the text that was written must still be there.
+    await page.reload();
+
+    await expect(page.getByText('E2E-REF-777', { exact: true })).toBeVisible();
   });
 
   test('finance reads the fields and may NOT edit them', async ({ context, page }) => {
@@ -114,7 +150,7 @@ test.describe('the fields of BE-1', () => {
 
     await page.goto(`/loads/${LOAD_DRAFT.id}`);
 
-    await page.getByRole('button', { name: /^edit$/i }).first().click();
+    await loadEditButton(page).click();
 
     const form = page.locator(FORM.loadEdit);
 
@@ -164,7 +200,7 @@ test.describe('the fields of BE-1', () => {
 
     await page.goto(`/loads/${LOAD_DRAFT.id}`);
 
-    await page.getByRole('button', { name: /^edit$/i }).first().click();
+    await loadEditButton(page).click();
 
     const form = page.locator(FORM.loadEdit);
 
@@ -181,7 +217,7 @@ test.describe('the fields of BE-1', () => {
 
     await page.goto(`/loads/${LOAD_DRAFT.id}`);
 
-    await page.getByRole('button', { name: /^edit$/i }).first().click();
+    await loadEditButton(page).click();
 
     const form = page.locator(FORM.loadEdit);
     const typed = 'a'.repeat(201);
@@ -207,7 +243,7 @@ test.describe('the fields of BE-1', () => {
 
     await page.goto(`/loads/${LOAD_DRAFT.id}`);
 
-    await page.getByRole('button', { name: /^edit$/i }).first().click();
+    await loadEditButton(page).click();
 
     const form = page.locator(FORM.loadEdit);
 
@@ -253,7 +289,7 @@ test.describe('the fields of BE-1', () => {
 
     await page.goto(`/loads/${LOAD_DRAFT.id}`);
 
-    await page.getByRole('button', { name: /^edit$/i }).first().click();
+    await loadEditButton(page).click();
 
     const form = page.locator(FORM.loadEdit);
 

@@ -10,11 +10,15 @@ import { expect, test } from '@playwright/test';
 //   * the trucks and the drivers of the pick-list are the ones of the
 //     transporter that was chosen - and a transporter that changes clears
 //     the truck and the driver that were chosen before;
+//   * a LATE answer of the transporter that was left behind never reaches the
+//     lists of the form;
 //   * a leg without a transporter has NO driver at all;
 //   * a list that could not be read is an ERROR and never an empty list;
 //   * "No driver" sends a driver of NULL;
 //   * the driver of the leg may be edited while the load AND the leg are
-//     open - and only then.
+//     open - and only then;
+//   * a leg that was added keeps its transporter, its addresses and its
+//     driver after the legs were read again.
 //
 // The Supabase of this test is a FAKE - there is no user, no password and no
 // secret in this file.
@@ -23,7 +27,9 @@ import { expect, test } from '@playwright/test';
 import {
   DRIVER_ONE,
   DRIVER_THREE,
+  DRIVER_TWO,
   freshState,
+  holdPickList,
   installMock,
   insertCallsOf,
   LOAD_DRAFT,
@@ -33,7 +39,7 @@ import {
   VEHICLE_ONE,
   VEHICLE_TWO,
 } from './support/supabase-mock';
-import { addLegButton, FORM, signIn } from './support/ui2a';
+import { addLegButton, FORM, loadEditButton, signIn } from './support/ui2a';
 
 test.describe('the legs of a load', () => {
   test('operations sees the button that adds a leg', async ({ context, page }) => {
@@ -254,6 +260,79 @@ test.describe('the legs of a load', () => {
     await expect(form.locator('select[name="driver_id"] option').filter({ hasText: DRIVER_THREE.full_name ?? '' })).toHaveCount(1);
   });
 
+  test('a late answer of the transporter that was left behind never reaches the lists', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await addLegButton(page).click();
+
+    const form = page.locator(FORM.legAdd);
+
+    // THE FORM IS OPEN - every read of the screen is done, so the answer
+    // that is held below is the answer of the pick-list of the form alone.
+    await expect(form).toBeVisible();
+
+    // THE ANSWER OF THE PICK-LIST OF THE FIRST TRANSPORTER IS LATE.
+    const release = holdPickList(state, TRANSPORTER_ONE.id);
+
+    await form.locator('select[name="transporter_id"]').selectOption(TRANSPORTER_ONE.id);
+
+    // the read of the first transporter is on its way and it waits
+    await expect.poll(() => state.heldPickLists).toBeGreaterThan(0);
+
+    // THE TRANSPORTER CHANGES - the lists are cleared and the transporter
+    // that is chosen now is asked for.
+    await form.locator('select[name="transporter_id"]').selectOption(TRANSPORTER_TWO.id);
+
+    const drivers = form.locator('select[name="driver_id"] option');
+    const vehicles = form.locator('select[name="vehicle_id"] option');
+
+    await expect(drivers.filter({ hasText: DRIVER_THREE.full_name ?? '' })).toHaveCount(1);
+    await expect(vehicles.filter({ hasText: VEHICLE_TWO.registration ?? '' })).toHaveCount(1);
+
+    // THE LATE ANSWER ARRIVES - the trucks and the drivers of the
+    // transporter that was left behind must NOT be appended to the lists.
+    const lateDrivers = page.waitForResponse(
+      (response) =>
+        response.url().includes('/rest/v1/transporter_drivers') &&
+        response.url().includes(TRANSPORTER_ONE.id),
+    );
+    const lateVehicles = page.waitForResponse(
+      (response) =>
+        response.url().includes('/rest/v1/transporter_vehicles') &&
+        response.url().includes(TRANSPORTER_ONE.id),
+    );
+
+    release();
+
+    await Promise.all([lateDrivers, lateVehicles]);
+
+    // THE BROWSER HAS RUN THE HANDLER OF THE LATE ANSWER - the microtasks
+    // of an answer are drained before the next task of the browser, and the
+    // tasks below ARE that next task.
+    await page.evaluate(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    await expect(drivers.filter({ hasText: DRIVER_ONE.full_name ?? '' })).toHaveCount(0);
+    await expect(drivers.filter({ hasText: DRIVER_TWO.full_name ?? '' })).toHaveCount(0);
+    await expect(vehicles.filter({ hasText: VEHICLE_ONE.registration ?? '' })).toHaveCount(0);
+
+    // THE LISTS OF THE TRANSPORTER THAT IS CHOSEN ARE STILL THE ONES
+    await expect(drivers.filter({ hasText: DRIVER_THREE.full_name ?? '' })).toHaveCount(1);
+    await expect(vehicles.filter({ hasText: VEHICLE_TWO.registration ?? '' })).toHaveCount(1);
+  });
+
   test('a leg without a transporter has NO driver at all', async ({ context, page }) => {
     const state = freshState();
 
@@ -338,12 +417,29 @@ test.describe('the legs of a load', () => {
 
     await page.goto(`/loads/${LOAD_DRAFT.id}`);
 
-    await page.getByRole('button', { name: /^edit$/i }).first().click();
+    // THE EDIT OF THE LOAD OPENS THE FORM OF THE LEG AS WELL - the flag of
+    // the screen is one - and the form that is filled below is the form of
+    // the leg, NOT the form of the load.
+    await loadEditButton(page).click();
 
     const form = page.locator(FORM.legEdit);
 
+    // THE ROOT CAUSE (Dennis, 15e, M1): the form of the leg asks
+    // context.drivers.get(leg.transporter_id) - but the map of the drivers is
+    // keyed by the id of the DRIVER (main.ts), so the answer is ALWAYS
+    // nothing and the list of the drivers carries only "No driver".  The
+    // drivers of the transporter of the leg must be in the list.
+    const drivers = form.locator('select[name="driver_id"] option');
+
+    await expect(drivers.filter({ hasText: DRIVER_ONE.full_name ?? '' })).toHaveCount(1);
+    await expect(drivers.filter({ hasText: DRIVER_TWO.full_name ?? '' })).toHaveCount(1);
+
+    // the driver of ANOTHER transporter is never in the list
+    await expect(drivers.filter({ hasText: DRIVER_THREE.full_name ?? '' })).toHaveCount(0);
+
     await form.locator('input[name="loading_address"]').fill('E2E Test Depot 2');
     await form.locator('input[name="offloading_address"]').fill('E2E Test Port 2');
+    await form.locator('select[name="driver_id"]').selectOption({ label: 'E2E Test Driver Two' });
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect.poll(() => patchCallsOf(state, 'legs').length).toBe(1);
@@ -357,6 +453,7 @@ test.describe('the legs of a load', () => {
     ]);
     expect(body.loading_address).toBe('E2E Test Depot 2');
     expect(body.offloading_address).toBe('E2E Test Port 2');
+    expect(body.driver_id).toBe(DRIVER_TWO.id);
   });
 
   test('the leg of a closed load may NOT be edited', async ({ context, page }) => {
@@ -370,5 +467,44 @@ test.describe('the legs of a load', () => {
     await page.goto(`/loads/${state.loads[3].id}`);
 
     await expect(page.locator(FORM.legEdit)).toHaveCount(0);
+  });
+
+  test('a leg that was added keeps its transporter, its addresses and its driver', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await addLegButton(page).click();
+
+    const form = page.locator(FORM.legAdd);
+
+    await form.locator('select[name="transporter_id"]').selectOption(TRANSPORTER_ONE.id);
+    await form.locator('select[name="vehicle_id"]').selectOption(VEHICLE_ONE.id);
+    await form.locator('input[name="delivery_date"]').fill('2030-03-03');
+    await form.locator('input[name="loading_address"]').fill('E2E Test Added Loading Address');
+    await form.locator('input[name="offloading_address"]').fill('E2E Test Added Offloading Address');
+    await form.locator('select[name="driver_id"]').selectOption(DRIVER_ONE.id);
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'legs').length).toBe(1);
+
+    // THE LEGS ARE READ AGAIN - what was written must still be there.
+    await page.reload();
+
+    const leg = page.locator('section.leg-block').filter({
+      hasText: 'E2E Test Added Loading Address',
+    });
+
+    await expect(leg.getByText('E2E Test Added Loading Address', { exact: true })).toBeVisible();
+    await expect(leg.getByText('E2E Test Added Offloading Address', { exact: true })).toBeVisible();
+    await expect(leg.getByText('E2E Test Driver One', { exact: false })).toBeVisible();
   });
 });

@@ -1,4 +1,4 @@
-# plan: 45
+# plan: 47
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -141,6 +141,15 @@ C1_NEG_LEG='20000000-0000-4000-8000-0000000000a8'
 C1_INF_LEG='20000000-0000-4000-8000-0000000000a9'
 C1_CANCELLED_LEG='20000000-0000-4000-8000-0000000000aa'
 
+# The LEGACY MONEY of the CLEAN-UP PR 1 (M-U*): an override that was written
+# BEFORE the rule of the rounding existed - its granted value carries five
+# decimals (1.00499) and its granted cover carries three (2.675).  The
+# columns were plain numeric, so the database kept every decimal.  The
+# migration of the clean-up has to round them - and only the THIRD decimal
+# decides: 1.00499 is 1.00 and 2.675 is 2.68.
+C1_MONEY_LEG='20000000-0000-4000-8000-0000000000ab'
+C1_MONEY_OVERRIDE='20000000-0000-4000-8000-0000000000ac'
+
 # the LAST migration of main (the state that the forced legacy snapshots are
 # forced into) - every migration that comes after it is applied with its
 # OUTPUT captured: the NOTICE of the audit has to name the forced fixtures
@@ -270,7 +279,9 @@ NAMES=(
   'CL7-U2: the NOTICE of the migration names the delivered leg without a delivery date',
   'CL7-U3: the NOTICE of the migration names the delivered leg whose snapshot carries a NaN cover',
   'CL7-U4: the NOTICE of the migration names the delivered leg whose snapshot carries a negative cover',
-  'CL7-U5: the NOTICE of the migration names the delivered leg whose snapshot carries no cover'
+  'CL7-U5: the NOTICE of the migration names the delivered leg whose snapshot carries no cover',
+  'M-U1: the granted value of the legacy override is rounded to 1.00 after the upgrade',
+  'M-U2: the granted cover of the legacy override is rounded to 2.68 after the upgrade'
 )
 
 # the number of the result lines this file prints
@@ -881,11 +892,28 @@ values
   ('${C1_INF_LEG}',       '10000000-0000-4000-8000-0000000000a3', 3, '${TRANSPORTER_ID}',
    '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', null, current_date + 3650),
   ('${C1_CANCELLED_LEG}', '10000000-0000-4000-8000-0000000000a4', 1, '${TRANSPORTER_ID}',
-   '${VEHICLE_ID}', current_date + 10, 'cancelled', 'GIT-UPG-001', 500000.00, current_date - 10)
+   '${VEHICLE_ID}', current_date + 10, 'cancelled', 'GIT-UPG-001', 500000.00, current_date - 10),
+  ('${C1_MONEY_LEG}',     '10000000-0000-4000-8000-0000000000a1', 4, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'planned', 'GIT-UPG-001', 500000.00, current_date + 3650)
 on conflict (id) do nothing;
 
 alter table public.legs enable trigger user;
 alter table public.loads enable trigger user;
+
+-- the LEGACY MONEY (M-U*): an override of a leg that was written BEFORE the
+-- rule of the rounding existed - the granted value carries five decimals and
+-- the granted cover carries three.  The guard of the table is switched off
+-- for that one statement: the granted cover belongs to the server and a
+-- client may never name it.
+alter table public.git_overrides disable trigger git_overrides_trg_granted;
+
+insert into public.git_overrides
+  (id, leg_id, reason, granted_value_zar, granted_cover_limit_zar)
+values ('${C1_MONEY_OVERRIDE}', '${C1_MONEY_LEG}',
+        'A reason long enough for the money fixture of the clean-up', 1.00499, 2.675)
+on conflict (id) do nothing;
+
+alter table public.git_overrides enable trigger git_overrides_trg_granted;
 "
 
 forced_out="$("${PSQL[@]}" -d "$SCRATCH_DB" -c "$forced_legacy_sql" 2>&1)"
@@ -1798,6 +1826,31 @@ c1_check_notice 42 "$C1_NODATE_LEG"    'delivery without a day'
 c1_check_notice 43 "$C1_NAN_LEG"       'NaN cover'
 c1_check_notice 44 "$C1_NEG_LEG"       'negative cover'
 c1_check_notice 45 "$C1_INF_LEG"       'snapshot without a cover'
+
+# ---------------------------------------------------------------------------
+# 46 - 47 - THE LEGACY MONEY (M-U*)
+#
+# The override of the legacy fixture was written with a granted value of
+# 1.00499 and a granted cover of 2.675 - the columns were plain numeric, so
+# the database kept every decimal.  The migration of the clean-up has to round
+# them by the rule of Herman: only the THIRD decimal decides, so 1.00499 is
+# 1.00 and 2.675 is 2.68.
+# ---------------------------------------------------------------------------
+m_u1="$(query "select granted_value_zar::text from public.git_overrides
+                 where id = '${C1_MONEY_OVERRIDE}';")"
+if [ "$m_u1" = "1.00" ]; then
+  result_ok 46
+else
+  result_not_ok 46 "the granted value of the legacy override is '${m_u1:-gone}' and not 1.00"
+fi
+
+m_u2="$(query "select granted_cover_limit_zar::text from public.git_overrides
+                 where id = '${C1_MONEY_OVERRIDE}';")"
+if [ "$m_u2" = "2.68" ]; then
+  result_ok 47
+else
+  result_not_ok 47 "the granted cover of the legacy override is '${m_u2:-gone}' and not 2.68"
+fi
 
 # ---------------------------------------------------------------------------
 # the exit status: 0 only when all the assertions are ok

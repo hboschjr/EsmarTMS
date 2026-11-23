@@ -1,19 +1,32 @@
 import { describe, expect, it } from 'vitest';
 
 // ---------------------------------------------------------------------------
-// The test of S6 of the review of Dennis.
+// THE VALUE OF A LOAD - the money of Herman.
 //
 // The value of a load is money in South Africa.  It is shown as
-// "R 1 234 567,50" and not as the raw number 1234567.5 - the thousands are
-// separated, the decimal comma is used and the cents are always there.
+// "R1 234 567.50" and not as the raw number 1234567.5: the thousands are
+// separated with a NO-BREAK SPACE, the decimal POINT is a full stop and the
+// cents are always there.
 //
-// The module src/format.ts is the PLANNED module of S6: it does not exist
-// yet, and this test is red until it does.  The module is loaded through a
-// name that the compiler cannot follow, so that the failure is a failure of
-// the TEST and not a failure of the whole file.
+// THERE IS NO SPACE AFTER THE "R" - "R400 000.00" and never "R 400 000.00".
 //
-// THE SPACE - the space between the "R" and the number is a NO-BREAK SPACE
-// (U+00A0) and the one between the thousands is a NO-BREAK SPACE as well.
+// THE RULE OF THE AMOUNTS (Herman)
+//   An amount is ROUNDED - never refused - to two decimals, and ONLY THE
+//   THIRD DECIMAL DECIDES.  That rounding happens in the DATABASE and not in
+//   the browser: the column of the amount carries two decimals and the
+//   trigger of the table rounds it.
+//
+//   So a value with MORE than two decimals is NOT a stored amount: the
+//   browser never rounds it and never shows a number that the database did
+//   not send - such a value is a dash.
+//
+// THE MODULE IS DISPLAY ONLY
+//   src/format.ts changes the TEXT of a value and nothing else.  It never
+//   does arithmetic on an amount: no toFixed, no Math.round, no
+//   Intl.NumberFormat - the rule of the rounding lives in one place, the
+//   database (private.round_zar), and the browser only shows what it gets.
+//
+// THE SPACE - the space between the thousands is a NO-BREAK SPACE (U+00A0).
 // ---------------------------------------------------------------------------
 
 /** The planned signature of src/format.ts. */
@@ -27,8 +40,8 @@ type FormatZar = (value: number | string | null | undefined) => string;
  */
 const MODULE_PATH = '/src/format';
 
-/** The money of South Africa - the spaces are NO-BREAK SPACES (U+00A0). */
-const ZAR = 'R\u00A01\u00A0234\u00A0567,50';
+/** The money of South Africa - the space between the thousands is U+00A0. */
+const ZAR = 'R1\u00A0234\u00A0567.50';
 
 /**
  * Loads the planned module of the values.
@@ -83,66 +96,47 @@ describe('the value of a load', () => {
 });
 
 // ---------------------------------------------------------------------------
-// S-d of the review of Dennis (round 2) - THE LIMITS OF THE VALUE.
+// THE LIMITS OF THE VALUE.
 //
-// THE BUG
-//   The value of a load comes from the database as a NUMBER or as a STRING.
-//   A string that carries a comma is NOT a number: "1,234" is a thousand two
-//   hundred and thirty-four in the writing of some people and it is NOT a
-//   number in JavaScript.  The module of S6 cleans the string and reads it -
-//   and the clean of a string with a comma turns "1,234" into the number
-//   1.234, which the interface then shows as "R 1,23": a value that was
-//   never in the database.
-//
-// WHAT THE TEST ASKS
-//   * the limits of the money: a round hundred of thousands, a big value, no
-//     value at all, a half cent that rounds up and a value below zero;
+//   * the round hundreds of thousands, a big value, no value at all;
 //   * a string with a comma is NOT a number: it is a dash, and never a
 //     number that the interface made up;
 //   * nothing at all is a dash: the empty string, the blank string, a word,
 //     the infinities and the values that are not there.
-//
-// THE SPACE - the space between the "R" and the number is a NO-BREAK SPACE
-// (U+00A0) and the one between the thousands is a NO-BREAK SPACE as well.
 // ---------------------------------------------------------------------------
 
 describe('the limits of the value of a load', () => {
   it('shows the round hundreds of thousands', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar(400000)).toBe('R\u00A0400\u00A0000,00');
-    expect(formatZar('400000')).toBe('R\u00A0400\u00A0000,00');
+    expect(formatZar('400000.00')).toBe('R400\u00A0000.00');
+    expect(formatZar(400000)).toBe('R400\u00A0000.00');
+    expect(formatZar('400000')).toBe('R400\u00A0000.00');
   });
 
   it('shows a value with cents', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar('1234567.5')).toBe('R\u00A01\u00A0234\u00A0567,50');
+    expect(formatZar('1234567.5')).toBe('R1\u00A0234\u00A0567.50');
   });
 
   it('shows a big value', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar('999999999999.99')).toBe('R\u00A0999\u00A0999\u00A0999\u00A0999,99');
+    expect(formatZar('999999999999.99')).toBe('R999\u00A0999\u00A0999\u00A0999.99');
   });
 
   it('shows no value at all', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar(0)).toBe('R\u00A00,00');
-    expect(formatZar('0')).toBe('R\u00A00,00');
-  });
-
-  it('rounds a half cent up', async () => {
-    const formatZar = await loadFormatZar();
-
-    expect(formatZar('0.005')).toBe('R\u00A00,01');
+    expect(formatZar(0)).toBe('R0.00');
+    expect(formatZar('0')).toBe('R0.00');
   });
 
   it('shows a value below zero', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar('-1500.5')).toBe('-R\u00A01\u00A0500,50');
+    expect(formatZar('-1500.5')).toBe('-R1\u00A0500.50');
   });
 
   it('is a dash when the string carries a comma - a comma is not a number', async () => {
@@ -167,25 +161,19 @@ describe('the limits of the value of a load', () => {
 });
 
 // ---------------------------------------------------------------------------
-// S-d of the review of Dennis (round 3) - ONLY THE PLAIN DECIMALS.
+// ONLY THE PLAIN DECIMALS.
 //
-// THE BUG
 //   A value that comes as a STRING was read with Number(), and Number() knows
 //   the forms of JavaScript and not the forms of a decimal number: "0x10" is
 //   the sixteen, "0b11" is the three, "1e3" is the thousand, "+5" is the
 //   five, ".5" is the half and "5." is the five.  The interface then showed
-//   money that the database never sent - and a value above 2^53 loses its
-//   precision, and the column numeric(14,2) can never reach it.
+//   money that the database never sent.
 //
-// THE TEST
 //   * only a plain decimal string is a number: the forms of JavaScript are a
 //     dash;
 //   * the zero of the negative zero is a zero: "-0", "-0.00" and the number
-//     -0 are "R 0,00" and never "-R 0,00";
+//     -0 are "R0.00" and never "-R0.00";
 //   * the plain decimals are untouched.
-//
-// THE SPACE - the space between the "R" and the number is a NO-BREAK SPACE
-// (U+00A0) and the one between the thousands is a NO-BREAK SPACE as well.
 // ---------------------------------------------------------------------------
 
 describe('the plain decimals only', () => {
@@ -207,16 +195,51 @@ describe('the plain decimals only', () => {
   it('is the zero of the negative zero', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar(-0)).toBe('R\u00A00,00');
-    expect(formatZar('-0')).toBe('R\u00A00,00');
-    expect(formatZar('-0.00')).toBe('R\u00A00,00');
+    expect(formatZar(-0)).toBe('R0.00');
+    expect(formatZar('-0')).toBe('R0.00');
+    expect(formatZar('-0.00')).toBe('R0.00');
   });
 
   it('leaves the plain decimals alone', async () => {
     const formatZar = await loadFormatZar();
 
-    expect(formatZar('400000')).toBe('R\u00A0400\u00A0000,00');
-    expect(formatZar('1234567.5')).toBe('R\u00A01\u00A0234\u00A0567,50');
-    expect(formatZar('-1500.5')).toBe('-R\u00A01\u00A0500,50');
+    expect(formatZar('400000')).toBe('R400\u00A0000.00');
+    expect(formatZar('1234567.5')).toBe('R1\u00A0234\u00A0567.50');
+    expect(formatZar('-1500.5')).toBe('-R1\u00A0500.50');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE ROUNDING IS THE WORK OF THE DATABASE - never of the browser.
+//
+// Herman's rule: an amount is ROUNDED to two decimals and ONLY THE THIRD
+// DECIMAL DECIDES.  The rounding happens in the database (the function
+// private.round_zar and the trigger of every table of money) and the column
+// of the amount carries two decimals.
+//
+// So a value with MORE than two decimals is NOT a stored amount.  The
+// browser NEVER rounds it - it shows a dash, because a number that the
+// browser made up is worse than no number at all.
+// ---------------------------------------------------------------------------
+
+describe('the rounding is the work of the database', () => {
+  it('never rounds a value with more than two decimals', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('0.005')).toBe('-');
+    expect(formatZar(1.005)).toBe('-');
+    expect(formatZar('2.675')).toBe('-');
+    expect(formatZar('1.00499')).toBe('-');
+    expect(formatZar('400000.125')).toBe('-');
+  });
+
+  it('shows a stored amount with two decimals', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('0.01')).toBe('R0.01');
+    expect(formatZar('0.10')).toBe('R0.10');
+    expect(formatZar('1.05')).toBe('R1.05');
+    expect(formatZar('400000.13')).toBe('R400\u00A0000.13');
+    expect(formatZar('-0.01')).toBe('-R0.01');
   });
 });

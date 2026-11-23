@@ -56,6 +56,16 @@ const FAILED =
 const FOREIGN =
   'This link was opened in a different browser. It only works in the browser where you asked for the new password - open the link there again, or ask for a new link.';
 
+/**
+ * The message of a link that is NOT a link of the flow of PKCE - an IMPLICIT
+ * link with "#access_token" in the address, for instance.  The SDK refuses it
+ * with AuthPKCEGrantCodeExchangeError ("Not a valid PKCE flow url.") and that
+ * error carries the status 500 - so the OLD rule of the retryable errors read
+ * it as a server in trouble and told the user to check the connection.  The
+ * connection is perfect: the LINK is the problem.
+ */
+const INVALID = 'This reset link is invalid or expired. Request a new one.';
+
 /** The refusal of the server of an exchange of a code that is no good. */
 const FLOW_EXPIRED = 'invalid flow state, flow state has expired';
 
@@ -286,6 +296,33 @@ test.describe('the link of the reset of the password', () => {
 
     await expect(page.getByText(FAILED, { exact: true })).toBeVisible();
     await expect(page.getByText(EXPIRED, { exact: true })).toHaveCount(0);
+    await expect(page.locator('#new-password')).toHaveCount(0);
+  });
+
+  test('K7: a link that is not a link of PKCE says the link is invalid', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+    await installMock(context, state);
+
+    // THE LINK IS NOT A LINK OF THE FLOW OF PKCE - it is an IMPLICIT link
+    // with the token in the address.  The SDK refuses it with
+    // AuthPKCEGrantCodeExchangeError ("Not a valid PKCE flow url.") and that
+    // error carries the status 500 and NO code.
+    await page.goto(
+      '/reset-password#access_token=fake-access-token&expires_in=3600&refresh_token=fake-refresh-token&token_type=bearer',
+    );
+
+    // THE INTERFACE SAYS THAT THE LINK IS INVALID - and not that the
+    // connection is broken: the connection is perfect, the LINK is the
+    // problem and it may never be exchanged.
+    await expect(page.getByText(INVALID, { exact: true })).toBeVisible();
+
+    await expect(page.getByText(FAILED, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(EXPIRED, { exact: true })).toHaveCount(0);
+
+    // and there is NO form - a form that can never work
     await expect(page.locator('#new-password')).toHaveCount(0);
   });
 });

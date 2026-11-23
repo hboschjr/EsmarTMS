@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
+import { formatZar } from '../format';
 import type { LegRow, LoadRow } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
 
@@ -64,7 +65,7 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
       el('dt', {}, 'Status'),
       loadStatus,
       el('dt', {}, 'Value (ZAR)'),
-      el('dd', {}, text(context.load.load_value_zar)),
+      el('dd', {}, formatZar(context.load.load_value_zar)),
     ),
     loadActions,
   );

@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
+import { formatZar } from '../format';
 import type { CloseStatus, CloseTable } from '../close';
 import type { LoadRow } from '../api';
 
@@ -115,7 +116,7 @@ export function renderLoads(context: LoadsContext): HTMLElement {
       el('td', {}, text(load.loadcon)),
       el('td', {}, text(load.kind)),
       status,
-      el('td', { class: 'cell-value' }, text(load.load_value_zar)),
+      el('td', { class: 'cell-value' }, formatZar(load.load_value_zar)),
       actions,
     );
   });

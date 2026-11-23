@@ -21,10 +21,10 @@
 //   binary numbers of IEEE 754 and the database counts with the decimals of
 //   numeric.
 //
-// THEREFORE: no toFixed, no toPrecision, no Math.round, no Math.floor, no
-// Math.ceil, no Math.trunc, no parseFloat and no Intl.NumberFormat in this
-// file - and in no other file of web/src.  The test
-// web/tests/no-js-rounding.test.ts watches for them.  The module changes the
+// THEREFORE: this file may not round a number and may not ask the locale of
+// the browser for a number - the test web/tests/no-js-rounding.test.ts
+// watches every file of web/src for the names of the rounding and of the
+// parsing of a number, and there is no allow-list.  The module changes the
 // TEXT of a value and nothing else: it works on the digits of the decimal
 // and it does no arithmetic on an amount.
 //

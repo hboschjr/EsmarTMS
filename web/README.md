@@ -57,6 +57,31 @@ production and of the preview - never secrets.
 
 ---
 
+## The money
+
+The value of a load is **money of South Africa** and it is shown as
+`R400 000.00` - no space after the `R`, a **no-break space** between the
+thousands, a **full stop** as the decimal point and **always two decimals**.
+
+**The interface NEVER rounds an amount.**  The rounding is the work of the
+**database** (the function `private.round_zar` - only the third decimal
+decides) and the interface only shows what the database sends.  A value with
+**more than two decimals** is not a stored amount: the browser shows a
+**dash** and it never makes up a number.
+
+**THE RULE FOR THE FORMS THAT COME** (the interface has no money input yet):
+the amount is sent **as it was typed, as a string** - and the database rounds
+it.  The form may not round, may not use `toFixed`, may not use
+`Intl.NumberFormat` and may not parse the amount into a float: the test
+`web/tests/no-js-rounding.test.ts` watches every file of `web/src` for those
+names and there is **no allow-list**.
+
+The whole rule of the money - the rounding, the conversion of a currency, the
+display and the note of the export of Sage - is in
+[`../docs/money.md`](../docs/money.md).
+
+---
+
 ## Dennis's three rules
 
 1. **The roles choose the screens, RLS guards the data.**  The role is read

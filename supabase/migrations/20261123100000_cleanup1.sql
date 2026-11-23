@@ -305,4 +305,75 @@ create policy approval_requests_select on public.approval_requests for select
          or ((select private.current_app_role()) = 'hermes'
              and requested_by = (select auth.uid())));
 
+
+-- ===========================================================================
+-- 4 - B6: the audit of the delivered legs asks the predicate of the
+--      invariant
+-- ===========================================================================
+--
+-- The audit of the round 7 (20261122101500_pr3_review_r7.sql) asked for the
+-- policy number of the snapshot with the LOCALE-DEPENDENT predicate
+-- `[[:alnum:]]` - so a delivered leg whose snapshot carries a Hangul filler,
+-- a fullwidth digit or a punctuation was NOT reported, although the
+-- invariant of the delivery refuses it.  The audit has to ask the SAME
+-- question as the invariant: private.policy_is_real().
+--
+-- The audit becomes a FUNCTION of the schema private - so that the upgrade of
+-- a project may run it again at any time and not only at the moment of the
+-- migration.  It is SECURITY DEFINER with an empty search path (it reads the
+-- tables of the application) and no application role may execute it.
+--
+-- The NOTICE below repeats the answer of the audit at the moment of the
+-- migration - the same way the round 7 did.
+-- ===========================================================================
+create or replace function private.delivered_legs_git_audit()
+returns table (leg_id uuid)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select l.id
+    from public.legs l
+    join public.loads lo on lo.id = l.load_id
+   where l.status = 'delivered'
+     and (l.vehicle_id is null
+          or not private.policy_is_real(l.git_snapshot_policy_number)
+          or l.git_snapshot_cover_limit_zar is null
+          or l.git_snapshot_expiry is null
+          or lo.load_value_zar is null
+          or (lo.load_value_zar > l.git_snapshot_cover_limit_zar
+              and not private.git_override_covers(l.id, l.vehicle_id,
+                                                 lo.load_value_zar,
+                                                 l.delivery_date)))
+   order by l.id
+$$;
+
+-- the privileges: the audit is private to the server (no application role
+-- may execute it - anon included)
+revoke all on function private.delivered_legs_git_audit() from public, anon, authenticated;
+
+-- the NOTICE of the round 7 - with the audit of today
+do $$
+declare
+  v_count int;
+  v_ids   text;
+begin
+  select count(*) into v_count
+    from private.delivered_legs_git_audit();
+
+  select coalesce(string_agg(x.leg_id::text, ', '), '') into v_ids
+    from (select leg_id
+            from private.delivered_legs_git_audit()
+           limit 50) x;
+
+  if v_count > 0 then
+    raise notice 'cleanup 1: % delivered leg(s) already break the GIT invariant - the first 50 leg ids: %',
+                 v_count, v_ids;
+  else
+    raise notice 'cleanup 1: no delivered leg breaks the GIT invariant';
+  end if;
+end
+$$;
+
 commit;

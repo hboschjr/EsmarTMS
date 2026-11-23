@@ -1,4 +1,4 @@
--- plan: 123
+-- plan: 125
 -- tests/30_money.sql
 --
 -- THE MONEY OF HERMAN (the scope item M of the clean-up PR 1).
@@ -22,9 +22,11 @@
 --          refused and nothing is stored), the three catalog facts of
 --          every column (the plain numeric, the check of two decimals and
 --          the trigger that rounds) and the rule of the no-negatives of
---          every column;
+--          every column - and the gap query has to SEE a column that lost
+--          its rule (M-2-14a);
 --   M-3*   the catalog: NO money-like numeric column of the schema public is
---          left without the check and without the trigger;
+--          left without the check and without the trigger - and the gap
+--          query has to SEE a column that lost its trigger (M-3b);
 --   M-4*   the conversion of a currency in SQL numeric (18.5 * 1.0335);
 --   M-5*   the two columns that are NOT money: the rate of the currency
 --          (leg_financials.usd_zar_rate) and the margin of the view
@@ -336,9 +338,11 @@ $$;
 
 grant execute on all functions in schema tap to anon, authenticated, public;
 
+
 -- ---------------------------------------------------------------------------
 -- THE DESCRIPTORS OF THE MONEY COLUMNS
 --
+
 --   ord      - the number of the column (the name of the assertions);
 --   tbl      - the table of the column;
 --   col      - the column itself;
@@ -508,6 +512,78 @@ on conflict (ord) do update
 grant select, insert, update, delete on tap.m_columns to anon, authenticated, public;
 
 -- ---------------------------------------------------------------------------
+-- THE TWO GAP QUERIES
+--
+--   tap.m_gap()          - the money-like numeric columns of the schema
+--                          public that have NO check of the two decimals AND
+--                          NO trigger of the rounding - the gap of M-3a, as a
+--                          list of "table.column" (empty when there is no
+--                          gap);
+--   tap.m_no_negatives()  - the money columns of the descriptors (the table
+--                          tap.m_columns) whose table carries NO check with a
+--                          ">=" in it - the gap of M-2-14, as a list of
+--                          "table.column" (empty when there is no gap).
+--
+--   The assertions and their DECOYS ask the SAME question through the SAME
+--   function: the decoy drops a trigger or a check of the schema and the
+--   gap query has to report the column that lost it.  A query that only
+--   looks at the table of the column would not report it - and the decoy
+--   would pass.
+-- ---------------------------------------------------------------------------
+create or replace function tap.m_gap() returns text
+language sql
+stable
+as $$
+  select coalesce(string_agg(c.relname || '.' || a.attname, ',' order by c.relname, a.attname), '')
+     from pg_attribute a
+     join pg_class c on c.oid = a.attrelid
+     join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public'
+      and c.relkind in ('r', 'p')
+      and a.attnum > 0
+      and not a.attisdropped
+      and format_type(a.atttypid, a.atttypmod) like 'numeric%'
+      and a.attname ~ '(_zar|_cost|_share|amount|price|value)$'
+      and a.attname <> 'usd_zar_rate'
+      and not exists (
+            select 1 from pg_constraint con
+             where con.conrelid = c.oid
+               and con.conname = c.relname || '_' || a.attname || '_2dp'
+               and con.contype = 'c')
+      and not exists (
+            select 1 from pg_trigger t
+              join pg_proc p on p.oid = t.tgfoid
+             where t.tgrelid = c.oid
+               and not t.tgisinternal
+               and (t.tgtype & 2) = 2
+               and (t.tgtype & 1) = 1
+               and (t.tgtype & 4) = 4
+               and (t.tgtype & 16) = 16
+               and pg_get_functiondef(p.oid) ilike '%round_zar%')
+$$;
+
+grant execute on all functions in schema tap to anon, authenticated, public;
+
+create or replace function tap.m_no_negatives() returns text
+language sql
+stable
+as $$
+  select coalesce(string_agg(m.tbl || '.' || m.col, ',' order by m.ord), '')
+     from tap.m_columns m
+    where not exists (
+            select 1
+              from pg_constraint con
+              join pg_class c on c.oid = con.conrelid
+              join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = 'public'
+               and c.relname = m.tbl
+               and con.contype = 'c'
+               and pg_get_constraintdef(con.oid) ilike '%>= %')
+$$;
+
+grant execute on all functions in schema tap to anon, authenticated, public;
+
+-- ---------------------------------------------------------------------------
 -- M-1 - THE FUNCTION private.round_zar
 -- ---------------------------------------------------------------------------
 
@@ -623,18 +699,35 @@ select tap.m_refused(
 -- cause of the section M-7.
 -- ---------------------------------------------------------------------------
 select tap.ok(
-  (select count(*) = (select count(*) from tap.m_columns)
-     from tap.m_columns m
-    where exists (
-            select 1
-              from pg_constraint con
-              join pg_class c on c.oid = con.conrelid
-              join pg_namespace n on n.oid = c.relnamespace
-             where n.nspname = 'public'
-               and c.relname = m.tbl
-               and con.contype = 'c'
-               and pg_get_constraintdef(con.oid) ilike '%>= %')),
+  tap.m_no_negatives() = '',
   'M-2-14: every money column of the schema public carries a rule of the no-negatives');
+
+-- ---------------------------------------------------------------------------
+-- M-2-14a - THE GAP QUERY HAS TO SEE A COLUMN THAT LOST ITS RULE
+--
+-- THE DECOY
+--   The rule of the no-negatives of the granted value
+--   (git_overrides_granted_value_check) is dropped.  The constraint is a
+--   part of the schema, so the drop is undone by the ROLLBACK TO the
+--   savepoint below - the decoy never outlives its assertion.
+--
+--   The table still carries OTHER rules of the no-negatives - the check of
+--   the reason (length(...) >= 10) and the check of the granted cover
+--   (granted_cover_limit_zar >= 0) - so a query that asks only "does the
+--   TABLE carry a rule of the no-negatives" still says yes and the damage
+--   is invisible.
+--
+-- THE RULE
+--   The rule of the no-negatives of a column is the rule of THAT column and
+--   not the rule of any other column of the table: the gap query has to
+--   report the column that lost its rule.
+-- ---------------------------------------------------------------------------
+savepoint m_2_14a_decoy;
+alter table public.git_overrides drop constraint git_overrides_granted_value_check;
+select tap.ok(
+  tap.m_no_negatives() like '%git_overrides.granted_value_zar%',
+  'M-2-14a: the gap query reports the money column that lost its rule of the no-negatives');
+rollback to savepoint m_2_14a_decoy;
 
 -- ---------------------------------------------------------------------------
 -- M-2 - THE TWO VALUES THAT ARE NOT AMOUNTS: an Infinity and a -Infinity
@@ -941,33 +1034,32 @@ select tap.ok(
 -- is not money and is left out on purpose.
 -- ---------------------------------------------------------------------------
 select tap.ok(
-  (select count(*) = 0
-     from pg_attribute a
-     join pg_class c on c.oid = a.attrelid
-     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public'
-      and c.relkind in ('r', 'p')
-      and a.attnum > 0
-      and not a.attisdropped
-      and format_type(a.atttypid, a.atttypmod) like 'numeric%'
-      and a.attname ~ '(_zar|_cost|_share|amount|price|value)$'
-      and a.attname <> 'usd_zar_rate'
-      and not exists (
-            select 1 from pg_constraint con
-             where con.conrelid = c.oid
-               and con.conname = c.relname || '_' || a.attname || '_2dp'
-               and con.contype = 'c')
-      and not exists (
-            select 1 from pg_trigger t
-              join pg_proc p on p.oid = t.tgfoid
-             where t.tgrelid = c.oid
-               and not t.tgisinternal
-               and (t.tgtype & 2) = 2
-               and (t.tgtype & 1) = 1
-               and (t.tgtype & 4) = 4
-               and (t.tgtype & 16) = 16
-               and pg_get_functiondef(p.oid) ilike '%round_zar%')),
+  tap.m_gap() = '',
   'M-3a: every money-like numeric column of the schema public has its check and its trigger');
+
+-- ---------------------------------------------------------------------------
+-- M-3b - THE GAP QUERY HAS TO SEE A COLUMN THAT LOST ITS TRIGGER
+--
+-- THE DECOY
+--   The trigger of the rounding of the legs (a00_round_money) is switched
+--   off.  The trigger is a part of the schema, so the switch-off is undone
+--   by the ROLLBACK TO the savepoint below - the decoy never outlives its
+--   assertion.
+--
+--   The column of the snapshot of the leg still carries its check of the
+--   two decimals - so a query that asks for "the column has NO check AND NO
+--   trigger" says nothing and the damage is invisible.
+--
+-- THE RULE
+--   A column whose trigger of the rounding is gone IS a gap, even when its
+--   check is still there: the gap query has to report it.
+-- ---------------------------------------------------------------------------
+savepoint m_3b_decoy;
+alter table public.legs disable trigger a00_round_money;
+select tap.ok(
+  tap.m_gap() like '%legs.git_snapshot_cover_limit_zar%',
+  'M-3b: the gap query reports the money-like column that lost its trigger of the rounding');
+rollback to savepoint m_3b_decoy;
 
 -- ---------------------------------------------------------------------------
 -- M-4 - THE CONVERSION OF A CURRENCY HAPPENS IN SQL NUMERIC

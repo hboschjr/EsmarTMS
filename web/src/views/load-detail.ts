@@ -71,12 +71,12 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
   );
 
   const legRows = context.legs.map((leg) => {
-    const status = el('td', { class: 'cell-status' }, text(leg.status));
+    const status = el('td', { class: 'cell-status', 'data-label': 'Status' }, text(leg.status));
     const refusal = context.errors.get(leg.id);
 
     if (refusal) status.appendChild(alertBox(refusal));
 
-    const actions = el('td', { class: 'cell-actions' });
+    const actions = el('td', { class: 'cell-actions', 'data-label': 'Actions' });
 
     if (context.mayClose && isOpen(leg.status)) {
       actions.appendChild(closeButton('Deliver', 'legs', leg.id, 'delivered', context));
@@ -88,10 +88,10 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     return el(
       'tr',
       {},
-      el('td', {}, text(leg.seq)),
+      el('td', { 'data-label': 'Leg' }, text(leg.seq)),
       status,
-      el('td', {}, text(leg.delivery_date)),
-      el('td', {}, text(registration)),
+      el('td', { 'data-label': 'Delivery date' }, text(leg.delivery_date)),
+      el('td', { 'data-label': 'Truck' }, text(registration)),
       actions,
     );
   });

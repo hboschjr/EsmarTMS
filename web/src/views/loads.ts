@@ -97,12 +97,12 @@ export function renderLoads(context: LoadsContext): HTMLElement {
 
     open.addEventListener('click', () => context.onOpen(load.id));
 
-    const status = el('td', { class: 'cell-status' }, text(load.status));
+    const status = el('td', { class: 'cell-status', 'data-label': 'Status' }, text(load.status));
     const refusal = context.errors.get(load.id);
 
     if (refusal) status.appendChild(alertBox(refusal));
 
-    const actions = el('td', { class: 'cell-actions' });
+    const actions = el('td', { class: 'cell-actions', 'data-label': 'Actions' });
 
     if (context.mayClose && isOpen(load.status)) {
       actions.appendChild(closeButton('Deliver', 'loads', load.id, 'delivered', context));
@@ -112,11 +112,11 @@ export function renderLoads(context: LoadsContext): HTMLElement {
     return el(
       'tr',
       {},
-      el('td', { class: 'cell-notes' }, open, ' ', text(load.notes)),
-      el('td', {}, text(load.loadcon)),
-      el('td', {}, text(load.kind)),
+      el('td', { class: 'cell-notes', 'data-label': 'Notes' }, open, ' ', text(load.notes)),
+      el('td', { 'data-label': 'Loadcon' }, text(load.loadcon)),
+      el('td', { 'data-label': 'Kind' }, text(load.kind)),
       status,
-      el('td', { class: 'cell-value' }, formatZar(load.load_value_zar)),
+      el('td', { class: 'cell-value', 'data-label': 'Value (ZAR)' }, formatZar(load.load_value_zar)),
       actions,
     );
   });

@@ -327,4 +327,84 @@ label {
   .facts dt {
     margin-top: 0.5rem;
   }
+
+  /*
+     THE TABLES OF A PHONE - EVERY ROW IS A CARD.
+
+     The table keeps its ELEMENTS: it is still a table, a row is still a row
+     and a cell is still a cell, so that a screen reader reads the table as
+     a table.  The LAYOUT of the narrow screen is a stack: one card per row
+     and the name of the column in front of every cell.  The buttons of the
+     closing are inside the card and they wrap there, so that the Deliver
+     and the Cancel are on the screen of the phone and not in a box that
+     scrolls sideways.
+  */
+  .table-wrap,
+  .card {
+    overflow-x: visible;
+  }
+
+  .table {
+    display: block;
+    min-width: 0;
+  }
+
+  /* the head of the table is for the screen reader - it is not seen */
+  .table thead {
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+  }
+
+  .table tbody tr {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin-bottom: var(--gap);
+    padding: 0.25rem 0.85rem;
+  }
+
+  .table td {
+    border-bottom: 1px solid var(--line);
+    padding: 0.5rem 0;
+  }
+
+  /* the name of the column in front of the cell */
+  .table td::before {
+    color: var(--ink-soft);
+    content: attr(data-label);
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  .table tbody tr td:last-child {
+    border-bottom: none;
+  }
+
+  .cell-value {
+    text-align: left;
+    white-space: normal;
+  }
+
+  .cell-actions {
+    white-space: normal;
+  }
+
+  .cell-actions .button {
+    margin-bottom: 0.5rem;
+    margin-right: 0.5rem;
+  }
 }

@@ -212,8 +212,14 @@ label {
 /*
    The table of the loads has six columns and a width of forty rem: at the
    width of a phone it would push the whole page sideways and the buttons of
-   the closing would be out of reach.  The table therefore scrolls inside its
-   OWN box and the page itself never scrolls sideways.
+   the closing would be out of reach.
+
+   On a WIDE screen the table stays a table and it scrolls inside its OWN
+   box, so that the page itself never scrolls sideways.  On a NARROW screen
+   the rows of the table become CARDS (see the breakpoint below): the table
+   keeps its elements - a row is still a row and a cell is still a cell, so
+   that a screen reader reads the table as a table - and the name of the
+   column stands in front of every cell.
 */
 .table-wrap {
   overflow-x: auto;

@@ -159,14 +159,41 @@ printed, never written to a file and never kept in the traces, the
 screenshots or the logs** - the Playwright configuration turns the trace, the
 screenshot and the video off.
 
-The seed (`web/e2e/seed.sql`) holds the synthetic data of the tests: three
-loads with their legs - one that may be delivered, one that may be cancelled
-and one whose truck is below the cover of the load, so that the refusal of
-the database (`GIT: load value exceeds cover`) can be shown unchanged.
+The seed (`web/e2e/seed.sql`) holds the synthetic data of the tests: **eight
+load scenarios** with their legs.
 
-The seed must be **idempotent**: it has to top up and not double.  The
-script `scripts/test-seed.sh` (from the root of the repository) applies the
-seed of the browser tests three times to a scratch database and says so:
+* `E2E deliver` - an active LC load with one active leg that CAN be
+  delivered (a valid GIT cover above the value of the load);
+* `E2E cancel` - an active LC load with one active leg that CAN be
+  cancelled;
+* `E2E git-block` - an active LC load whose leg CANNOT be delivered: the
+  cover of its truck is below the value of the load, so the GIT invariant
+  refuses the delivery with `GIT: load value exceeds cover`;
+* `E2E leg-deliver` and `E2E leg-cancel` - the LEG of the load may be
+  delivered or cancelled on the page of the detail;
+* `E2E detail-deliver` and `E2E detail-cancel` - the LOAD may be delivered
+  or cancelled from the page of the detail;
+* `E2E mgmt-deliver` - MANAGEMENT delivers the LOAD from the list.
+
+The seed must be **idempotent**: it has to top up and not double.
+
+* the shared rows - the customer, the transporter and the two trucks - are
+  LOOKED UP first and are inserted only when they are missing (the customer
+  by its name and its sage_code, the transporter by its name and its
+  sage_code - the one with the LOWEST id, and the trucks by their
+  registration AND by the transporter of the seed);
+* every scenario inserts its load and its leg only when there is no ACTIVE
+  load with those notes whose legs are all active;
+* the seed never UPDATES and never DELETES a row that is locked (a
+  delivered or a cancelled row): a load that a test closed stays closed and
+  the seed adds a NEW load for the scenario instead of touching the closed
+  one - so the tests find their rows by the notes and take the open one.
+
+There are **two seed-test scenarios**: the seed of a **fresh** database (the
+rows are inserted) and the seed of a **legacy** database (the rows are
+already there - the seed tops them up and changes nothing).  The script
+`scripts/test-seed.sh` (from the root of the repository) applies the seed of
+the browser tests three times to a scratch database and says so:
 
 ```
 scripts/test-seed.sh      # the summary is "SUMMARY: planned=29 passed=29 failed=0"

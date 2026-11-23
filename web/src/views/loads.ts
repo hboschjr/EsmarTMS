@@ -148,9 +148,11 @@ export function renderLoads(context: LoadsContext): HTMLElement {
     'main',
     { class: 'page' },
     el('div', { class: 'page-head' }, el('h1', {}, 'Loads'), el('div', { class: 'actions' }, logOut)),
-    // The table scrolls inside its own box: the page of a phone of 375
-    // pixels does not scroll sideways and the buttons of the closing stay in
-    // reach.
+    // The table scrolls inside its own box on a wide screen - and on a NARROW
+    // screen the rows of the table become CARDS (the style sheet): every row
+    // keeps its elements - it is still a table, a row is still a row and a
+    // cell is still a cell - and the name of the column stands in front of
+    // every cell.  The page itself never scrolls sideways.
     el('div', { class: 'table-wrap' }, table),
   );
 }

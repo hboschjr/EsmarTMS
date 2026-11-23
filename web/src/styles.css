@@ -5,8 +5,12 @@
    and no script of the internet.  The page carries only the files of the
    site itself, so that the policy of the site may stay strict.
 
-   The layout works at the width of a phone: the table of the loads scrolls
-   sideways inside its own box and the fields of a form use the whole width.
+   The layout works at the width of a phone: the table of the loads becomes a
+   stack of cards - one card per row - and the fields of a form use the whole
+   width.  A word that is longer than the card - a note of three hundred
+   characters without a space - is broken inside the cell, so that it never
+   pushes the page sideways and never puts the buttons of the closing out of
+   reach.
    ------------------------------------------------------------------------- */
 
 :root {
@@ -376,7 +380,19 @@ label {
 
   .table td {
     border-bottom: 1px solid var(--line);
+    /*
+       A WORD THAT DOES NOT FIT - the note of a load may be three hundred
+       characters without a space, and such a word never breaks itself: it
+       pushed the card out of the screen and the page sideways with it, and
+       the Deliver and the Cancel were out of reach.
+
+       The cell breaks the word where it has to ("overflow-wrap: anywhere"),
+       and the "word-break" is the safety net of the browsers that do not
+       know it yet.  A word that fits is not broken in the middle.
+    */
+    overflow-wrap: anywhere;
     padding: 0.5rem 0;
+    word-break: break-word;
   }
 
   /* the name of the column in front of the cell */

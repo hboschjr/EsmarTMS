@@ -167,7 +167,7 @@ test.describe('the phone', () => {
   }
 
   for (const width of [375, 320]) {
-    test(`S-c: a note of 300 characters without a space fits a phone of ${width} pixels`, async ({
+    test(`S-d: a note of 300 characters without a space fits a phone of ${width} pixels`, async ({
       context,
     }) => {
       const state = freshState();

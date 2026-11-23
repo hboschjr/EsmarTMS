@@ -1445,18 +1445,29 @@ fi
 #     did not commit - the two sides of the race are never both and never
 #     neither.
 # ---------------------------------------------------------------------------
-BE1_C3_LOAD_ID='10000000-0000-4000-8000-0000000000e1'
-BE1_C3_LEG_ID='20000000-0000-4000-8000-0000000000e1'
-BE1_C3_USER_ID='a0000000-0000-4000-8000-0000000000e1'
-BE1_C3_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000e1'
-BE1_C3_MILE_ID='30000000-0000-4000-8000-0000000000e1'
+# THE FIXTURE IS FRESH ON EVERY RUN
+#
+#   The close of the race CLOSES the load and the leg of the fixture, and a
+#   closed load may not be reopened and may not be deleted (the rule of the
+#   delivered lock) - so the fixture of the race may NOT be re-armed with the
+#   same ids.  The ids of the fixture therefore carry the instant of the run:
+#   every run of this file gets its own load, its own leg, its own user and
+#   its own milestone - and the race of the race is a REAL race on every run
+#   (the counter of the deadlocks of the database has to go up every time).
+# ---------------------------------------------------------------------------
+BE1_C3_TAG="$(date +%s%N | cut -c1-12)"
+BE1_C3_LOAD_ID="10000000-0000-4000-8000-${BE1_C3_TAG}"
+BE1_C3_LEG_ID="20000000-0000-4000-8000-${BE1_C3_TAG}"
+BE1_C3_USER_ID="a0000000-0000-4000-8000-${BE1_C3_TAG}"
+BE1_C3_TRANSPORTER_ID="b0000000-0000-4000-8000-${BE1_C3_TAG}"
+BE1_C3_MILE_ID="30000000-0000-4000-8000-${BE1_C3_TAG}"
 
 # the fixture: an operations user, a transporter, a load and its leg.  The
 # setup runs as postgres (the rules under test are the rules of the
 # concurrency, not the RLS of the setup).
 "${PSQL[@]}" -c "
   insert into auth.users (id, email) values
-    ('${BE1_C3_USER_ID}', 'race-ops-be1-c3@test.local')
+    ('${BE1_C3_USER_ID}', 'race-ops-be1-c3-${BE1_C3_TAG}@test.local')
   on conflict (id) do nothing;
 
   insert into public.app_users (user_id, role, active)

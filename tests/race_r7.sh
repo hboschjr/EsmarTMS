@@ -50,11 +50,11 @@
 # creates no database of its own.  It is NOT part of the fixed plan harness:
 # scripts/test.sh does NOT run this file.
 #
-# THE STATE OF THIS FILE: the assertions below are written against the setup
-# of the fix (the truck of the race carries a cover of 700 000 and the
-# destination truck a cover of 500 000) - the setup of the script is still
-# the old one (500 000 and 500 000), so the assertions that need a cover of
-# 700 000 are RED until the fix changes the setup.
+# THE STATE OF THIS FILE: the truck of a race carries a cover of 700 000 and
+# the truck that receives a swapped leg a cover of 500 000.  The raise of the
+# value to 600 000 therefore PASSES on its own - the cover is above the value
+# - and the outcome of a race is the outcome of the RACE and not the outcome
+# of the setup.
 #
 # Usage:   bash scripts/test.sh          # the suite (this file is not run)
 #          bash tests/race_r7.sh          # the races (after a suite run)
@@ -169,10 +169,11 @@ done
 # (delivered) before the race: the swap of a closed leg is a write of the
 # management.
 #
-# THE COVER: the setup of the fix gives the truck of the race a cover of
-# 700 000 and the destination truck a cover of 500 000.  The setup of THIS
-# file is still the old one (500 000 and 500 000) - the assertions that need
-# the cover of 700 000 are red until the fix changes the setup.
+# THE COVER: the truck of a race carries a cover of 700 000 and the truck
+# that receives a swapped leg a cover of 500 000.  The raise of the value to
+# 600 000 stands on the 700 000 - so a LONE raise passes, and only a race
+# against the cut of the cover or against the swap of the truck can refuse
+# it.
 # ---------------------------------------------------------------------------
 "${PSQL[@]}" -c "
   insert into public.customers (id, name, sage_code, sage_name)
@@ -183,33 +184,31 @@ done
   values ('${TRANSPORTER}', 'Test Transporter Race R7', 'TR-R7-RACE',
           'Test Transporter Race R7', 'draft');
 
-  -- THE COVER: the truck of a race carries a cover of 700 000 (the fix) and
-  -- the truck that receives a swapped leg a cover of 500 000.  The cover of
-  -- the trucks below is still the old one (500 000) - the assertions that
-  -- need a cover of 700 000 are red until the fix changes the setup.
+  -- THE COVER: the truck of a race carries a cover of 700 000 and the truck
+  -- that receives a swapped leg a cover of 500 000.
   insert into public.transporter_vehicles
     (id, transporter_id, registration, git_policy_number, git_insurer,
      git_cover_limit_zar, git_expiry, driver_licence_expiry)
   values ('${VEH_1}', '${TRANSPORTER}', 'RACE-R7-A1', 'GIT-RACE-1', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_1B}', '${TRANSPORTER}', 'RACE-R7-A2', 'GIT-RACE-2', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_2}', '${TRANSPORTER}', 'RACE-R7-A3', 'GIT-RACE-3', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_2B}', '${TRANSPORTER}', 'RACE-R7-A4', 'GIT-RACE-4', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_2D}', '${TRANSPORTER}', 'RACE-R7-A5', 'GIT-RACE-5', 'Test Insurer',
           500000.00, current_date + 3650, current_date + 900),   -- the destination truck
          ('${VEH_2BD}', '${TRANSPORTER}', 'RACE-R7-A6', 'GIT-RACE-6', 'Test Insurer',
           500000.00, current_date + 3650, current_date + 900),   -- the destination truck
          ('${VEH_SA}', '${TRANSPORTER}', 'RACE-R7-B1', 'GIT-RACE-7', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_SB}', '${TRANSPORTER}', 'RACE-R7-B2', 'GIT-RACE-8', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_SC}', '${TRANSPORTER}', 'RACE-R7-B3', 'GIT-RACE-9', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_SS}', '${TRANSPORTER}', 'RACE-R7-B4', 'GIT-RACE-10', 'Test Insurer',
-          500000.00, current_date + 3650, current_date + 900),   -- 700 000 after the fix
+          700000.00, current_date + 3650, current_date + 900),
          ('${VEH_SSD}', '${TRANSPORTER}', 'RACE-R7-B5', 'GIT-RACE-11', 'Test Insurer',
           500000.00, current_date + 3650, current_date + 900);   -- the destination truck
 

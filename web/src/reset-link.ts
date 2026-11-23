@@ -28,8 +28,10 @@
 //   a link of PKCE and it can never be exchanged.
 //
 //   The message of the connection is now ONLY for a real failure of the
-//   network: AuthRetryableFetchError (the fetch failed) or an answer without
-//   a status (0 - the request never reached the server).
+//   network: AuthRetryableFetchError (the fetch failed) or an answer with the
+//   status 0 (the request never reached the server).  An error WITHOUT a
+//   status is a REFUSAL of the exchange: the request reached the server and
+//   the server said no - the link may not be blamed for the network.
 //
 // THIS MODULE IS PURE
 //   The decision is a function of the error of the exchange, of the code of
@@ -155,8 +157,13 @@ export function resetLinkMessage(state: ResetLinkState): string | null {
  *
  * The SDK says so itself when the fetch of the exchange failed:
  * AuthRetryableFetchError is the error of a call that may be tried again.
- * The same is true of an answer without a status (0 - the request never
- * reached the server).
+ * The same is true of an answer with the status 0 - the request never
+ * reached the server.
+ *
+ * An error WITHOUT a status is NOT a broken connection: the request reached
+ * the server and the server refused the link.  The missing status may not be
+ * read as the status 0 of a request that never left - that is the root
+ * cause of the old rule.
  *
  * A link that comes back with an error CODE was REFUSED by the server - the
  * link expired, the link was used already - and the link may not be blamed
@@ -179,10 +186,10 @@ function isRetryableResetError(error: AuthError): boolean {
   // The error of a fetch that failed may be tried again - the SDK says so.
   if (error.name === 'AuthRetryableFetchError') return true;
 
-  // No answer at all (0): the request never reached the server.
-  const status = error.status ?? 0;
-
-  return status === 0;
+  // No answer at all (the status 0): the request never reached the server.
+  // A MISSING status is not the status 0 - it is the refusal of the
+  // exchange: the request reached the server and the server said no.
+  return error.status === 0;
 }
 
 /**

@@ -12,6 +12,8 @@ import { expect, test } from '@playwright/test';
 //   * the value of the load is the string that was typed - and a value that
 //     is not a plain decimal is REFUSED with a message and never written as
 //     nothing;
+//   * the values that were typed STAY in the form after a refusal - a refusal
+//     of the value and a refusal of the server alike (Dennis S9);
 //   * the form of a new load carries the two moments of the loadcon, under
 //     the labels of the form of the edit;
 //   * the screen opens the load that the database made.
@@ -348,9 +350,10 @@ test.describe('the create of a load', () => {
   //   of the value on the page of the load afterwards - the detail only shows
   //   it - so a value that is lost is a value that is GONE.
   //
-  // These tests are written for the fix and NOT for the code of today: today
-  // the screen writes a load with load_value_zar = null, opens it and says
-  // nothing at all.
+  // These tests are written for the fix of the REDRAW and NOT for the code of
+  // today: today the screen says the refusal in front of the reader and
+  // NOTHING is written - but the form of the new load is built again with
+  // empty fields, so the values that were typed are LOST (Dennis S9).
   for (const typed of ['R400 000.00', '1,000.50', '1e3']) {
     test(`the value "${typed}" is refused, NOTHING is written and the form stays`, async ({
       context,
@@ -390,6 +393,107 @@ test.describe('the create of a load', () => {
       await expect(page.locator(FORM.loadCreate)).toBeVisible();
     });
   }
+
+  // THE VALUES THAT WERE TYPED STAY IN THE FORM - DENNIS S9.
+  //
+  // A refusal that throws the work of the reader away costs the reader
+  // everything: the form of the new load is built again with empty fields
+  // and the kind, the notes, the reference, the depot and the value that
+  // were typed are GONE - and the reader has to type all of it a second
+  // time.  A refusal of the value and a refusal of the server are refusals
+  // of the same kind: neither of them may throw the work away.
+  test('the values that were typed stay in the form after the refusal of the value', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    await form.locator('select[name="kind"]').selectOption('ML');
+    await form.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+    await form.locator('input[name="notes"]').fill('E2E test typed load');
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-778');
+    await form.locator('input[name="depot"]').fill('E2E Test Depot of the reader');
+    await form.locator('input[name="load_value_zar"]').fill('1e3');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL IS VISIBLE
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
+
+    // NOTHING WAS WRITTEN
+    expect(insertCallsOf(state, 'loads').length).toBe(0);
+
+    // THE SCREEN IS STILL THE FORM OF THE NEW LOAD
+    await expect(page).toHaveURL(/\/loads$/);
+    await expect(page.locator(FORM.loadCreate)).toBeVisible();
+
+    // AND THE VALUES THAT WERE TYPED ARE STILL THERE
+    await expect(form.locator('select[name="kind"]')).toHaveValue('ML');
+    await expect(form.locator('input[name="notes"]')).toHaveValue('E2E test typed load');
+    await expect(form.locator('input[name="customer_reference"]')).toHaveValue('E2E-REF-778');
+    await expect(form.locator('input[name="depot"]')).toHaveValue('E2E Test Depot of the reader');
+
+    // THE VALUE THAT WAS REFUSED IS STILL IN THE INPUT - the reader may
+    // change it and save the load again.
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('1e3');
+  });
+
+  test('the values that were typed stay in the form after a refusal of the server', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+    state.postRefusal = 'refused: the value of the load is not a number';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+    await form.locator('input[name="notes"]').fill('E2E test refused by the server');
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-779');
+    await form.locator('input[name="depot"]').fill('E2E Test Depot of the server');
+    await form.locator('input[name="load_value_zar"]').fill('50000.00');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL OF THE SERVER IS SHOWN UNCHANGED
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('refused: the value of the load is not a number');
+
+    // THE WRITE WENT OUT AND THE SERVER REFUSED IT - no load was made and the
+    // screen did not open one.
+    expect(insertCallsOf(state, 'loads').length).toBe(1);
+
+    // THE SCREEN IS STILL THE FORM OF THE NEW LOAD
+    await expect(page).toHaveURL(/\/loads$/);
+    await expect(page.locator(FORM.loadCreate)).toBeVisible();
+
+    // AND THE VALUES THAT WERE TYPED ARE STILL THERE
+    await expect(form.locator('select[name="kind"]')).toHaveValue('LC');
+    await expect(form.locator('input[name="notes"]')).toHaveValue('E2E test refused by the server');
+    await expect(form.locator('input[name="customer_reference"]')).toHaveValue('E2E-REF-779');
+    await expect(form.locator('input[name="depot"]')).toHaveValue('E2E Test Depot of the server');
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+  });
 
   test('a value that is a plain decimal goes as it was typed', async ({ context, page }) => {
     const state = freshState();

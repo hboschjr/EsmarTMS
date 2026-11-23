@@ -8,6 +8,8 @@ import { expect, test } from '@playwright/test';
 //     and every one of them is read by its own name;
 //   * only Operations and Management may edit them and only while the load
 //     is open;
+//   * the value of a load may be set LATER - through the form of the edit,
+//     with the same rule as the create;
 //   * a field that was edited is still there after the load was read again;
 //   * the screen says "Up to 200 characters" and does NOTHING about the text
 //     that is typed - a text of 201 characters goes as it was typed;
@@ -28,6 +30,7 @@ import {
   installMock,
   LEG_TWO,
   LOAD_DRAFT,
+  LOAD_ONE,
   MILESTONE_ONE,
   patchCallsOf,
   type MockMilestone,
@@ -170,18 +173,25 @@ test.describe('the fields of BE-1', () => {
 
     const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
 
-    // ONLY the seven columns of BE-1
+    // ONLY the seven columns of BE-1 AND THE VALUE OF THE LOAD - the value
+    // goes with the fields, so that the edit of another field may never
+    // lose the value of the load.
     expect(Object.keys(body).sort()).toEqual([
       'commercial_requirements',
       'controller',
       'customer_reference',
       'customer_request_details',
       'depot',
+      'load_value_zar',
       'loadcon_sent_to_customer_at',
       'loadcon_sent_to_transporter_at',
     ]);
 
     expect(body.customer_reference).toBe('E2E-REF-002');
+
+    // THE VALUE OF THE LOAD GOES AS THE PLAIN DECIMAL OF THE LOAD - it is
+    // not the money of South Africa ('R50 000.00') and it is not a number.
+    expect(body.load_value_zar).toBe('50000.00');
   });
 
   test('a closed load has NO form of the fields', async ({ context, page }) => {
@@ -309,6 +319,306 @@ test.describe('the fields of BE-1', () => {
 
     expect(body.loadcon_sent_to_transporter_at).toBeNull();
   });
+});
+
+// ---------------------------------------------------------------------------
+// THE VALUE OF THE LOAD IN THE FORM OF THE EDIT.
+//
+// A load may be given its value LATER: the form of the edit of a draft load
+// and of an open load carries the field of the value, and what is typed there
+// goes with the SAME rule as the create - a blank goes as NULL, a plain
+// decimal goes as the STRING that was typed and a text that is NOT a plain
+// decimal is refused in front of the reader and NOTHING is written.
+//
+// WHAT IS PROVED HERE
+//   * Operations and Management see the field of the value on the form of the
+//     edit of a draft load and of an open load;
+//   * Finance and Administration still see NO form of the edit - and a closed
+//     load still has NO form of the edit and NO field of the value;
+//   * a value that is a plain decimal goes as the STRING that was typed - the
+//     decimals that a double would lose are kept;
+//   * a blank goes as NULL;
+//   * a text that is not a plain decimal is REFUSED: nothing is written, the
+//     screen stays on the load, the form stays open and the values that were
+//     typed stay in the form.
+//
+// WHAT THE FAKE PROVES AND WHAT IT DOES NOT
+//   The fake keeps the fields it was sent, and it is the fake that is read
+//   again here.  The fake still accepts writes that the database would refuse
+//   - the GIT invariants and the RLS of the tables are not here - so these
+//   tests prove the state of the FAKE and nothing more: they do not prove the
+//   refusals of the GIT and of the RLS of the database.
+// ---------------------------------------------------------------------------
+
+test.describe('the value of the load in the form of the edit', () => {
+  test('operations sees the field of the value on the form of the edit of a draft load', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+    const value = form.getByLabel('Load value (ZAR)', { exact: true });
+
+    await expect(value).toBeVisible();
+    await expect(value).toHaveAttribute('name', 'load_value_zar');
+
+    // THE FIELD CARRIES THE PLAIN DECIMAL OF THE LOAD - not the money of
+    // South Africa ('R50 000.00'): the field is a decimal that may be
+    // changed and a text of money is not a decimal.
+    await expect(value).toHaveValue('50000.00');
+  });
+
+  test('management sees the field of the value on the form of the edit of a draft load', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await expect(form.getByLabel('Load value (ZAR)', { exact: true })).toBeVisible();
+  });
+
+  test('operations sees the field of the value on the form of the edit of an OPEN load', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_ONE.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+    const value = form.getByLabel('Load value (ZAR)', { exact: true });
+
+    await expect(value).toBeVisible();
+    await expect(value).toHaveValue('1234567.5');
+  });
+
+  test('finance has NO form of the edit of an open load', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'finance';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_ONE.id}`);
+
+    await expect(page.locator(FORM.loadEdit)).toHaveCount(0);
+  });
+
+  test('administration has NO form of the edit of an open load', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_ONE.id}`);
+
+    await expect(page.locator(FORM.loadEdit)).toHaveCount(0);
+  });
+
+  test('a closed load has NO form of the edit and NO field of the value', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${state.loads[3].id}`);
+
+    await expect(page.locator(FORM.loadEdit)).toHaveCount(0);
+    await expect(page.getByLabel('Load value (ZAR)', { exact: true })).toHaveCount(0);
+  });
+
+  test('the value of a draft load that has NO value may be set later', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    // THE DRAFT LOAD OF THIS TEST HAS NO VALUE - the row of THIS state is
+    // changed and the constant LOAD_DRAFT is NOT: the next test must find the
+    // load of the fake as it was.
+    state.loads = state.loads.map((load) =>
+      load.id === LOAD_DRAFT.id ? { ...load, load_value_zar: null } : load,
+    );
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await form.locator('input[name="load_value_zar"]').fill('50000.00');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE STRING THAT WAS TYPED - never a number and never rounded.
+    expect(typeof body.load_value_zar).toBe('string');
+    expect(body.load_value_zar).toBe('50000.00');
+
+    // THE VALUE IS THERE AFTER THE LOAD WAS READ AGAIN - the money of South
+    // Africa with the space of the thousands (the space may be an ordinary
+    // one and it may be a space that does not break).
+    await page.reload();
+
+    await expect(page.getByText(/^R50[\s\u00A0]000\.00$/)).toBeVisible();
+  });
+
+  test('the value that a double would lose goes as it was typed', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    state.loads = state.loads.map((load) =>
+      load.id === LOAD_DRAFT.id ? { ...load, load_value_zar: null } : load,
+    );
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await form.locator('input[name="load_value_zar"]').fill('1.005');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE DECIMALS THAT A DOUBLE WOULD LOSE ARE THE BUSINESS OF THE DATABASE
+    expect(body.load_value_zar).toBe('1.005');
+
+    // THE FAKE KEEPS WHAT WAS WRITTEN - and the screen shows a dash for a
+    // value with more than two decimals, because the money of the screen is
+    // the work of the format and the amount is rounded by the database.
+    await page.reload();
+
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('1.005');
+  });
+
+  test('a blank on the form of the edit sends NULL', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    // THE LOAD HAS A VALUE - the field is cleared and the value goes as NULL.
+    await form.locator('input[name="load_value_zar"]').fill('');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    expect(body.load_value_zar).toBeNull();
+  });
+
+  for (const typed of ['1e3', 'R400 000.00']) {
+    test(`the value "${typed}" is refused on the form of the edit and NOTHING is written`, async ({
+      context,
+      page,
+    }) => {
+      const state = freshState();
+
+      state.role = 'operations';
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+      await loadEditButton(page).click();
+
+      const form = page.locator(FORM.loadEdit);
+
+      await form.locator('input[name="customer_reference"]').fill('E2E-REF-777');
+      await form.locator('input[name="depot"]').fill('E2E Test Depot of the refusal');
+      await form.locator('input[name="load_value_zar"]').fill(typed);
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE SCREEN SAYS WHAT IS WRONG WITH THE VALUE - the same words as the
+      // create of a load.
+      const alert = page.getByRole('alert');
+
+      await expect(alert).toBeVisible();
+      await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
+
+      // A MOMENT - a write that goes out late would still be caught here.
+      await page.waitForTimeout(250);
+
+      // NOTHING WAS WRITTEN
+      expect(patchCallsOf(state, 'loads').length).toBe(0);
+
+      // THE SCREEN STAYS ON THE LOAD
+      await expect(page).toHaveURL(new RegExp(`/loads/${LOAD_DRAFT.id}$`));
+
+      // THE FORM STAYS OPEN
+      await expect(page.locator(FORM.loadEdit)).toBeVisible();
+
+      // THE VALUES THAT WERE TYPED ARE STILL IN THE FORM - a refusal that
+      // throws the work of the reader away is a refusal that costs the reader
+      // everything (Dennis S9).
+      await expect(form.locator('input[name="customer_reference"]')).toHaveValue('E2E-REF-777');
+      await expect(form.locator('input[name="depot"]')).toHaveValue('E2E Test Depot of the refusal');
+      await expect(form.locator('input[name="load_value_zar"]')).toHaveValue(typed);
+    });
+  }
 });
 
 test.describe('the timeline of a leg', () => {

@@ -497,6 +497,13 @@ test.describe('the legs of a load', () => {
     await expect.poll(() => insertCallsOf(state, 'legs').length).toBe(1);
 
     // THE LEGS ARE READ AGAIN - what was written must still be there.
+    //
+    // WHAT THIS PROVES AND WHAT IT DOES NOT
+    //   The fake keeps the fields it was sent, and it is the fake that is read
+    //   again here.  The fake still accepts writes that the database would
+    //   refuse - the GIT invariants and the RLS of the tables are not here -
+    //   so this test proves the state of the FAKE and nothing more: it does
+    //   not prove the refusals of the GIT and of the RLS of the database.
     await page.reload();
 
     const leg = page.locator('section.leg-block').filter({

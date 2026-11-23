@@ -109,6 +109,13 @@ test.describe('the fields of BE-1', () => {
     await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
 
     // THE LOAD IS READ AGAIN - the text that was written must still be there.
+    //
+    // WHAT THIS PROVES AND WHAT IT DOES NOT
+    //   The fake keeps the fields it was sent, and it is the fake that is read
+    //   again here.  The fake still accepts writes that the database would
+    //   refuse - the GIT invariants and the RLS of the tables are not here -
+    //   so this test proves the state of the FAKE and nothing more: it does
+    //   not prove the refusals of the GIT and of the RLS of the database.
     await page.reload();
 
     await expect(page.getByText('E2E-REF-777', { exact: true })).toBeVisible();
@@ -391,6 +398,13 @@ test.describe('the timeline of a leg', () => {
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect.poll(() => insertCallsOf(state, 'leg_milestones').length).toBe(1);
+
+    // THE SAVE MUST FINISH FIRST - the second "Add milestone" was clicked
+    // while the first save was still redrawing, and then the form of the
+    // second milestone was the form of the first one (CI push job
+    // 138016088432 expected 'border_post' and read 'loading').  This is the
+    // same wait as 620f33e in the live spec.
+    await expect(page.locator('form[data-form="milestone-add"]')).toHaveCount(0);
 
     await page.getByRole('button', { name: /^add milestone$/i }).first().click();
 

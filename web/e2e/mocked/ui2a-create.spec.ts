@@ -10,7 +10,8 @@ import { expect, test } from '@playwright/test';
 //     the id, the loadcon, the status, the created_by and the created_at,
 //     which all belong to the server;
 //   * the value of the load is the string that was typed - and a value that
-//     is not a plain decimal is never a value at all;
+//     is not a plain decimal is REFUSED with a message and never written as
+//     nothing;
 //   * the form of a new load carries the two moments of the loadcon, under
 //     the labels of the form of the edit;
 //   * the screen opens the load that the database made.
@@ -326,42 +327,69 @@ test.describe('the create of a load', () => {
     expect(body.loadcon_sent_to_customer_at ?? null).toBeNull();
   });
 
-  test('a value that is not a plain decimal is never sent as a value', async ({ context, page }) => {
-    const state = freshState();
+  // THE VALUE OF THE LOAD - THE TEXTS THAT ARE NOT PLAIN DECIMALS.
+  //
+  // 'R400 000.00' is a value with the money of South Africa in it, '1,000.50'
+  // is a value with the thousands of the English and '1e3' is a value with the
+  // exponent of JavaScript.  NONE of them is a decimal of a database: the
+  // number that JavaScript reads in '1e3' is 1000 and Postgres would store
+  // 1000.00 - a value that NOBODY typed.
+  //
+  // WHAT THE SCREEN MUST DO WITH THE THREE OF THEM
+  //   1. say that the value is not a plain decimal - the same words for the
+  //      three of them;
+  //   2. write NOTHING - there is no insert of a load at all;
+  //   3. stay on the form of the new load - it does not open a load that has
+  //      no value.
+  //
+  // WHY IT MATTERS
+  //   A load with NO value is a dead draft: the database refuses it ('GIT:
+  //   missing load value') and it may not be given a truck.  There is no field
+  //   of the value on the page of the load afterwards - the detail only shows
+  //   it - so a value that is lost is a value that is GONE.
+  //
+  // These tests are written for the fix and NOT for the code of today: today
+  // the screen writes a load with load_value_zar = null, opens it and says
+  // nothing at all.
+  for (const typed of ['R400 000.00', '1,000.50', '1e3']) {
+    test(`the value "${typed}" is refused, NOTHING is written and the form stays`, async ({
+      context,
+      page,
+    }) => {
+      const state = freshState();
 
-    state.role = 'operations';
+      state.role = 'operations';
 
-    await installMock(context, state);
-    await signIn(page);
+      await installMock(context, state);
+      await signIn(page);
 
-    await createLoadButton(page).click();
+      await createLoadButton(page).click();
 
-    const form = page.locator(FORM.loadCreate);
+      const form = page.locator(FORM.loadCreate);
 
-    await form.locator('select[name="kind"]').selectOption('LC');
-    await form.locator('input[name="load_value_zar"]').fill('1e3');
+      await form.locator('select[name="kind"]').selectOption('LC');
+      await form.locator('input[name="load_value_zar"]').fill(typed);
+      await form.getByRole('button', { name: /^save$/i }).click();
 
-    // THE WRITE - it may go out without a value or it may be refused, and
-    // the test does not care which one of the two it is.
-    const answered = page
-      .waitForResponse((response) => response.url().includes('/rest/v1/loads'), { timeout: 5000 })
-      .catch(() => undefined);
+      // 1. THE SCREEN SAYS WHAT IS WRONG WITH THE VALUE
+      const alert = page.getByRole('alert');
 
-    await form.getByRole('button', { name: /^save$/i }).click();
+      await expect(alert).toBeVisible();
+      await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
 
-    await answered;
+      // A MOMENT - a write that goes out late would still be caught here.
+      await page.waitForTimeout(250);
 
-    // "1e3" IS NOT A DECIMAL - and the number that JavaScript reads in it
-    // (1000) is a value that nobody typed: Postgres would store 1000.00 and
-    // the reader of the screen would see a value of his own making.
-    for (const body of insertCallsOf(state, 'loads').map(
-      (call) => call.body as Record<string, unknown>,
-    )) {
-      expect(String(body.load_value_zar)).not.toBe('1e3');
-      expect(String(body.load_value_zar)).not.toBe('1000');
-      expect(String(body.load_value_zar)).not.toBe('1000.00');
-    }
-  });
+      // 2. NOTHING WAS WRITTEN - not a load with no value and not a load at
+      //    all.
+      expect(insertCallsOf(state, 'loads').length).toBe(0);
+
+      // 3. THE SCREEN DID NOT OPEN A LOAD - it is still the form of the new
+      //    load.
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(page.locator(FORM.loadCreate)).toBeVisible();
+    });
+  }
 
   test('a value that is a plain decimal goes as it was typed', async ({ context, page }) => {
     const state = freshState();

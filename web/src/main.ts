@@ -119,6 +119,19 @@ function isCurrent(stamp: RenderStamp): boolean {
 }
 
 /**
+ * The code of the link of the reset - it is in the address of the browser.
+ *
+ * @returns the code, or null when the address carries none
+ */
+function resetCode(): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get('code');
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Puts a page on the screen.
  *
  * @param node the page
@@ -458,12 +471,21 @@ async function render(): Promise<void> {
 
   // The page of the new password is shown with a session and without one.
   if (route.name === 'reset-password') {
+    // The link of the reset carries a code, and the code VERIFIER of the
+    // flow of PKCE lives in the browser that asked for the reset.  When the
+    // link is opened in another browser the code may not be exchanged and
+    // there is no session: the user is told so instead of a form that can
+    // never work.
+    const foreign = resetCode() !== null && session === null;
+
     paint(
       renderResetPassword({
         error: resetError,
+        foreign,
         onSubmit: (password) => {
           void handleResetPassword(password);
         },
+        onBack: () => navigate('/login'),
       }),
     );
 
@@ -573,6 +595,13 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 
     session = nextSession;
     profileLoaded = false;
+
+    if (event === 'PASSWORD_RECOVERY') {
+      // The link of the reset was exchanged for a session: the new password
+      // may be set now.  The page of the new password is shown with and
+      // without a session.
+      navigate('/reset-password');
+    }
 
     void render();
   }, 0);

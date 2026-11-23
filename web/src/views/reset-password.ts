@@ -3,6 +3,12 @@
 //
 // The link of the reset brings the user here with a recovery session.  The
 // new password is set with updateUser - the browser never creates a user.
+//
+// THE FLOW OF PKCE - the link carries a code and not a token.  The SDK
+// exchanges the code for the session and the code VERIFIER lives in the
+// browser that asked for the reset.  A link that is opened in another
+// browser can therefore never be exchanged: the page says so instead of
+// showing a form that can not work.
 // ---------------------------------------------------------------------------
 
 import { el } from '../dom';
@@ -11,7 +17,12 @@ import { el } from '../dom';
 export interface ResetPasswordContext {
   /** The refusal of the last attempt. */
   error: string | null;
+  /**
+   * Whether the link was opened in a browser that did not ask for the reset.
+   */
+  foreign: boolean;
   onSubmit: (password: string) => void;
+  onBack: () => void;
 }
 
 /**
@@ -21,6 +32,24 @@ export interface ResetPasswordContext {
  * @returns the page
  */
 export function renderResetPassword(context: ResetPasswordContext): HTMLElement {
+  if (context.foreign) {
+    const back = el('button', { type: 'button', class: 'button' }, 'Back to the sign in');
+
+    back.addEventListener('click', () => context.onBack());
+
+    return el(
+      'main',
+      { class: 'page page-narrow' },
+      el('h1', {}, 'Set a new password'),
+      el(
+        'p',
+        { class: 'notice notice-strong' },
+        'This link was opened in a different browser. It only works in the browser where you asked for the new password - open the link there again, or ask for a new link.',
+      ),
+      el('div', { class: 'actions' }, back),
+    );
+  }
+
   const password = el('input', {
     id: 'new-password',
     name: 'password',

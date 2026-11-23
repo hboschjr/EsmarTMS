@@ -84,6 +84,25 @@ link of the reset.
 
 ---
 
+## The recovery of the password (the flow of PKCE)
+
+The client of Supabase is built with the flow of **PKCE** (`flowType:
+'pkce'`).  The link of the reset carries a **code** and not a token: the SDK
+exchanges the code for the session and the token never travels in the
+address of the browser.
+
+The **code verifier** lives in the browser that asked for the reset.  A link
+that is opened in **another browser** can therefore never be exchanged: the
+page of the new password says so - it asks for the link to be opened in the
+browser where the reset was asked for, or for a new link - and it never
+shows a form that could not work.
+
+The event `PASSWORD_RECOVERY` of the SDK is handled like every other event
+of the session: the page of the new password is shown with the session of
+the recovery.
+
+---
+
 ## The browser tests (Playwright)
 
 `web/e2e/ui1.spec.ts` and `web/e2e/seed.sql` are the browser tests of UI-1.

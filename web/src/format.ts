@@ -12,6 +12,12 @@
 // A value that is empty - nothing at all, a blank, a word or a number that
 // is not a number - is a dash: the cell of a table is never empty and the
 // table keeps its shape.
+//
+// A value that comes as a STRING is read as a number and nothing else: it
+// is trimmed and it goes through Number().  There are no rules of its own -
+// a comma is not a decimal sign in JavaScript and a space is not a
+// thousands sign - so "1,234" is a dash and never the number 1.234 that
+// the interface made up.  A number is shown as it is.
 // ---------------------------------------------------------------------------
 
 /** The dash of a value that is not there. */
@@ -35,19 +41,16 @@ export function formatZar(value: number | string | null | undefined): string {
   if (value === null || value === undefined) return EMPTY_VALUE;
 
   if (typeof value === 'string') {
-    // The spaces of the thousands and the sign of the thousands go away.
-    const cleaned = value.replace(/[\s\u00A0\u202F]/g, '');
+    // A string is read as a NUMBER and nothing else: it is trimmed and it
+    // goes through Number().  There are NO rules of its own - a comma is
+    // not a decimal sign in JavaScript and a space is not a thousands sign:
+    // "1,234" is not a number at all, and the interface never makes up a
+    // number that the database did not send.
+    const trimmed = value.trim();
 
-    if (cleaned === '') return EMPTY_VALUE;
+    if (trimmed === '') return EMPTY_VALUE;
 
-    // A comma is the decimal sign in South Africa - unless the value carries
-    // a point as well, and then the commas are the thousands.
-    const normalised =
-      cleaned.includes(',') && !cleaned.includes('.')
-        ? cleaned.replace(',', '.')
-        : cleaned.replace(/,/g, '');
-
-    const number = Number(normalised);
+    const number = Number(trimmed);
 
     if (!Number.isFinite(number)) return EMPTY_VALUE;
 

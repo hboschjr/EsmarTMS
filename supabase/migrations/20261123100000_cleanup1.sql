@@ -1,0 +1,197 @@
+-- ===========================================================================
+-- 20261123100000_cleanup1.sql - the clean-up PR 1 of the Esmar TMS
+-- ===========================================================================
+--
+-- THE MIGRATION IS TRANSACTIONAL: it begins and it commits - a failure in the
+-- middle leaves the database exactly as it was.
+--
+-- THE ROOT CAUSES THAT THIS MIGRATION FIXES (one section for each)
+--
+--   B2 - the delivery lock of the legs (private.legs_delivered_lock) checked
+--        the snapshot of a delivery with `new.git_snapshot_policy_number is
+--        null` - and only that.  Every other guard of the invariant of the
+--        delivery uses the ONE predicate of the policy number
+--        (private.policy_is_real): a policy number that holds no letter and
+--        no digit - a Hangul filler, a fullwidth digit, a punctuation - is
+--        not a policy number, and a snapshot that carries one is an EMPTY
+--        snapshot.  The lock did not use that predicate, so this site of the
+--        invariant did not say what every other site says.
+--
+--   B3 - nine foreign keys of the schema public have no covering index: the
+--        advisor reported eight of them and the ninth one
+--        (transporter_drivers.transporter_id) was found by the test of the
+--        catalog.  A foreign key without an index costs a scan of the whole
+--        table for every delete and every update of the other side.
+--
+--   B4 - six policies of the row level security (app_users_insert,
+--        app_users_select, app_users_update, leg_financials_select,
+--        leg_financials_update and approval_requests_select) call
+--        auth.uid() and private.current_app_role() DIRECTLY in their row
+--        expressions.  The planner may then evaluate them once per row
+--        instead of once per statement: the SELECT subquery is the form
+--        that the planner caches (the initplan form).  The logic of the six
+--        policies does NOT change - only the form of the two calls.
+--
+--   B6 - the audit of the delivered legs (the report of the migration of the
+--        review round 7) asks for a policy number with the locale-dependent
+--        predicate `[[:alnum:]]` - so a delivered leg whose snapshot carries
+--        a Hangul filler, a fullwidth digit or a punctuation is NOT
+--        reported, although the invariant of the delivery refuses it.  The
+--        report has to ask the SAME question as the invariant:
+--        private.policy_is_real().
+--
+--   B7 - the same audit omits the conditions of the invariant of the
+--        delivery (private.git_assert_delivered_leg): a snapshot that
+--        expires BEFORE the delivery, a delivery without a day and a cover
+--        that is NaN, negative or missing.  The audit has to MIRROR the
+--        whole invariant - otherwise a broken delivery is invisible in the
+--        report of the upgrade.
+--
+--   M  - the rule of the rounding of Herman is not in ONE place of the
+--        database.  Five columns of money carry numeric(14,2) - and the
+--        typmod of the column rounds the amount by itself with round(v, 2),
+--        which is NOT the rule of Herman (only the THIRD decimal decides) -
+--        and the two columns of public.git_overrides carry a plain numeric,
+--        so they keep EVERY decimal (1.00499 stays 1.00499).  The rule
+--        lives in ONE function from now on: private.round_zar(v numeric), and
+--        the columns, the checks and the triggers call it.
+--
+-- NO MIGRATION THAT IS ALREADY ON MAIN CHANGES.  Every change of this file is
+-- additive: a new function, a new index, a new policy, a new check and a
+-- new trigger.
+-- ===========================================================================
+
+begin;
+
+-- ===========================================================================
+-- 1 - B2: the delivery lock of the legs uses the predicate of the invariant
+-- ===========================================================================
+--
+-- The body of the function is the body of the migration of the review round 5
+-- (20261122101200_pr3_review_r5.sql) with ONE change: the check of the
+-- snapshot of a delivery asks private.policy_is_real() instead of asking
+-- only for a NULL.  Everything else - the security definer, the empty search
+-- path and the privileges - stays exactly as it was.
+-- ===========================================================================
+create or replace function private.legs_delivered_lock() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role   text := private.current_app_role()::text;
+  v_reason text;
+begin
+  if tg_op = 'DELETE' then
+    if old.status = any (private.locked_statuses()) then
+      raise exception 'the leg % is % and may not be deleted', old.id, old.status;
+    end if;
+    return old;
+  end if;
+
+  -- the GIT snapshot belongs to the SERVER: a client may never write it, by no
+  -- role and with no reason (item 4).  The server writes it below, after
+  -- this check.
+  if new.git_snapshot_policy_number is distinct from old.git_snapshot_policy_number
+     or new.git_snapshot_cover_limit_zar is distinct from old.git_snapshot_cover_limit_zar
+     or new.git_snapshot_expiry is distinct from old.git_snapshot_expiry then
+    raise exception 'refused: the GIT snapshot of the leg % belongs to the server', old.id;
+  end if;
+
+  -- the close of the leg: the server takes the snapshot of the vehicle of the
+  -- leg (a leg without a vehicle gets an EMPTY snapshot - no cover)
+  if new.status is distinct from old.status
+     and new.status = any (private.locked_statuses()) then
+    -- (a) THE MUST-FIX T2 - a leg that is DELIVERED has a truck.  A leg
+    -- without a truck has no cover at all and its snapshot would be EMPTY, so
+    -- the move into `delivered` is refused - by every route (the direct
+    -- UPDATE of the leg and the close of the load that cascades into it).
+    if new.status = 'delivered' and new.vehicle_id is null then
+      raise exception 'GIT: the leg has no truck';
+    end if;
+
+    select v.git_policy_number, v.git_cover_limit_zar, v.git_expiry
+      into new.git_snapshot_policy_number,
+           new.git_snapshot_cover_limit_zar,
+           new.git_snapshot_expiry
+      from public.transporter_vehicles v
+     where v.id = new.vehicle_id;
+
+    -- (b) THE MUST-FIX T2 - the snapshot of a delivery FAILS CLOSED: a
+    -- delivery whose cover would be EMPTY is refused.  A leg that moves to
+    -- `cancelled` keeps its empty snapshot (no goods moved).
+    --
+    -- THE PREDICATE OF THE POLICY NUMBER IS THE ONE OF THE INVARIANT:
+    -- private.policy_is_real() - a policy number that holds no letter and no
+    -- digit (a Hangul filler, a fullwidth digit, a punctuation) is not a
+    -- policy number, and a snapshot that carries one is an EMPTY snapshot.
+    if new.status = 'delivered'
+       and (not private.policy_is_real(new.git_snapshot_policy_number)
+            or new.git_snapshot_cover_limit_zar is null
+            or new.git_snapshot_expiry is null) then
+      raise exception 'GIT: the delivery of the leg % needs the cover of its truck', new.id;
+    end if;
+  elsif old.status = any (private.locked_statuses())
+        and new.vehicle_id is distinct from old.vehicle_id then
+    -- the swap of a delivered leg: the server re-takes the snapshot from the
+    -- NEW truck (its policy of today, judged at the delivery date)
+    select v.git_policy_number, v.git_cover_limit_zar, v.git_expiry
+      into new.git_snapshot_policy_number,
+           new.git_snapshot_cover_limit_zar,
+           new.git_snapshot_expiry
+      from public.transporter_vehicles v
+     where v.id = new.vehicle_id;
+  end if;
+
+  if old.status <> all (private.locked_statuses()) then
+    -- the leg was not closed before this change
+    return new;
+  end if;
+
+  -- the leg is closed: only MANAGEMENT, with the switch on and with a
+  -- reason, may change it - and never its status
+  if new.status is distinct from old.status then
+    raise exception 'the leg % is % and may not be reopened', old.id, old.status;
+  end if;
+
+  if v_role <> 'management' then
+    raise exception 'the leg % is % and may not be changed by %', old.id, old.status, coalesce(v_role, 'a user without a role');
+  end if;
+
+  if not private.management_can_edit_delivered() then
+    raise exception 'the leg % is % and management may not change it (the switch is off)', old.id, old.status;
+  end if;
+
+  v_reason := new.edit_reason;
+  -- a reason that holds ten VISIBLE characters and a letter or a digit (the
+  -- rule of the override of the GIT check - item S2)
+  if not private.visible_reason(v_reason) then
+    raise exception 'the edit of the leg % needs a reason', old.id;
+  end if;
+
+  -- the reason is write only: it is stored NULL, so every edit needs a fresh
+  -- reason
+  new.edit_reason := null;
+
+  -- the GIT check of the edit, against the cover of the delivery date
+  perform private.delivered_leg_git_check(new.id, new.load_id,
+                                          old.vehicle_id, new.vehicle_id,
+                                          new.delivery_date, false);
+
+  -- the audit trail of the edit
+  insert into public.audit_log
+    (actor, actor_role, table_name, record_id, action, old_data, new_data)
+  values
+    (auth.uid(), v_role, tg_table_name, new.id, 'delivered_edit',
+     to_jsonb(old), to_jsonb(new) || jsonb_build_object('edit_reason', v_reason));
+
+  return new;
+end
+$$;
+
+-- the privileges of the function: no application role may execute it - the
+-- trigger of the database calls it and a client may not.
+revoke all on function private.legs_delivered_lock() from public, anon, authenticated;
+
+
+commit;

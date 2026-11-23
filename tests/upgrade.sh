@@ -1,4 +1,4 @@
-# plan: 37
+# plan: 45
 # ---------------------------------------------------------------------------
 # tests/upgrade.sh - the UPGRADE path of PR3 (Dennis, review round 1)
 #
@@ -123,6 +123,29 @@ R7_BLANK_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f1'
 # number is a HANGUL FILLER (U+3164)
 R8_FILLER_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f2'
 
+# the FORCED legacy snapshots of the CLEAN-UP PR 1 (CL6-U* and CL7-U*):
+# the rows that the application may never write - a DELIVERED leg whose
+# SNAPSHOT holds a policy number that is not real, a snapshot that expires
+# before the delivery, a delivery without a day and a NaN, a negative or a
+# missing cover.  They are written as postgres with the triggers of the legs
+# switched off AFTER the last migration of main and BEFORE any later
+# migration - so the audit of the migration has to find them.
+C1_FILLER_LEG='20000000-0000-4000-8000-0000000000a1'
+C1_FULLWIDTH_LEG='20000000-0000-4000-8000-0000000000a2'
+C1_PUNCT_LEG='20000000-0000-4000-8000-0000000000a3'
+C1_VALID_LEG='20000000-0000-4000-8000-0000000000a4'
+C1_EXPIRED_LEG='20000000-0000-4000-8000-0000000000a5'
+C1_NODATE_LEG='20000000-0000-4000-8000-0000000000a6'
+C1_NAN_LEG='20000000-0000-4000-8000-0000000000a7'
+C1_NEG_LEG='20000000-0000-4000-8000-0000000000a8'
+C1_INF_LEG='20000000-0000-4000-8000-0000000000a9'
+C1_CANCELLED_LEG='20000000-0000-4000-8000-0000000000aa'
+
+# the LAST migration of main (the state that the forced legacy snapshots are
+# forced into) - every migration that comes after it is applied with its
+# OUTPUT captured: the NOTICE of the audit has to name the forced fixtures
+LAST_MAIN_MIGRATION='20261122101600_pr3_review_r8.sql'
+
 # the fixture of the CANCELLED lock (Herman, 22 Nov 12:56 SAST): a load that
 # was cancelled BEFORE PR3 with an open leg that has no vehicle
 CANCELLED_VEHICLE_ID='f0000000-0000-4000-8000-0000000000e2'
@@ -239,7 +262,15 @@ NAMES=(
   'the notes edit of a main-era load with a delivered truckless leg works after the upgrade',
   'the raise of a main-era load with a delivered truckless leg is refused after the upgrade',
   'the blank policy number of a main-era truck is stored as missing after the upgrade',
-  'the filler policy number of a main-era truck is stored as missing after the upgrade'
+  'the filler policy number of a main-era truck is stored as missing after the upgrade',
+  'CL6-U1: the NOTICE of the migration names the delivered leg with a Hangul filler snapshot',
+  'CL6-U2: the NOTICE of the migration names the delivered leg with a fullwidth snapshot',
+  'CL6-U3: the NOTICE of the migration names the delivered leg with a punctuation snapshot',
+  'CL7-U1: the NOTICE of the migration names the delivered leg whose snapshot expires before the delivery',
+  'CL7-U2: the NOTICE of the migration names the delivered leg without a delivery date',
+  'CL7-U3: the NOTICE of the migration names the delivered leg whose snapshot carries a NaN cover',
+  'CL7-U4: the NOTICE of the migration names the delivered leg whose snapshot carries a negative cover',
+  'CL7-U5: the NOTICE of the migration names the delivered leg whose snapshot carries no cover'
 )
 
 # the number of the result lines this file prints
@@ -250,6 +281,7 @@ PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -X -q -v ON_ERROR_STOP=1)
 ok_count=0
 LAST_ERROR=''
 RUN_OUTPUT=''
+MIGRATION_OUTPUT=''
 
 # ---------------------------------------------------------------------------
 # the results
@@ -286,6 +318,31 @@ apply_file() {
   LAST_ERROR="$(printf '%s\n' "$out" | grep -m1 -i 'error' | tr -d '\r\n' | cut -c1-160)"
   [ -n "$LAST_ERROR" ] || LAST_ERROR="the file $1 failed"
   return 1
+}
+
+# apply_file_captured <file> - like apply_file, but the WHOLE output of the
+# file (the NOTICE of the server included) is kept in MIGRATION_OUTPUT
+apply_file_captured() {
+  local out=''
+  out="$("${PSQL[@]}" -d "$SCRATCH_DB" -f "$1" 2>&1)"
+  local status=$?
+  MIGRATION_OUTPUT="${MIGRATION_OUTPUT}${MIGRATION_OUTPUT:+$'\n'}${out}"
+  if [ "$status" -eq 0 ]; then
+    return 0
+  fi
+  LAST_ERROR="$(printf '%s\n' "$out" | grep -m1 -i 'error' | tr -d '\r\n' | cut -c1-160)"
+  [ -n "$LAST_ERROR" ] || LAST_ERROR="the file $1 failed"
+  return 1
+}
+
+# notice_names <uuid> - 1 when the captured output of the migrations names the
+# id (the NOTICE of the audit of the delivered legs lists the ids), 0 when it
+# does not
+notice_names() {
+  case "$MIGRATION_OUTPUT" in
+    *"$1"*) printf '1' ;;
+    *)      printf '0' ;;
+  esac
 }
 
 # query <sql> - the single value of the query (empty when the query fails)
@@ -766,6 +823,103 @@ for m in "${PR3_MIGRATIONS[@]}"; do
     fail_all "the PR3 migration $m failed: $LAST_ERROR (applied so far: ${applied_migrations:-none})"
   fi
   applied_migrations="${applied_migrations:+$applied_migrations, }$m"
+  if [ "$m" = "$LAST_MAIN_MIGRATION" ]; then
+    break
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# 7b - THE FORCED LEGACY SNAPSHOTS (CL6-U* and CL7-U*)
+#
+# The rows that the application may never write: a DELIVERED leg whose
+# SNAPSHOT holds a policy number that is not real (a Hangul filler, a
+# fullwidth digit, a punctuation), a snapshot that expires before the
+# delivery, a delivery without a day and a NaN, a negative or a missing
+# cover.
+#
+# They are written AFTER the last migration of main and BEFORE any later
+# migration - so the audit of a later migration has to find them and to name
+# them in its NOTICE.
+# ---------------------------------------------------------------------------
+forced_legacy_sql="-- the forced legacy snapshots of the clean-up PR 1
+alter table public.loads disable trigger user;
+alter table public.legs disable trigger user;
+
+insert into public.loads (id, loadcon, kind, status, customer_id, load_value_zar, notes)
+values ('10000000-0000-4000-8000-0000000000a1', 'TEST-UPG-C1-A', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the snapshots that are no policy number'),
+       ('10000000-0000-4000-8000-0000000000a2', 'TEST-UPG-C1-B', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the expired and the undated snapshot'),
+       ('10000000-0000-4000-8000-0000000000a3', 'TEST-UPG-C1-C', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the broken covers'),
+       ('10000000-0000-4000-8000-0000000000a4', 'TEST-UPG-C1-D', 'LC', 'cancelled',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the cancelled leg'),
+       ('10000000-0000-4000-8000-0000000000a5', 'TEST-UPG-C1-E', 'LC', 'delivered',
+        '${CUSTOMER_ID}', 400000.00, 'cleanup legacy fixture - the valid snapshot')
+on conflict (id) do nothing;
+
+insert into public.legs
+  (id, load_id, seq, transporter_id, vehicle_id, delivery_date, status,
+   git_snapshot_policy_number, git_snapshot_cover_limit_zar, git_snapshot_expiry)
+values
+  ('${C1_FILLER_LEG}',    '10000000-0000-4000-8000-0000000000a1', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', U&'\3164', 500000.00, current_date + 3650),
+  ('${C1_FULLWIDTH_LEG}', '10000000-0000-4000-8000-0000000000a1', 2, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', U&'\FF10', 500000.00, current_date + 3650),
+  ('${C1_PUNCT_LEG}',     '10000000-0000-4000-8000-0000000000a1', 3, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', '---', 500000.00, current_date + 3650),
+  ('${C1_VALID_LEG}',     '10000000-0000-4000-8000-0000000000a5', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', 500000.00, current_date + 3650),
+  ('${C1_EXPIRED_LEG}',   '10000000-0000-4000-8000-0000000000a2', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', 500000.00, current_date - 10),
+  ('${C1_NODATE_LEG}',    '10000000-0000-4000-8000-0000000000a2', 2, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', null, 'delivered', 'GIT-UPG-001', 500000.00, current_date + 3650),
+  ('${C1_NAN_LEG}',       '10000000-0000-4000-8000-0000000000a3', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', 'NaN'::numeric, current_date + 3650),
+  ('${C1_NEG_LEG}',       '10000000-0000-4000-8000-0000000000a3', 2, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', -500000.00, current_date + 3650),
+  ('${C1_INF_LEG}',       '10000000-0000-4000-8000-0000000000a3', 3, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'delivered', 'GIT-UPG-001', null, current_date + 3650),
+  ('${C1_CANCELLED_LEG}', '10000000-0000-4000-8000-0000000000a4', 1, '${TRANSPORTER_ID}',
+   '${VEHICLE_ID}', current_date + 10, 'cancelled', 'GIT-UPG-001', 500000.00, current_date - 10)
+on conflict (id) do nothing;
+
+alter table public.legs enable trigger user;
+alter table public.loads enable trigger user;
+"
+
+forced_out="$("${PSQL[@]}" -d "$SCRATCH_DB" -c "$forced_legacy_sql" 2>&1)"
+if [ "$?" -ne 0 ]; then
+  fail_all "the forced legacy snapshots of the clean-up PR 1 could not be written: $(printf '%s\n' "$forced_out" | tr '\n' ' ' | cut -c1-300)"
+fi
+
+# the forced legacy snapshots are really there
+forced_rows="$(query "select count(*) from public.legs
+                        where id in ('${C1_FILLER_LEG}', '${C1_FULLWIDTH_LEG}',
+                                     '${C1_PUNCT_LEG}', '${C1_VALID_LEG}',
+                                     '${C1_EXPIRED_LEG}', '${C1_NODATE_LEG}',
+                                     '${C1_NAN_LEG}', '${C1_NEG_LEG}', '${C1_INF_LEG}',
+                                     '${C1_CANCELLED_LEG}');")"
+if [ "$forced_rows" != "10" ]; then
+  fail_all "the forced legacy snapshots of the clean-up PR 1 are not in place (${forced_rows:-0}/10)"
+fi
+
+# ---------------------------------------------------------------------------
+# 7c - the migrations AFTER the last migration of main
+#
+# Their WHOLE output is captured: the NOTICE of the audit of the delivered
+# legs has to name the forced fixtures.
+# ---------------------------------------------------------------------------
+for m in "${PR3_MIGRATIONS[@]}"; do
+  if [[ "$m" > "$LAST_MAIN_MIGRATION" ]]; then
+    if [ ! -f "$MIGRATIONS_DIR/$m" ]; then
+      fail_all "the migration $MIGRATIONS_DIR/$m is missing (applied so far: ${applied_migrations:-none})"
+    fi
+    if ! apply_file_captured "$MIGRATIONS_DIR/$m"; then
+      fail_all "the migration $m failed: $LAST_ERROR (applied so far: ${applied_migrations:-none})"
+    fi
+    applied_migrations="${applied_migrations:+$applied_migrations, }$m"
+  fi
 done
 
 # assertion 1 - every migration of PR3 applied without an error
@@ -1615,6 +1769,35 @@ if [ "$r8_filler" = "1" ]; then
 else
   result_not_ok 37 "the filler policy number of the main-era truck is still stored as it was (${r8_filler:-0}/1 stored as NULL)"
 fi
+
+# ---------------------------------------------------------------------------
+# 38 - 45 - THE FORCED LEGACY SNAPSHOTS (CL6-U* and CL7-U*)
+#
+# The audit of the delivered legs of the migration that comes after the last
+# migration of main has to name the forced fixtures in its NOTICE - the
+# filler, the fullwidth and the punctuation snapshot (CL6) and the expired,
+# the undated, the NaN, the negative and the missing cover (CL7).
+#
+# On main there is NO migration after the last migration of main: the NOTICE
+# does not exist yet and every assertion of this block is red.
+# ---------------------------------------------------------------------------
+c1_check_notice() {
+  local idx="$1" id="$2" what="$3"
+  if [ "$(notice_names "$id")" = "1" ]; then
+    result_ok "$idx"
+  else
+    result_not_ok "$idx" "the NOTICE of the migration does not name the leg with the $what (the captured output of the migrations is empty or does not name the id)"
+  fi
+}
+
+c1_check_notice 38 "$C1_FILLER_LEG"    'Hangul filler snapshot'
+c1_check_notice 39 "$C1_FULLWIDTH_LEG" 'fullwidth snapshot'
+c1_check_notice 40 "$C1_PUNCT_LEG"     'punctuation snapshot'
+c1_check_notice 41 "$C1_EXPIRED_LEG"   'snapshot that expires before the delivery'
+c1_check_notice 42 "$C1_NODATE_LEG"    'delivery without a day'
+c1_check_notice 43 "$C1_NAN_LEG"       'NaN cover'
+c1_check_notice 44 "$C1_NEG_LEG"       'negative cover'
+c1_check_notice 45 "$C1_INF_LEG"       'snapshot without a cover'
 
 # ---------------------------------------------------------------------------
 # the exit status: 0 only when all the assertions are ok

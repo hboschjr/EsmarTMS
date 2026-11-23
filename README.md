@@ -149,7 +149,8 @@ assertions were RED against the head 911a9c3:
 | `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own scratch database. |
 | `tests/26_pr3_review_r6.sql` | the P3R6 assertions: the review round 6 of Dennis (the one final GIT invariant of the delivered legs). |
 | `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
-| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the delivery of the leg and vs the swap of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Rewritten in the round 8 (the should-fix S4).  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
+| `tests/29_cleanup1.sql` | the RED tests of the clean-up PR 1 (the `CL2-*`, `CL3-*`, `CL4-*`, `CL6-*` and `CL7-*` assertions). |
+| `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
 

@@ -323,6 +323,11 @@ create policy approval_requests_select on public.approval_requests for select
 -- migration.  It is SECURITY DEFINER with an empty search path (it reads the
 -- tables of the application) and no application role may execute it.
 --
+-- The audit MIRRORS THE WHOLE INVARIANT (the seven conditions of
+-- private.git_assert_delivered_leg) - not only the question of the round 7:
+-- a snapshot that expires before the day of the delivery, a delivery without
+-- a day and a cover that is NaN, negative or missing are breaches as well.
+--
 -- The NOTICE below repeats the answer of the audit at the moment of the
 -- migration - the same way the round 7 did.
 -- ===========================================================================
@@ -337,15 +342,35 @@ as $$
     from public.legs l
     join public.loads lo on lo.id = l.load_id
    where l.status = 'delivered'
-     and (l.vehicle_id is null
-          or not private.policy_is_real(l.git_snapshot_policy_number)
-          or l.git_snapshot_cover_limit_zar is null
-          or l.git_snapshot_expiry is null
-          or lo.load_value_zar is null
-          or (lo.load_value_zar > l.git_snapshot_cover_limit_zar
-              and not private.git_override_covers(l.id, l.vehicle_id,
-                                                 lo.load_value_zar,
-                                                 l.delivery_date)))
+     and (
+       -- (1) a delivered leg HAS a truck
+       l.vehicle_id is null
+       -- (2) the snapshot of a delivery is NOT empty: a blank policy number
+       -- (a Hangul filler, a fullwidth digit, a punctuation), a missing
+       -- cover or a missing expiry is no cover at all
+       or not private.policy_is_real(l.git_snapshot_policy_number)
+       or l.git_snapshot_cover_limit_zar is null
+       or l.git_snapshot_expiry is null
+       -- (3) the cover has to be a FINITE number (PostgreSQL ranks NaN above
+       -- every number, so "value > cover" would be FALSE for a NaN cover -
+       -- and a NaN is above the Infinity as well)
+       or l.git_snapshot_cover_limit_zar < 0
+       or l.git_snapshot_cover_limit_zar >= 'Infinity'::numeric
+       -- (4) an override that MATCHES approves the value and the day - it
+       -- never repairs a missing or an invalid snapshot (the checks above
+       -- come first)
+       or (not private.git_override_covers(l.id, l.vehicle_id,
+                                          lo.load_value_zar, l.delivery_date)
+           and (
+             -- (5) the expiry of the snapshot against the DAY OF THE DELIVERY
+             l.delivery_date is null
+             or l.git_snapshot_expiry < l.delivery_date
+             -- (6) the load has to have a value
+             or lo.load_value_zar is null
+             -- (7) the value of the load within the cover of the snapshot
+             or lo.load_value_zar > l.git_snapshot_cover_limit_zar
+           ))
+     )
    order by l.id
 $$;
 

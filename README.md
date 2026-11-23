@@ -7,14 +7,14 @@ GIT hard block and a plain-SQL test suite that proves the rules.
 **PR3 (the onboarding records) is built**, the **clean-up PR 1** (the
 advisor of the database, the money of Herman and the words of the interface)
 is built with it and **BE-1** (the operational load fields, the leg addresses,
-the drivers and the milestones) is built with that: the suite has **1626
+the drivers and the milestones) is built with that: the suite has **1635
 tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1164**
 tests of the files 13 to 30 (the onboarding records, the Storage objects, the
 delivered lock, the carried-over fixes, the review rounds 1 to 8 of Dennis -
 the must-fixes, the small should-fixes, the closure races, the decisions of
 Herman and the owner review of N2 - and the clean-up PR 1: the delivery lock,
 the indexes, the policies, the audit of the delivered legs and the money), the
-**98** tests of the file 31 (BE-1: the seven new columns of the loads, the
+**107** tests of the file 31 (BE-1: the seven new columns of the loads, the
 three new columns of the legs, the table of the milestones, the normalisation
 of the text, the access matrix, the locks of the milestones and the rules of
 the milestones), the **12** tests of the concurrency test and the **55** tests
@@ -44,6 +44,17 @@ assertion accepts ALL of its consistent outcomes (the two of the deadlock and
 the third one: the edit of operations was committed BEFORE the close of the
 load started - a legitimate serial order and not a bug).  The write-up is in
 the review round 1 section of `PR3_DESCRIPTION.md`.
+
+**The lock order of the milestones (BE-1)** is the same shape: the guard of
+the milestones takes the LOAD first and the LEG after it, while a direct
+`UPDATE` of a leg already holds the row of the leg and asks for the load
+afterwards (`private.git_lock_leg()`).  The two paths can therefore wait for
+each other.  The DEADLOCK fails CLOSED - the transaction that loses it
+changes nothing (there is no bad state) and the caller may retry it - and
+the order of the milestone path is DELIBERATE: a BEFORE trigger of an UPDATE
+of a leg already holds the row of the leg, so that path can never take the
+load first.  Making the two orders the same would mean a rewrite of the lock
+of the leg, and the lock of the leg is not a part of BE-1.
 
 **The decisions of Herman of 22 Nov 12:56 SAST (the round 1 of PR3)**:
 * a CANCELLED load is finished history, exactly like a delivered one: it is
@@ -170,6 +181,7 @@ assertions were RED against the head 911a9c3:
 | `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
+| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/` or `scripts/`.  There is NO secret in it and it never touches a Supabase project. |
 
 ## Running the tests
 
@@ -180,6 +192,15 @@ scripts/test.sh
 Needs a local PostgreSQL 17 on the socket `/tmp`, port `54329`, user `postgres`,
 trust authentication. Override with `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`
 (default database `tms_test`).
+
+**THE CI OF THE DATABASE**: `.github/workflows/db.yml` runs the very same
+`scripts/test.sh` on a pull request that touches `supabase/`, `tests/` or
+`scripts/`.  It runs against a `postgres:17` service container of the runner
+with `POSTGRES_HOST_AUTH_METHOD: trust` and it passes `PGHOST`, `PGPORT` and
+`PGUSER` to the runner, so that the script does not fall back to its default
+of `/tmp:54329`.  There is no secret in it: the database of the test is a
+throwaway container of the runner and it holds nothing but the fixtures of the
+tests.
 
 The runner drops and recreates `tms_test`, applies the local Supabase stubs
 (`supabase/local/00_supabase_stub.sql` and, since PR3,

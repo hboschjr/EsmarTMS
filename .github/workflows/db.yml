@@ -1,0 +1,65 @@
+name: db
+
+# ---------------------------------------------------------------------------
+# The suite of the DATABASE of a pull request that touches the database.
+#
+# It runs the plain-SQL suite (scripts/test.sh) against a PostgreSQL 17 of
+# the runner itself - a service container with the trust authentication.
+#
+# There is NO secret in this workflow: the database of the test is a
+# throwaway container of the runner, it holds nothing but the fixtures of the
+# tests and it is thrown away with the runner.  The workflow needs no
+# Supabase project and no key of any kind.
+#
+# The runner needs the client of PostgreSQL (psql, createdb and dropdb) and
+# the suite needs the address of the container: PGHOST, PGPORT and PGUSER
+# are passed to it, so that scripts/test.sh does not fall back to its default
+# of /tmp:54329.
+# ---------------------------------------------------------------------------
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/db.yml'
+  push:
+    paths:
+      - 'supabase/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/db.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  db:
+    name: the suite of the database
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+
+    env:
+      PGHOST: localhost
+      PGPORT: ${{ job.services.postgres.ports[5432] }}
+      PGUSER: postgres
+
+    steps:
+      - name: The code
+        uses: actions/checkout@v4
+
+      - name: The client of PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: The suite of the database
+        run: bash scripts/test.sh

@@ -1,4 +1,4 @@
--- plan: 94
+-- plan: 108
 -- tests/30_money.sql
 --
 -- THE MONEY OF HERMAN (the scope item M of the clean-up PR 1).
@@ -17,9 +17,11 @@
 --          rule, it is IMMUTABLE, its search path is empty and no application
 --          role may execute it;
 --   M-2*   EVERY money column of the schema public: the stored value of the
---          eight amounts of Herman's rule (seven columns) and the three
---          catalog facts of every column (the plain numeric, the check of two
---          decimals and the trigger that rounds);
+--          eight amounts of Herman's rule (seven columns), the two amounts
+--          that are NOT amounts (an Infinity and a -Infinity - both are
+--          refused and nothing is stored) and the three catalog facts of
+--          every column (the plain numeric, the check of two decimals and
+--          the trigger that rounds);
 --   M-3*   the catalog: NO money-like numeric column of the schema public is
 --          left without the check and without the trigger;
 --   M-4*   the conversion of a currency in SQL numeric (18.5 * 1.0335);
@@ -78,6 +80,9 @@ begin;
 --                              expected one.  When the expected value is the
 --                              word 'refused' the write has to be REFUSED and
 --                              nothing may be stored;
+--   tap.m_refused(p_write, p_restore, p_read, p_nothing, p_name)
+--                            - the assertion of a REFUSAL: the write has to
+--                              be refused and nothing may be stored;
 --   tap.m_column_ok(p_ord)   - the three catalog facts of a money column: the
 --                              plain numeric, the check of two decimals and
 --                              the trigger that rounds and fires FIRST.
@@ -154,6 +159,74 @@ $$;
 grant execute on all functions in schema tap to anon, authenticated, public;
 
 -- ---------------------------------------------------------------------------
+-- tap.m_refused(p_write, p_restore, p_read, p_nothing, p_name)
+--                            - the assertion of a REFUSAL: the write has to
+--                              be REFUSED and NOTHING may be stored.
+--
+-- Every statement of the write runs in its OWN subtransaction: a statement
+-- that is refused is rolled back by itself - the fixtures that the write
+-- made BEFORE it stay - and the guard that the fixture switched off is
+-- switched on again by the restore (p_restore), whatever the write did.
+--
+-- The read decides on the STORED value: a write that RAN and stored a value
+-- is not a refusal and the assertion says what was stored.
+--
+-- A missing object proves nothing: the statement never reached the rule
+-- under test, so the assertion has to FAIL (the same rule as tap.throws).
+-- ---------------------------------------------------------------------------
+create or replace function tap.m_refused(p_write text, p_restore text,
+                                         p_read text, p_nothing text,
+                                         p_name text) returns text
+language plpgsql
+as $$
+declare
+  v_parts   text[];
+  v_restore text[];
+  v_i       int;
+  v_run     text := 'ok';
+  v_got     text;
+begin
+  v_parts := tap.statements(p_write);
+  for v_i in 1 .. coalesce(array_length(v_parts, 1), 0) loop
+    begin
+      execute v_parts[v_i];
+    exception
+      when others then
+        v_run := 'refused: ' || regexp_replace(sqlerrm, '[\r\n]+', ' ', 'g');
+    end;
+    exit when v_run like 'refused:%';
+  end loop;
+
+  -- the guard of the table is switched on again - ALWAYS and IMMEDIATELY
+  v_restore := tap.statements(p_restore);
+  for v_i in 1 .. coalesce(array_length(v_restore, 1), 0) loop
+    execute v_restore[v_i];
+  end loop;
+
+  -- a missing object proves nothing: the statement never reached the rule
+  -- under test, so the assertion has to fail
+  if v_run ilike '%does not exist%' or v_run ilike 'undefined_table%'
+     or v_run ilike 'undefined_column%' or v_run ilike 'undefined_function%'
+     or v_run ilike 'undefined_object%' or v_run ilike 'undefined_parameter%' then
+    return 'not ok - ' || p_name
+           || ' [the statement failed because the object does not exist yet: '
+           || v_run || ']';
+  end if;
+
+  v_got := tap.m_read(p_read);
+
+  if v_run like 'refused:%' and v_got = p_nothing then
+    return 'ok - ' || p_name;
+  end if;
+  return 'not ok - ' || p_name
+         || ' [expected a refusal and nothing stored, got ' || v_run
+         || ' and ' || v_got || ']';
+end
+$$;
+
+grant execute on all functions in schema tap to anon, authenticated, public;
+
+-- ---------------------------------------------------------------------------
 -- tap.m_round(p_value) - the value that private.round_zar gives, as text.
 -- The function does not exist yet on the main branch: the answer is then
 -- 'missing' and the assertion is a clean `not ok` - the file is never
@@ -194,7 +267,10 @@ grant execute on all functions in schema tap to anon, authenticated, public;
 --              is empty);
 --   neg5     - what happens when a NEGATIVE half cent is written: 'refused'
 --              where a rule of the no-negatives exists, and the stored value
---              where no rule exists.
+--              where no rule exists;
+--   restore  - the statements that switch the guard of the table on again
+--              (the guard that the fixture switched off has to be switched on
+--              again IMMEDIATELY - also when the write was refused).
 --
 -- THE TWO COLUMNS WITHOUT A RULE OF THE NO-NEGATIVES (and this is a FACT of
 -- the catalog of today, not a rule that this file invents):
@@ -216,17 +292,23 @@ create table if not exists tap.m_columns (
   write   text not null,
   read    text not null,
   nothing text not null,
-  neg5    text not null
+  neg5    text not null,
+  restore text not null
 );
 
-insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
+-- the table may be left over from an EARLIER run of this file (the file
+-- commits its own transaction) - the new column is added when it is missing
+alter table tap.m_columns
+  add column if not exists restore text not null default '';
+
+insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5, restore) values
 (1, 'loads',
     'load_value_zar',
     $w$insert into public.loads (id, kind, customer_id, load_value_zar, notes)
       values (%1$L, 'LC', 'c0000000-0000-4000-8000-000000000001', %2$s::numeric, 'money fixture')
       on conflict (id) do nothing;$w$,
     $w$select load_value_zar::text from public.loads where id = %1$L$w$,
-    'none', 'refused'),
+    'none', 'refused', ''),
 
 (2, 'transporter_vehicles',
     'git_cover_limit_zar',
@@ -238,7 +320,7 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
              current_date + 3650, current_date + 900)
      on conflict (id) do nothing;$w$,
     $w$select git_cover_limit_zar::text from public.transporter_vehicles where id = %1$L$w$,
-    'none', 'refused'),
+    'none', 'refused', ''),
 
 (3, 'legs',
     'git_snapshot_cover_limit_zar',
@@ -253,7 +335,8 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
       update public.legs set git_snapshot_cover_limit_zar = %2$s::numeric where id = %1$L;
       alter table public.legs enable trigger legs_trg_delivered_lock;$w$,
     $w$select git_snapshot_cover_limit_zar::text from public.legs where id = %1$L$w$,
-    'null', '-0.01'),
+    'null', '-0.01',
+    $w$alter table public.legs enable trigger legs_trg_delivered_lock;$w$),
 
 (4, 'leg_financials',
     'customer_rate_share',
@@ -271,7 +354,7 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
               'a0000000-0000-4000-8000-000000000003')
       on conflict (leg_id) do nothing;$w$,
     $w$select customer_rate_share::text from public.leg_financials where leg_id = %1$L$w$,
-    'none', 'refused'),
+    'none', 'refused', ''),
 
 (5, 'leg_financials',
     'transporter_cost',
@@ -289,7 +372,7 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
               'a0000000-0000-4000-8000-000000000003')
       on conflict (leg_id) do nothing;$w$,
     $w$select transporter_cost::text from public.leg_financials where leg_id = %1$L$w$,
-    'none', 'refused'),
+    'none', 'refused', ''),
 
 (6, 'git_overrides',
     'granted_value_zar',
@@ -305,7 +388,7 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
       values (%1$L, %1$L, 'A reason long enough for the money fixture', %2$s::numeric)
       on conflict (id) do nothing;$w$,
     $w$select granted_value_zar::text from public.git_overrides where id = %1$L$w$,
-    'none', 'refused'),
+    'none', 'refused', ''),
 
 (7, 'git_overrides',
     'granted_cover_limit_zar',
@@ -325,10 +408,12 @@ insert into tap.m_columns (ord, tbl, col, write, read, nothing, neg5) values
       on conflict (id) do nothing;
       alter table public.git_overrides enable trigger git_overrides_trg_granted;$w$,
     $w$select granted_cover_limit_zar::text from public.git_overrides where id = %1$L$w$,
-    'none', '-0.01')
+    'none', '-0.01',
+    $w$alter table public.git_overrides enable trigger git_overrides_trg_granted;$w$)
 on conflict (ord) do update
    set tbl = excluded.tbl, col = excluded.col, write = excluded.write,
-       read = excluded.read, nothing = excluded.nothing, neg5 = excluded.neg5;
+       read = excluded.read, nothing = excluded.nothing, neg5 = excluded.neg5,
+       restore = excluded.restore;
 
 grant select, insert, update, delete on tap.m_columns to anon, authenticated, public;
 
@@ -439,6 +524,57 @@ select tap.m_case(
   from tap.m_columns c;
 
 -- ---------------------------------------------------------------------------
+-- M-2 - THE TWO VALUES THAT ARE NOT AMOUNTS: an Infinity and a -Infinity
+--
+-- BEFORE THIS MIGRATION the money columns were numeric(14,2) - and the TYPE
+-- of the column refused an infinite value ("numeric field overflow"): an
+-- Infinity was NOT storable and a -Infinity was not either.  A NaN WAS
+-- storable - and it has to stay storable, because the audit of the delivered
+-- legs has to be able to SEE a NaN cover (a NaN cover is a breach of the
+-- invariant of the delivery and the report of the upgrade names it).
+--
+-- So the check of the two decimals may NOT accept an Infinity: it would
+-- LOOSEN the storage of the column - and there is no legacy Infinity cover
+-- that the check would have to hold (numeric(14,2) never accepted one).
+--
+-- EVERY money column of the schema public refuses an Infinity and a
+-- -Infinity - and NOTHING is stored.
+--
+-- THE NUMBERS of a column: 01 to 07 are the seven amounts of the rule, 08 is
+-- the negative half cent, 09 is the Infinity, 10 is the -Infinity and 11 to
+-- 13 are the three facts of the CATALOG.
+-- ---------------------------------------------------------------------------
+select tap.m_refused(
+         format(c.write,
+                '3a000000-0000-4000-8000-' || lpad((c.ord * 100 + 9)::text, 12, '0'),
+                '''Infinity''::numeric',
+                '3b000000-0000-4000-8000-' || lpad((c.ord * 100 + 9)::text, 12, '0'),
+                '100.00'),
+         c.restore,
+         format(c.read,
+                '3a000000-0000-4000-8000-' || lpad((c.ord * 100 + 9)::text, 12, '0')),
+         c.nothing,
+         'M-2-' || lpad(c.ord::text, 2, '0')
+           || '-09: ' || c.tbl || '.' || c.col
+           || ' refuses an Infinity')
+  from tap.m_columns c;
+
+select tap.m_refused(
+         format(c.write,
+                '3a000000-0000-4000-8000-' || lpad((c.ord * 100 + 10)::text, 12, '0'),
+                '''-Infinity''::numeric',
+                '3b000000-0000-4000-8000-' || lpad((c.ord * 100 + 10)::text, 12, '0'),
+                '100.00'),
+         c.restore,
+         format(c.read,
+                '3a000000-0000-4000-8000-' || lpad((c.ord * 100 + 10)::text, 12, '0')),
+         c.nothing,
+         'M-2-' || lpad(c.ord::text, 2, '0')
+           || '-10: ' || c.tbl || '.' || c.col
+           || ' refuses a -Infinity')
+  from tap.m_columns c;
+
+-- ---------------------------------------------------------------------------
 -- M-2 - THE THREE CATALOG FACTS OF EVERY MONEY COLUMN
 --
 --   a) the column is a PLAIN numeric (not numeric(14,2) any more) - the
@@ -455,7 +591,7 @@ select tap.ok(
      join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relname = m.tbl and a.attname = m.col),
   'M-2-' || lpad(m.ord::text, 2, '0')
-    || '-10: the column ' || m.tbl || '.' || m.col || ' is a plain numeric')
+    || '-11: the column ' || m.tbl || '.' || m.col || ' is a plain numeric')
   from tap.m_columns m;
 
 select tap.ok(
@@ -471,7 +607,7 @@ select tap.ok(
       and pg_get_constraintdef(con.oid) ilike '%' || m.col || '%'
       and pg_get_constraintdef(con.oid) ilike '%round(%'),
   'M-2-' || lpad(m.ord::text, 2, '0')
-    || '-11: the check ' || m.tbl || '_' || m.col
+    || '-12: the check ' || m.tbl || '_' || m.col
     || '_2dp holds the stored value to two decimals')
   from tap.m_columns m;
 
@@ -501,7 +637,7 @@ select tap.ok(
                and (other.tgtype & 1) = 1
                and other.tgname < t.tgname)),
   'M-2-' || lpad(m.ord::text, 2, '0')
-    || '-12: the trigger that rounds ' || m.tbl || '.' || m.col
+    || '-13: the trigger that rounds ' || m.tbl || '.' || m.col
     || ' fires before every other trigger of the table')
   from tap.m_columns m;
 

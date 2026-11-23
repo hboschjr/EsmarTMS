@@ -42,10 +42,26 @@
 --   before every run - and the rows of the tests stay one row each:
 --
 --     * the shared rows - the customer, the transporter and the two trucks -
---       are LOOKED UP first (by name, by sage_code and by registration) and
---       are inserted only when they are missing;
+--       are LOOKED UP first and are inserted only when they are missing:
+--
+--         - the customer by its name and by its sage_code,
+--         - the transporter by its name and by its sage_code - the one with
+--           the LOWEST id, so that the seed always takes the SAME one,
+--         - the trucks by their registration AND BY THE TRANSPORTER OF THE
+--           SEED: a truck of the transporter of the seed and of no other one.
+--
 --     * every scenario inserts its load and its leg only when there is no
 --       ACTIVE load with those notes whose legs are all active.
+--
+-- THE TRUCKS BELONG TO THE TRANSPORTER OF THE SEED
+--   The build database holds what the OLD (not idempotent) seed left there:
+--   SEVERAL 'E2E Test Transporter' rows with the same name and the same
+--   sage_code, each of them with its own E2E-GOOD-01 and its own E2E-LOW-01
+--   truck.  A seed that looks the trucks up by their REGISTRATION alone takes
+--   the truck of ANOTHER transporter and the guard of the leg refuses the leg
+--   with 'the vehicle does not belong to the transporter of the leg'.
+--   The seed therefore takes the trucks of ITS OWN transporter and it makes
+--   one for that transporter when that transporter has none.
 --
 -- IT IS INSERT ONLY
 --   The seed never UPDATES and never DELETES a row that is locked (a
@@ -87,6 +103,10 @@ begin
     returning id into v_customer;
   end if;
 
+  -- the transporter of the seed: the one with the LOWEST id of the rows that
+  -- carry the name or the sage_code of the tests.  The build database holds
+  -- several of them (the old seed made one per run) - the seed always takes
+  -- the same one, and the trucks below belong to THAT one.
   select t.id into v_transporter
     from public.transporters t
    where t.name = 'E2E Test Transporter'
@@ -102,9 +122,16 @@ begin
 
   -- the good truck: a valid GIT policy whose cover is ABOVE the value of the
   -- loads (500000.00 against a load of 50000.00)
+  --
+  -- THE TRUCK BELONGS TO THE TRANSPORTER OF THE SEED: the lookup names the
+  -- transporter, so that the truck of ANOTHER 'E2E Test Transporter' (the
+  -- build database holds several of them) is never taken.  A leg with a
+  -- truck of another transporter is refused by private.legs_guard() with
+  -- 'the vehicle does not belong to the transporter of the leg'.
   select v.id into v_truck_good
     from public.transporter_vehicles v
    where v.registration = 'E2E-GOOD-01'
+     and v.transporter_id = v_transporter
    order by v.id
    limit 1;
 
@@ -118,10 +145,12 @@ begin
   end if;
 
   -- the low truck: a valid GIT policy whose cover is BELOW the value of the
-  -- load (1000.00 against a load of 50000.00)
+  -- load (1000.00 against a load of 50000.00) - the truck of the transporter
+  -- of the seed, like the good one
   select v.id into v_truck_low
     from public.transporter_vehicles v
    where v.registration = 'E2E-LOW-01'
+     and v.transporter_id = v_transporter
    order by v.id
    limit 1;
 

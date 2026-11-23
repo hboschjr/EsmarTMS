@@ -101,20 +101,33 @@ browser where the reset was asked for, or for a new link - and it never
 shows a form that could not work.
 
 The page of the new password does not **guess** why a link does not work: it
-reads the result of the exchange of the code, and the two reasons are told
-apart.
+reads the result of the exchange of the code, and the reasons are told
+apart.  The decision is a **pure function** (`src/reset-link.ts`) - it is
+tested without a browser (`web/tests/reset-link-state.test.ts`).
 
 * The **code verifier is not in this browser** - the link was opened
   somewhere else: the page asks for the link to be opened in the browser
   where the reset was asked for, or for a new link.
+* The **link is not a link of PKCE** - an **implicit** link with
+  `#access_token` in the address, for instance.  The SDK refuses it with
+  `AuthPKCEGrantCodeExchangeError` ("Not a valid PKCE flow url.") - and that
+  error carries the status 500, so the old rule of the retryable errors read
+  it as a server in trouble.  The link can never be exchanged, whatever the
+  state of the connection is: the page says "This reset link is invalid or
+  expired. Request a new one."
 * The **exchange failed** - the link has expired or it was used already
   (the server refuses the code, or the link comes back with an
   `error_code`): the page says "This reset link has expired or was already
   used. Ask for a new link on the sign-in page."
+* The **exchange could not be checked** - the network is broken or the server
+  is down (`AuthRetryableFetchError`, or an answer without a status): the
+  page says "The reset link could not be checked. Check your connection and
+  open the link again."  The link did **not** expire - it was never checked.
+  The message of the connection is ONLY for a real failure of the network.
 
-With either of the two the page shows **no form** - a form that could never
-work is worse than no form - and it shows no form even when another session
-is signed in on the same browser.
+With any of them the page shows **no form** - a form that could never work
+is worse than no form - and it shows no form even when another session is
+signed in on the same browser.
 
 The event `PASSWORD_RECOVERY` of the SDK is handled like every other event
 of the session: the page of the new password is shown with the session of

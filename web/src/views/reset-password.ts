@@ -17,41 +17,34 @@
 //   'ok'            the link was exchanged for the session of the recovery
 //   'other-browser' the code VERIFIER is not in this browser: the link was
 //                   opened somewhere else and it can never be exchanged
+//   'invalid'       the link is NOT a link of the flow of PKCE: it can never
+//                   be exchanged, whatever the state of the connection is
 //   'expired'       the exchange was REFUSED: the link has expired or it was
 //                   used already
 //   'failed'        the exchange could not be CHECKED: the network is broken
 //                   or the server is down.  The link may be perfectly good -
 //                   it did not expire
 //
-// With 'other-browser', with 'expired' and with 'failed' the page shows the
-// reason and NO form - a form that could never work is worse than no form.
+// With 'other-browser', with 'invalid', with 'expired' and with 'failed' the
+// page shows the reason and NO form - a form that could never work is worse
+// than no form.
+//
+// THE STATES AND THEIR WORDS live in src/reset-link.ts - the decision is a
+// pure function and it is tested without a browser.
 // ---------------------------------------------------------------------------
 
 import { el } from '../dom';
+import {
+  EXPIRED_MESSAGE,
+  FAILED_MESSAGE,
+  FOREIGN_MESSAGE,
+  INVALID_MESSAGE,
+  resetLinkMessage,
+  type ResetLinkState,
+} from '../reset-link';
 
-/**
- * The state of the link of the reset of the password.
- */
-export type ResetLinkState = 'ok' | 'other-browser' | 'expired' | 'failed' | 'none';
-
-/**
- * The message of a link that was opened in another browser.
- */
-export const FOREIGN_MESSAGE =
-  'This link was opened in a different browser. It only works in the browser where you asked for the new password - open the link there again, or ask for a new link.';
-
-/**
- * The message of a link that expired or that was used already.
- */
-export const EXPIRED_MESSAGE =
-  'This reset link has expired or was already used. Ask for a new link on the sign-in page.';
-
-/**
- * The message of a link that could not be checked - the network is broken or
- * the server is down.  The link did NOT expire: it was never checked.
- */
-export const FAILED_MESSAGE =
-  'The reset link could not be checked. Check your connection and open the link again.';
+export { EXPIRED_MESSAGE, FAILED_MESSAGE, FOREIGN_MESSAGE, INVALID_MESSAGE };
+export type { ResetLinkState };
 
 /** What the new password needs. */
 export interface ResetPasswordContext {
@@ -70,23 +63,18 @@ export interface ResetPasswordContext {
  * @returns the page
  */
 export function renderResetPassword(context: ResetPasswordContext): HTMLElement {
-  if (context.link === 'other-browser' || context.link === 'expired' || context.link === 'failed') {
+  const reason = resetLinkMessage(context.link);
+
+  if (reason !== null) {
     const back = el('button', { type: 'button', class: 'button' }, 'Back to the sign in');
 
     back.addEventListener('click', () => context.onBack());
-
-    const message =
-      context.link === 'other-browser'
-        ? FOREIGN_MESSAGE
-        : context.link === 'failed'
-          ? FAILED_MESSAGE
-          : EXPIRED_MESSAGE;
 
     return el(
       'main',
       { class: 'page page-narrow' },
       el('h1', {}, 'Set a new password'),
-      el('p', { class: 'notice notice-strong' }, message),
+      el('p', { class: 'notice notice-strong' }, reason),
       el('div', { class: 'actions' }, back),
     );
   }

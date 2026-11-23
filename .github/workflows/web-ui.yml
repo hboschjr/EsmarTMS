@@ -12,11 +12,14 @@ name: web-ui
 # to obvious fake values, so that the build of a fork works without any
 # secret.
 #
-# THE PIN (the workflow is immutable)
-#   actions/checkout is pinned to the commit
-#   11d5960a326750d5838078e36cf38b85af677262 (the tag v4, the release
-#   v4.4.0 of 20 Jul 2026) and the credentials of the runner are not
-#   persisted.
+# THE PINS (the workflow is immutable)
+#   * actions/checkout is pinned to the commit
+#     11d5960a326750d5838078e36cf38b85af677262 (the tag v4, the release
+#     v4.4.0 of 20 Jul 2026) and the credentials of the runner are not
+#     persisted;
+#   * actions/setup-node is pinned to the commit
+#     49933ea5288caeca8642d1e84afbd3f7d6820020 (the tag v4.4.0, the
+#     release v4.4.0 of 14 Apr 2025).
 # ---------------------------------------------------------------------------
 
 on:
@@ -53,7 +56,7 @@ jobs:
           persist-credentials: false
 
       - name: The node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
           cache: npm

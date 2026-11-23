@@ -6,10 +6,29 @@
 // row of public.app_users that belongs to the caller.
 //
 // The database is the guard of the data (RLS): the interface only asks.
+//
+// THE WRITES OF UI-2A
+//   Every write answers the same way: { ok, message, row }.  The message is
+//   the refusal of the server UNCHANGED (error.message) or exactly "No
+//   change was saved." when the write changed no row.  A write goes out ONCE
+//   and it is never retried.
+//
+//   The bodies carry the fields of the CLIENT and nothing else: no id, no
+//   loadcon, no status (except the activation, which sends ONLY the status),
+//   no created_by and no created_at.
+//
+// THE MONEY
+//   The value of a load travels as the STRING that was typed.  It is never a
+//   number of JavaScript and no arithmetic is ever done on it - the rounding
+//   of an amount is the work of the database.
 // ---------------------------------------------------------------------------
 
 import { supabase } from './supabase';
+import { messageFor, type ServerError } from './errors';
 import type { Profile } from './roles';
+
+/** The columns of a row - the shape of the answer of the database. */
+export type Row = Record<string, unknown>;
 
 /** A row of the list of the loads. */
 export interface LoadRow {
@@ -27,6 +46,17 @@ export interface LoadRow {
    * an amount.
    */
   load_value_zar: string | null;
+  /**
+   * The seven fields of BE-1.  The list of the loads does not ask for them,
+   * so they are only there when the DETAIL of the load was read.
+   */
+  customer_reference?: string | null;
+  customer_request_details?: string | null;
+  commercial_requirements?: string | null;
+  depot?: string | null;
+  controller?: string | null;
+  loadcon_sent_to_transporter_at?: string | null;
+  loadcon_sent_to_customer_at?: string | null;
 }
 
 /** A row of the legs of a load. */
@@ -37,6 +67,81 @@ export interface LegRow {
   status: string | null;
   delivery_date: string | null;
   vehicle_id: string | null;
+  /** The three fields of BE-1 of the leg. */
+  transporter_id?: string | null;
+  loading_address?: string | null;
+  offloading_address?: string | null;
+  driver_id?: string | null;
+}
+
+/** A row of the timeline of a leg. */
+export interface MilestoneRow {
+  id: string;
+  leg_id: string;
+  milestone_type: string | null;
+  occurred_at: string | null;
+  comment: string | null;
+  created_at: string | null;
+}
+
+/** A row of the address book - a customer of the pick-list. */
+export interface CustomerRow {
+  id: string;
+  name: string | null;
+}
+
+/** A row of the address book - a transporter of the pick-list. */
+export interface TransporterRow {
+  id: string;
+  name: string | null;
+}
+
+/** A row of the pick-list of the trucks. */
+export interface VehicleRow {
+  id: string;
+  transporter_id: string | null;
+  registration: string | null;
+}
+
+/** A row of the pick-list of the drivers. */
+export interface DriverRow {
+  id: string;
+  transporter_id: string | null;
+  full_name: string | null;
+  licence_number: string | null;
+}
+
+/** The columns of the loads of the list. */
+const LOAD_COLUMNS = 'id, loadcon, kind, status, notes, load_value_zar::text';
+
+/** The columns of the loads of the detail - the list and the seven of BE-1. */
+const LOAD_DETAIL_COLUMNS = `${LOAD_COLUMNS}, customer_reference, customer_request_details, commercial_requirements, depot, controller, loadcon_sent_to_transporter_at, loadcon_sent_to_customer_at`;
+
+/** The columns of the legs - the ones of UI-1 and the three of BE-1. */
+const LEG_COLUMNS =
+  'id, load_id, seq, status, delivery_date, vehicle_id, transporter_id, loading_address, offloading_address, driver_id';
+
+/** The columns of the timeline of a leg. */
+const MILESTONE_COLUMNS = 'id, leg_id, milestone_type, occurred_at, comment, created_at';
+
+/** The six types of a milestone - the types of the database. */
+export const MILESTONE_TYPES = [
+  'loading',
+  'loaded',
+  'in_transit',
+  'border_post',
+  'offloading',
+  'offloaded',
+] as const;
+
+/** The answer of a write. */
+export interface WriteResult {
+  /** Whether the database changed a row. */
+  ok: boolean;
+  /** The refusal of the server, unchanged - null when there was none. */
+  message: string | null;
+  /** The row that the database returned - null when there was none. */
+  row: Row | null;
 }
 
 /**
@@ -65,7 +170,7 @@ export async function fetchProfile(userId: string): Promise<Profile | null> {
 export async function fetchLoads(): Promise<LoadRow[]> {
   const { data, error } = await supabase
     .from('loads')
-    .select('id, loadcon, kind, status, notes, load_value_zar::text')
+    .select(LOAD_COLUMNS)
     .order('created_at', { ascending: false });
 
   if (error) throw error;
@@ -74,7 +179,7 @@ export async function fetchLoads(): Promise<LoadRow[]> {
 }
 
 /**
- * Reads one load.
+ * Reads one load with the seven fields of BE-1.
  *
  * @param loadId the id of the load
  * @returns the load, or null when it may not be read
@@ -82,7 +187,7 @@ export async function fetchLoads(): Promise<LoadRow[]> {
 export async function fetchLoad(loadId: string): Promise<LoadRow | null> {
   const { data, error } = await supabase
     .from('loads')
-    .select('id, loadcon, kind, status, notes, load_value_zar::text')
+    .select(LOAD_DETAIL_COLUMNS)
     .eq('id', loadId)
     .maybeSingle();
 
@@ -100,13 +205,30 @@ export async function fetchLoad(loadId: string): Promise<LoadRow | null> {
 export async function fetchLegs(loadId: string): Promise<LegRow[]> {
   const { data, error } = await supabase
     .from('legs')
-    .select('id, load_id, seq, status, delivery_date, vehicle_id')
+    .select(LEG_COLUMNS)
     .eq('load_id', loadId)
     .order('seq', { ascending: true });
 
   if (error) throw error;
 
   return (data as LegRow[] | null) ?? [];
+}
+
+/**
+ * Reads the timeline of a leg.
+ *
+ * @param legId the id of the leg
+ * @returns the milestones of the leg
+ */
+export async function fetchMilestones(legId: string): Promise<MilestoneRow[]> {
+  const { data, error } = await supabase
+    .from('leg_milestones')
+    .select(MILESTONE_COLUMNS)
+    .eq('leg_id', legId);
+
+  if (error) throw error;
+
+  return (data as MilestoneRow[] | null) ?? [];
 }
 
 /**
@@ -135,4 +257,603 @@ export async function fetchRegistrations(vehicleIds: string[]): Promise<Map<stri
   }
 
   return registrations;
+}
+
+/**
+ * Reads the customers of the form of the new load.
+ *
+ * @returns the customers of the address book
+ */
+export async function fetchCustomers(): Promise<CustomerRow[]> {
+  const { data, error } = await supabase
+    .from('customers')
+    .select('id, name')
+    .order('name', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as CustomerRow[] | null) ?? [];
+}
+
+/**
+ * Reads the transporters of the pick-list of the legs.
+ *
+ * @returns the transporters of the address book
+ */
+export async function fetchTransporters(): Promise<TransporterRow[]> {
+  const { data, error } = await supabase
+    .from('transporters')
+    .select('id, name')
+    .order('name', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as TransporterRow[] | null) ?? [];
+}
+
+/**
+ * Reads the trucks of ONE transporter.
+ *
+ * A transporter that is not there asks for nothing at all - and a list that
+ * could not be read is an ERROR and never an empty list.
+ *
+ * @param transporterId the id of the transporter - null asks for nothing
+ * @returns the trucks of the transporter
+ */
+export async function fetchVehicles(transporterId: string | null): Promise<VehicleRow[]> {
+  if (typeof transporterId !== 'string' || transporterId === '') return [];
+
+  const { data, error } = await supabase
+    .from('transporter_vehicles')
+    .select('id, transporter_id, registration')
+    .eq('transporter_id', transporterId)
+    .order('registration', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as VehicleRow[] | null) ?? [];
+}
+
+/**
+ * Reads the drivers of ONE transporter.
+ *
+ * A leg without a transporter has NO driver at all - and a list that could
+ * not be read is an ERROR and never an empty list.
+ *
+ * @param transporterId the id of the transporter - null asks for nothing
+ * @returns the drivers of the transporter
+ */
+export async function fetchDrivers(transporterId: string | null): Promise<DriverRow[]> {
+  if (typeof transporterId !== 'string' || transporterId === '') return [];
+
+  const { data, error } = await supabase
+    .from('transporter_drivers')
+    .select('id, transporter_id, full_name, licence_number')
+    .eq('transporter_id', transporterId)
+    .order('full_name', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as DriverRow[] | null) ?? [];
+}
+
+// ---------------------------------------------------------------------------
+// THE BODIES OF THE WRITES
+// ---------------------------------------------------------------------------
+
+/**
+ * The text that is not there - a blank text is nothing at all.
+ *
+ * @param value the text
+ * @returns the text, or null when there is nothing visible
+ */
+function blankToNull(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+
+  return value.trim() === '' ? null : value;
+}
+
+/**
+ * The body of the INSERT of a load.
+ *
+ * The loadcon and the status belong to the database and the fields of BE-1
+ * are only there when they were filled in.  The value of the load is the
+ * string that was typed - and it is NULL when it is blank.
+ *
+ * @param values the values of the form
+ * @returns the body
+ */
+export function loadInsertPayload(values: {
+  kind: string;
+  customerId: string | null;
+  notes: string | null;
+  loadValue: string | null;
+  customerReference?: string;
+  customerRequestDetails?: string;
+  commercialRequirements?: string;
+  depot?: string;
+  controller?: string;
+}): Row {
+  const payload: Row = {
+    kind: values.kind,
+    customer_id: values.customerId === '' ? null : values.customerId,
+    notes: values.notes === '' ? null : values.notes,
+    load_value_zar: blankToNull(values.loadValue),
+  };
+
+  if (values.customerReference !== undefined) payload.customer_reference = values.customerReference;
+  if (values.customerRequestDetails !== undefined) {
+    payload.customer_request_details = values.customerRequestDetails;
+  }
+  if (values.commercialRequirements !== undefined) {
+    payload.commercial_requirements = values.commercialRequirements;
+  }
+  if (values.depot !== undefined) payload.depot = values.depot;
+  if (values.controller !== undefined) payload.controller = values.controller;
+
+  return payload;
+}
+
+/**
+ * The body of the INSERT of a leg.
+ *
+ * A draft leg may be incomplete: the transporter, the truck, the date and the
+ * driver are NULL when they are not there.
+ *
+ * @param values the values of the form
+ * @returns the body
+ */
+export function legInsertPayload(values: {
+  loadId: string;
+  seq: number;
+  transporterId: string | null;
+  vehicleId: string | null;
+  deliveryDate: string | null;
+  loadingAddress: string | null;
+  offloadingAddress: string | null;
+  driverId: string | null;
+}): Row {
+  return {
+    load_id: values.loadId,
+    seq: values.seq,
+    transporter_id: values.transporterId === '' ? null : values.transporterId,
+    vehicle_id: values.vehicleId === '' ? null : values.vehicleId,
+    delivery_date: values.deliveryDate === '' ? null : values.deliveryDate,
+    loading_address: values.loadingAddress,
+    offloading_address: values.offloadingAddress,
+    driver_id: values.driverId === '' ? null : values.driverId,
+  };
+}
+
+/**
+ * The body of the UPDATE of an existing leg - the two addresses and the
+ * driver, and nothing else.
+ *
+ * @param values the values of the form
+ * @returns the body
+ */
+export function legEditPayload(values: {
+  loadingAddress: string | null;
+  offloadingAddress: string | null;
+  driverId: string | null;
+}): Row {
+  return {
+    loading_address: values.loadingAddress,
+    offloading_address: values.offloadingAddress,
+    driver_id: values.driverId === '' ? null : values.driverId,
+  };
+}
+
+/**
+ * The body of the UPDATE of the seven fields of BE-1 of a load.
+ *
+ * @param values the values of the form
+ * @returns the body
+ */
+export function loadFieldsPayload(values: {
+  customerReference: string | null;
+  customerRequestDetails: string | null;
+  commercialRequirements: string | null;
+  depot: string | null;
+  controller: string | null;
+  loadconSentToTransporterAt: string | null;
+  loadconSentToCustomerAt: string | null;
+  originalLoadconSentToTransporterAt?: string | null;
+  originalLoadconSentToCustomerAt?: string | null;
+}): Row {
+  const payload: Row = {
+    customer_reference: values.customerReference,
+    customer_request_details: values.customerRequestDetails,
+    commercial_requirements: values.commercialRequirements,
+    depot: values.depot,
+    controller: values.controller,
+  };
+
+  const toTransporter = timestampPayload(
+    values.loadconSentToTransporterAt,
+    values.originalLoadconSentToTransporterAt,
+  );
+
+  const toCustomer = timestampPayload(
+    values.loadconSentToCustomerAt,
+    values.originalLoadconSentToCustomerAt,
+  );
+
+  // A timestamp that is invalid or incomplete is NOT submitted at all.
+  if (toTransporter !== undefined) payload.loadcon_sent_to_transporter_at = toTransporter;
+  if (toCustomer !== undefined) payload.loadcon_sent_to_customer_at = toCustomer;
+
+  return payload;
+}
+
+/**
+ * The body of the INSERT of a milestone.
+ *
+ * @param values the values of the form
+ * @returns the body, or null when the moment is not a moment
+ */
+export function milestoneInsertPayload(values: {
+  legId: string;
+  milestoneType: string;
+  occurredAt: string;
+  comment: string | null;
+}): Row | null {
+  const moment = localDateTimeToIso(values.occurredAt);
+
+  if (moment === null) return null;
+
+  return {
+    leg_id: values.legId,
+    milestone_type: values.milestoneType,
+    occurred_at: moment,
+    comment: values.comment,
+  };
+}
+
+/**
+ * The body of the UPDATE of a milestone - the type, the moment and the
+ * comment, and nothing else.
+ *
+ * @param values the values of the form
+ * @returns the body, or null when the moment is not a moment
+ */
+export function milestoneEditPayload(values: {
+  milestoneType: string;
+  occurredAt: string;
+  comment: string | null;
+  originalOccurredAt?: string | null;
+}): Row | null {
+  const moment = momentPayload(values.occurredAt, values.originalOccurredAt);
+
+  if (moment === null) return null;
+
+  return {
+    milestone_type: values.milestoneType,
+    occurred_at: moment,
+    comment: values.comment,
+  };
+}
+
+/**
+ * The seq of the leg that comes next - the legs that are there are never
+ * renumbered.
+ *
+ * @param legs the legs of the load
+ * @returns the seq of the next leg
+ */
+export function nextSeq(legs: { seq: number | null }[]): number {
+  let highest = 0;
+
+  for (const leg of legs) {
+    if (typeof leg.seq === 'number' && Number.isFinite(leg.seq) && leg.seq > highest) {
+      highest = leg.seq;
+    }
+  }
+
+  return highest + 1;
+}
+
+/** A milestone that carries the three things that the order needs. */
+export interface MilestoneLike {
+  id: string;
+  occurred_at: string | null;
+  created_at: string | null;
+}
+
+/**
+ * The order of the timeline of a leg: by the moment of the milestone, then by
+ * the moment of its creation and then by its id.
+ *
+ * @param rows the milestones
+ * @returns the milestones in the order of the reader
+ */
+export function orderMilestones<T extends MilestoneLike>(rows: T[]): T[] {
+  return [...rows].sort((one, other) => {
+    const moment = compareMoments(one.occurred_at, other.occurred_at);
+
+    if (moment !== 0) return moment;
+
+    const created = compareMoments(one.created_at, other.created_at);
+
+    if (created !== 0) return created;
+
+    if (one.id === other.id) return 0;
+
+    return one.id < other.id ? -1 : 1;
+  });
+}
+
+/**
+ * Compares two moments - a moment that is not there comes last.
+ *
+ * @param one   the first moment
+ * @param other the second moment
+ * @returns the order of the two
+ */
+function compareMoments(one: string | null, other: string | null): number {
+  const first = typeof one === 'string' ? one : '';
+  const second = typeof other === 'string' ? other : '';
+
+  if (first === second) return 0;
+  if (first === '') return 1;
+  if (second === '') return -1;
+
+  return first < second ? -1 : 1;
+}
+
+/**
+ * Two digits of a number - a zero in front of them.
+ *
+ * @param value the number
+ * @param size  the number of the digits
+ * @returns the digits
+ */
+function pad(value: number, size = 2): string {
+  return String(value).padStart(size, '0');
+}
+
+/**
+ * The offset of the zone of the browser - the offset that makes the moment
+ * of a local date and time unambiguous.
+ *
+ * @param date the moment
+ * @returns the offset, like "+02:00"
+ */
+function offsetOf(date: Date): string {
+  const minutes = -date.getTimezoneOffset();
+  const sign = minutes < 0 ? '-' : '+';
+  const absolute = minutes < 0 ? -minutes : minutes;
+  const hours = (absolute - (absolute % 60)) / 60;
+
+  return `${sign}${pad(hours)}:${pad(absolute % 60)}`;
+}
+
+/**
+ * A local date and time as an ISO with the offset of the zone of the
+ * browser.  The wall clock of the local time is kept - the moment is the
+ * truth and the text of the ISO is the work of the implementation.
+ *
+ * @param value the local date and time - "2026-11-23T10:30"
+ * @returns the ISO, or null when the value is not a date and a time
+ */
+export function localDateTimeToIso(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] === undefined ? 0 : Number(match[6]);
+
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > 31) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+
+  const local = new Date(year, month - 1, day, hour, minute, second, 0);
+
+  // THE DATE MUST NOT ROLL OVER - the 31st of February is not a date.
+  if (
+    local.getFullYear() !== year ||
+    local.getMonth() !== month - 1 ||
+    local.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return `${pad(local.getFullYear(), 4)}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}T${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}.${pad(local.getMilliseconds(), 3)}${offsetOf(local)}`;
+}
+
+/**
+ * An ISO as the local date and time of a field of a form.
+ *
+ * @param iso the ISO of the server - null when there is none
+ * @returns the local date and time, or an empty text
+ */
+export function localInputValue(iso: string | null | undefined): string {
+  if (typeof iso !== 'string' || iso.trim() === '') return '';
+
+  const moment = new Date(iso);
+
+  if (Number.isNaN(moment.getTime())) return '';
+
+  return `${pad(moment.getFullYear(), 4)}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}T${pad(moment.getHours())}:${pad(moment.getMinutes())}`;
+}
+
+/**
+ * The body of a timestamp of a form.
+ *
+ * A timestamp that was cleared is NULL, a timestamp that was not changed
+ * keeps the ISO of the server byte for byte, and a timestamp that is invalid
+ * or incomplete is NOT submitted at all.
+ *
+ * @param value    the value of the field
+ * @param original the ISO of the server - null when there is none
+ * @returns the value of the body, or undefined when it is not submitted
+ */
+function timestampPayload(
+  value: string | null | undefined,
+  original: string | null | undefined,
+): string | null | undefined {
+  const typed = typeof value === 'string' ? value.trim() : '';
+
+  if (typed === '') return null;
+
+  if (typeof original === 'string' && original !== '' && typed === localInputValue(original)) {
+    return original;
+  }
+
+  const iso = localDateTimeToIso(typed);
+
+  return iso === null ? undefined : iso;
+}
+
+/**
+ * The moment of a milestone.
+ *
+ * A moment that was not changed keeps the ISO of the server byte for byte,
+ * and a moment that is invalid or incomplete is NOT submitted at all.
+ *
+ * @param value    the value of the field
+ * @param original the ISO of the server - null when there is none
+ * @returns the moment, or null when it is not submitted
+ */
+function momentPayload(value: string | null | undefined, original: string | null | undefined): string | null {
+  const typed = typeof value === 'string' ? value.trim() : '';
+
+  if (typed === '') return null;
+
+  if (typeof original === 'string' && original !== '' && typed === localInputValue(original)) {
+    return original;
+  }
+
+  return localDateTimeToIso(typed);
+}
+
+// ---------------------------------------------------------------------------
+// THE WRITES
+// ---------------------------------------------------------------------------
+
+/**
+ * The answer of a write.
+ *
+ * @param run the write itself
+ * @returns the answer of the write
+ */
+async function write(run: () => PromiseLike<{ data: unknown; error: ServerError | null }>): Promise<WriteResult> {
+  const { data, error } = await run();
+  const row = (data as Row | null) ?? null;
+  const message = messageFor(error, row === null ? 0 : 1);
+
+  return { ok: error === null && row !== null, message, row };
+}
+
+/**
+ * The INSERT of a load.  The body carries the fields of the client only.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function createLoad(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('loads')
+      .insert(payload)
+      .select('id, loadcon, kind, status, notes, load_value_zar::text')
+      .single(),
+  );
+}
+
+/**
+ * The INSERT of a leg.  The body carries the fields of the client only.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function addLeg(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('legs').insert(payload).select('id, load_id, seq, status').single(),
+  );
+}
+
+/**
+ * The UPDATE of the status of a load - the activation.  It sends ONLY the
+ * status and the id of the load.
+ *
+ * @param loadId the id of the load
+ * @returns the answer of the write
+ */
+export async function activateLoad(loadId: string): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('loads')
+      .update({ status: 'active' })
+      .eq('id', loadId)
+      .select('id, loadcon, status')
+      .single(),
+  );
+}
+
+/**
+ * The UPDATE of the seven fields of BE-1 of a load.
+ *
+ * @param loadId  the id of the load
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function updateLoadFields(loadId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('loads').update(payload).eq('id', loadId).select('id, loadcon, status').single(),
+  );
+}
+
+/**
+ * The UPDATE of the addresses and the driver of a leg.
+ *
+ * @param legId   the id of the leg
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function updateLeg(legId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('legs').update(payload).eq('id', legId).select('id, status').single(),
+  );
+}
+
+/**
+ * The INSERT of a milestone.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function addMilestone(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('leg_milestones')
+      .insert(payload)
+      .select('id, leg_id, milestone_type, occurred_at, comment, created_at')
+      .single(),
+  );
+}
+
+/**
+ * The UPDATE of a milestone - the type, the moment and the comment.
+ *
+ * @param milestoneId the id of the milestone
+ * @param payload     the body
+ * @returns the answer of the write
+ */
+export async function updateMilestone(milestoneId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('leg_milestones')
+      .update(payload)
+      .eq('id', milestoneId)
+      .select('id, leg_id, milestone_type, occurred_at, comment, created_at')
+      .single(),
+  );
 }

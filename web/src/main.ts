@@ -28,17 +28,50 @@
 
 import type { Session } from '@supabase/supabase-js';
 
-import { fetchLegs, fetchLoad, fetchLoads, fetchProfile, fetchRegistrations } from './api';
-import type { LegRow, LoadRow } from './api';
+import {
+  activateLoad,
+  addLeg,
+  addMilestone,
+  fetchCustomers,
+  fetchDrivers,
+  fetchLegs,
+  fetchLoad,
+  fetchLoads,
+  fetchMilestones,
+  fetchProfile,
+  fetchRegistrations,
+  fetchTransporters,
+  fetchVehicles,
+  legEditPayload,
+  legInsertPayload,
+  loadFieldsPayload,
+  loadInsertPayload,
+  milestoneEditPayload,
+  milestoneInsertPayload,
+  nextSeq,
+  updateLeg,
+  updateLoadFields,
+  updateMilestone,
+  createLoad,
+} from './api';
+import type {
+  CustomerRow,
+  DriverRow,
+  LegRow,
+  LoadRow,
+  MilestoneRow,
+  TransporterRow,
+} from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose } from './confirm';
 import { clear, el } from './dom';
+import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import { canClose, routeFor, type Profile } from './roles';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
-import { renderLoadDetail } from './views/load-detail';
-import { renderLoads } from './views/loads';
+import { renderLoadDetail, type ActionMessage, type LegValues, type LoadFieldsValues, type MilestoneValues, type PickLists } from './views/load-detail';
+import { renderLoads, type LoadValues } from './views/loads';
 import { renderLogin, clearPasswordField } from './views/login';
 import { renderNoAccess } from './views/no-access';
 import { PROFILE_ERROR, renderProfileError } from './views/profile-error';
@@ -99,6 +132,58 @@ let idleNotice: string | null = null;
 
 /** The message of the last refusal of the sign in. */
 let loginError: string | null = null;
+
+/**
+ * The refusal of the last action of UI-2A and the place where it belongs.
+ *
+ * There is ONE box of that kind on the screen: the refusal of the last
+ * action.  The message of the server is shown UNCHANGED - no prefix, no
+ * rewording and no change of the case.
+ */
+let actionMessage: ActionMessage | null = null;
+
+/**
+ * Whether the forms of UI-2A are open.
+ *
+ * The forms live in the state of the app and not in the markup: a write is
+ * followed by a read of the server and by a paint of the page, and the forms
+ * that the user opened are still open after that paint.
+ */
+let creating = false;
+let editing = false;
+let addingLeg = false;
+let addingMilestoneFor: string | null = null;
+let editingMilestone: string | null = null;
+
+/** The customers of the form of a new load. */
+let customersOfTheForm: CustomerRow[] = [];
+
+/** The transporters of the form of a new leg. */
+let transportersOfTheForm: TransporterRow[] = [];
+
+/**
+ * The legs of the load that is on the screen - the seq of the next leg is
+ * one after the seq that the reader sees.
+ */
+let legsOfTheScreen: LegRow[] = [];
+
+/**
+ * The load that is on the screen - the ISO of the server of a timestamp that
+ * was not changed is kept byte for byte.
+ */
+let loadOfTheScreen: LoadRow | null = null;
+
+/**
+ * The milestones that are on the screen - by the id of the milestone.  The
+ * ISO of the server of a moment that was not changed is kept byte for byte.
+ */
+const milestonesOfTheScreen = new Map<string, MilestoneRow>();
+
+/**
+ * Whether a write of UI-2A is on its way - the buttons of the write are
+ * dead while it is, and a write is never sent twice.
+ */
+let writing = false;
 
 /** The message of the last password reset. */
 let forgotMessage: string | null = null;
@@ -485,12 +570,567 @@ async function handleClose(
 }
 
 /**
+ * The words of a refusal of the server - the message of the server,
+ * unchanged.
+ *
+ * @param error the error
+ * @returns the words
+ */
+function wordsOf(error: unknown): string {
+  if (error instanceof Error && error.message !== '') return error.message;
+
+  return 'The database could not be reached.';
+}
+
+/**
+ * Opens the form of a new load - the customers of the pick-list are read
+ * first.
+ */
+async function handleCreateOpen(): Promise<void> {
+  actionMessage = null;
+
+  try {
+    const customers = await fetchCustomers();
+
+    if (session === null) return;
+
+    customersOfTheForm = customers;
+    creating = true;
+
+    await render();
+  } catch (error) {
+    if (session === null) return;
+
+    actionMessage = { scope: 'page', text: wordsOf(error) };
+
+    await render();
+  }
+}
+
+/**
+ * Throws the form of a new load away - NOTHING is written.
+ */
+function handleCancelCreate(): void {
+  creating = false;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Creates a draft load.
+ *
+ * The loadcon and the status belong to the database: the body carries the
+ * fields of the client only.  On success the load is read again and its own
+ * page is opened.
+ *
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const payload = loadInsertPayload({
+      kind: values.kind,
+      customerId: values.customerId,
+      notes: values.notes,
+      loadValue: values.loadValue,
+      customerReference: values.customerReference ?? undefined,
+      customerRequestDetails: values.customerRequestDetails ?? undefined,
+      commercialRequirements: values.commercialRequirements ?? undefined,
+      depot: values.depot ?? undefined,
+      controller: values.controller ?? undefined,
+    });
+
+    const result = await createLoad(payload);
+
+    // The user may have signed out while the write was on its way.
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: 'load-create', text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const id = typeof result.row?.id === 'string' ? result.row.id : null;
+
+    if (id === null) {
+      actionMessage = { scope: 'load-create', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    creating = false;
+
+    // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE - the page of the
+    // load reads it again from the server.
+    navigate(`/loads/${id}`);
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of a new leg - the transporters of the pick-list are read
+ * first.
+ */
+async function handleAddLegOpen(): Promise<void> {
+  actionMessage = null;
+
+  try {
+    const transporters = await fetchTransporters();
+
+    if (session === null) return;
+
+    transportersOfTheForm = transporters;
+    addingLeg = true;
+
+    await render();
+  } catch (error) {
+    if (session === null) return;
+
+    actionMessage = { scope: 'page', text: wordsOf(error) };
+
+    await render();
+  }
+}
+
+/**
+ * Throws the form of a new leg away - NOTHING is written.
+ */
+function handleCancelAddLeg(): void {
+  addingLeg = false;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Adds a leg to the load.
+ *
+ * The seq of the leg is one after the seq that the reader sees and the legs
+ * that are there are never renumbered.  The status of the leg belongs to the
+ * database.
+ *
+ * @param loadId the id of the load
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveLeg(
+  loadId: string,
+  values: LegValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const payload = legInsertPayload({
+      loadId,
+      seq: nextSeq(legsOfTheScreen),
+      transporterId: values.transporterId,
+      vehicleId: values.vehicleId,
+      deliveryDate: values.deliveryDate,
+      loadingAddress: values.loadingAddress,
+      offloadingAddress: values.offloadingAddress,
+      driverId: values.driverId,
+    });
+
+    const result = await addLeg(payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: 'leg-add', text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    addingLeg = false;
+
+    // THE READ AGAIN - the interface never believes its own state.
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Activates a draft load.
+ *
+ * The write carries ONLY the status and the id of the load: the database
+ * decides whether the load may be activated and the refusal is shown
+ * UNCHANGED.  A write is never tried a second time.
+ *
+ * @param loadId the id of the load
+ * @param button the button that was clicked
+ */
+async function handleActivate(loadId: string, button: HTMLButtonElement): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const result = await activateLoad(loadId);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: 'activate', text: result.message ?? NO_CHANGE };
+    }
+
+    // Whether the write worked or was refused, the load is read again.
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the edit of the fields of BE-1 and of the legs - or closes it.
+ */
+function handleEdit(): void {
+  editing = !editing;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Closes the edit - NOTHING is written.
+ */
+function handleCancelEdit(): void {
+  editing = false;
+  editingMilestone = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Saves the seven fields of BE-1 of a load.
+ *
+ * The body carries those seven columns and nothing else, and the text goes
+ * as it was typed: the database normalises it or refuses it.
+ *
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElement): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const load = loadOfTheScreen;
+
+    const payload = loadFieldsPayload({
+      customerReference: values.customerReference,
+      customerRequestDetails: values.customerRequestDetails,
+      commercialRequirements: values.commercialRequirements,
+      depot: values.depot,
+      controller: values.controller,
+      loadconSentToTransporterAt: values.loadconSentToTransporterAt,
+      loadconSentToCustomerAt: values.loadconSentToCustomerAt,
+      originalLoadconSentToTransporterAt: load?.loadcon_sent_to_transporter_at ?? null,
+      originalLoadconSentToCustomerAt: load?.loadcon_sent_to_customer_at ?? null,
+    });
+
+    if (!load) {
+      actionMessage = { scope: 'load-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = await updateLoadFields(load.id, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: 'load-edit', text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    editing = false;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Saves the addresses and the driver of a leg - and nothing else.
+ *
+ * @param legId  the id of the leg
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveLegEdit(
+  legId: string,
+  values: LegValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const payload = legEditPayload({
+      loadingAddress: values.loadingAddress,
+      offloadingAddress: values.offloadingAddress,
+      driverId: values.driverId,
+    });
+
+    const result = await updateLeg(legId, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: `leg-edit:${legId}`, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    editing = false;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of a new milestone of a leg.
+ *
+ * @param legId the id of the leg
+ */
+function handleAddMilestoneOpen(legId: string): void {
+  addingMilestoneFor = legId;
+  editingMilestone = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Closes the form of a new milestone - NOTHING is written.
+ */
+function handleCancelMilestone(): void {
+  addingMilestoneFor = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Opens the form of the edit of a milestone.
+ *
+ * @param milestoneId the id of the milestone
+ */
+function handleEditMilestoneOpen(milestoneId: string): void {
+  editingMilestone = milestoneId;
+  addingMilestoneFor = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Closes the form of the edit of a milestone - NOTHING is written.
+ */
+function handleCancelMilestoneEdit(): void {
+  editingMilestone = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Adds a milestone to the timeline of a leg.
+ *
+ * The body carries the leg, the type, the moment and the comment - and
+ * nothing else: the creator and the creation time belong to the server.
+ *
+ * @param legId  the id of the leg
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveMilestone(
+  legId: string,
+  values: MilestoneValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const payload = milestoneInsertPayload({
+      legId,
+      milestoneType: values.milestoneType,
+      occurredAt: values.occurredAt,
+      comment: values.comment,
+    });
+
+    // A moment that is invalid or incomplete is NOT submitted.
+    if (payload === null) {
+      actionMessage = { scope: `milestone-add:${legId}`, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = await addMilestone(payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: `milestone-add:${legId}`, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    addingMilestoneFor = null;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Saves the type, the moment and the comment of a milestone - and nothing
+ * else.
+ *
+ * @param milestoneId the id of the milestone
+ * @param values      the values of the form
+ * @param button      the button that was clicked
+ */
+async function handleSaveMilestoneEdit(
+  milestoneId: string,
+  values: MilestoneValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const milestone = milestonesOfTheScreen.get(milestoneId);
+
+    const payload = milestoneEditPayload({
+      milestoneType: values.milestoneType,
+      occurredAt: values.occurredAt,
+      comment: values.comment,
+      originalOccurredAt: milestone?.occurred_at ?? null,
+    });
+
+    // A moment that is invalid or incomplete is NOT submitted.
+    if (payload === null) {
+      actionMessage = { scope: `milestone-edit:${milestoneId}`, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = await updateMilestone(milestoneId, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: `milestone-edit:${milestoneId}`, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    editingMilestone = null;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Reads the trucks and the drivers of a transporter.
+ *
+ * A list that could not be read is an ERROR and never an empty list: the
+ * refusal is shown and the empty list is NOT shown in its place.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the lists - and the refusal, when there was one
+ */
+async function handlePickLists(transporterId: string): Promise<PickLists> {
+  try {
+    const [vehicles, drivers] = await Promise.all([
+      fetchVehicles(transporterId),
+      fetchDrivers(transporterId),
+    ]);
+
+    return { vehicles, drivers, error: null };
+  } catch (error) {
+    if (session !== null) {
+      actionMessage = { scope: 'leg-add', text: wordsOf(error) };
+
+      await render();
+    }
+
+    return { vehicles: [], drivers: [], error: wordsOf(error) };
+  }
+}
+
+/**
  * Paints the page that says that the database could not be reached.
  *
  * @param error the error
  */
-function paintFailure(error: unknown): void {
-  const message = error instanceof Error ? error.message : 'The database could not be reached.';
+function paintFailure(error: unknown): void {  const message = error instanceof Error ? error.message : 'The database could not be reached.';
 
   paint(
     el(
@@ -529,11 +1169,22 @@ async function paintLoads(stamp: RenderStamp): Promise<void> {
     renderLoads({
       loads,
       mayClose: canClose(profile?.role),
+      role: profile?.role ?? null,
+      customers: customersOfTheForm,
+      creating,
+      message: actionMessage,
       errors,
       onOpen: (id) => navigate(`/loads/${id}`),
       onClose: handleClose,
       onLogout: () => {
         void handleLogout();
+      },
+      onCreate: () => {
+        void handleCreateOpen();
+      },
+      onCancelCreate: handleCancelCreate,
+      onSaveLoad: (values, button) => {
+        void handleSaveLoad(values, button);
       },
     }),
   );
@@ -572,6 +1223,25 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
     return;
   }
 
+  // THE TIMELINE OF EVERY LEG - the milestones of the legs of the load.
+  const timelines = new Map<string, MilestoneRow[]>();
+
+  try {
+    const answers = await Promise.all(legs.map((leg) => fetchMilestones(leg.id)));
+
+    for (const [index, leg] of legs.entries()) {
+      timelines.set(leg.id, answers[index]);
+    }
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
+
+    paintFailure(error);
+
+    return;
+  }
+
+  if (!isCurrent(stamp)) return;
+
   let registrations: Map<string, string>;
 
   try {
@@ -588,15 +1258,87 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
 
   if (!isCurrent(stamp)) return;
 
+  // THE DRIVERS OF THE LEGS - the name of a driver is for the reader of the
+  // screen.  A driver that may not be read has no name: the list of the
+  // drivers of the FORMS is read again when the form needs it.
+  const drivers = new Map<string, DriverRow>();
+  const transportersOfTheLegs = new Set<string>();
+
+  for (const leg of legs) {
+    if (typeof leg.transporter_id === 'string' && leg.transporter_id !== '') {
+      transportersOfTheLegs.add(leg.transporter_id);
+    }
+  }
+
+  for (const transporterId of transportersOfTheLegs) {
+    try {
+      const list = await fetchDrivers(transporterId);
+
+      for (const driver of list) drivers.set(driver.id, driver);
+    } catch {
+      // A driver that may not be read has no name - the list of the forms is
+      // read again when the form needs it, and THAT read is an error.
+    }
+  }
+
+  if (!isCurrent(stamp)) return;
+
+  // THE STATE OF THE SCREEN - the forms of UI-2A and the ISO of the server.
+  loadOfTheScreen = load;
+  legsOfTheScreen = legs;
+  milestonesOfTheScreen.clear();
+
+  for (const milestones of timelines.values()) {
+    for (const milestone of milestones) milestonesOfTheScreen.set(milestone.id, milestone);
+  }
+
   paint(
     renderLoadDetail({
       load,
       legs,
+      milestones: timelines,
+      drivers,
+      transporters: transportersOfTheForm,
       registrations,
+      role: profile?.role ?? null,
       mayClose: canClose(profile?.role),
+      editing,
+      addingLeg,
+      addingMilestoneFor,
+      editingMilestone,
+      message: actionMessage,
       errors,
       onClose: handleClose,
       onBack: () => navigate('/loads'),
+      onEdit: handleEdit,
+      onCancelEdit: handleCancelEdit,
+      onAddLeg: () => {
+        void handleAddLegOpen();
+      },
+      onCancelAddLeg: handleCancelAddLeg,
+      onActivate: (loadId, button) => {
+        void handleActivate(loadId, button);
+      },
+      onSaveFields: (values, button) => {
+        void handleSaveFields(values, button);
+      },
+      onSaveLeg: (values, button) => {
+        void handleSaveLeg(load.id, values, button);
+      },
+      onSaveLegEdit: (legId, values, button) => {
+        void handleSaveLegEdit(legId, values, button);
+      },
+      onAddMilestone: handleAddMilestoneOpen,
+      onCancelMilestone: handleCancelMilestone,
+      onCancelMilestoneEdit: handleCancelMilestoneEdit,
+      onSaveMilestone: (legId, values, button) => {
+        void handleSaveMilestone(legId, values, button);
+      },
+      onEditMilestone: handleEditMilestoneOpen,
+      onSaveMilestoneEdit: (milestoneId, values, button) => {
+        void handleSaveMilestoneEdit(milestoneId, values, button);
+      },
+      onPickLists: handlePickLists,
     }),
   );
 }
@@ -820,6 +1562,15 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 });
 
 onRouteChange(() => {
+  // THE FORMS OF UI-2A BELONG TO THE PAGE - a page that is left has no form
+  // any more, and nothing is written by leaving it.
+  creating = false;
+  editing = false;
+  addingLeg = false;
+  addingMilestoneFor = null;
+  editingMilestone = null;
+  actionMessage = null;
+
   void render();
 });
 

@@ -14,6 +14,14 @@ import { expect, test } from '@playwright/test';
 //   computer signs the user out of their other devices as well.  The idle
 //   logout has to ask for the scope "local" - and the query of the call
 //   carries it.
+//
+// THE LOG OUT BUTTON - THE SAME SCOPE "local"
+//   The decision of Max of 23 Nov: the explicit "Log out" button of the page
+//   signs THIS device out only, exactly like the idle logout.  The button may
+//   NOT keep the default of the SDK ("global"), for a user who logs out on
+//   purpose is still out of his other devices as well.  A "sign out
+//   everywhere" button may come later as a button of its own - it is NOT
+//   built here.
 // ---------------------------------------------------------------------------
 
 import {
@@ -151,6 +159,25 @@ test.describe('the sign out', () => {
     await expect(page).toHaveURL(/\/login/);
 
     // the call of the logout carries the scope "local"
+    expect(state.logoutCalls).toHaveLength(1);
+    expect(state.logoutCalls[0]).toContain('/auth/v1/logout?scope=local');
+  });
+
+  test('the Log out button signs THIS device out only', async ({ context, page }) => {
+    const state = freshState();
+    await installMock(context, state);
+
+    await signIn(page);
+    await expect(loadRows(page).first()).toBeVisible();
+
+    // the button of the page - the user logs out on purpose
+    await page.getByRole('button', { name: 'Log out' }).click();
+
+    // the page goes to the sign in
+    await expect(page).toHaveURL(/\/login/);
+
+    // the call of the logout carries the scope "local" - the other devices of
+    // the user keep their session
     expect(state.logoutCalls).toHaveLength(1);
     expect(state.logoutCalls[0]).toContain('/auth/v1/logout?scope=local');
   });

@@ -64,6 +64,7 @@ import type {
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose } from './confirm';
+import { parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
@@ -618,6 +619,15 @@ function handleCancelCreate(): void {
 }
 
 /**
+ * The refusal of a value of a load that is not a plain decimal.
+ *
+ * The words are the same for the three of them ('R400 000.00', '1,000.50'
+ * and '1e3'): the reader typed something that is not a decimal of a
+ * database, and a text that is not a decimal is not a value.
+ */
+const LOAD_VALUE_REFUSAL = 'Load value: digits and one point only, e.g. 400000.00';
+
+/**
  * Creates a draft load.
  *
  * The loadcon and the status belong to the database: the body carries the
@@ -635,6 +645,27 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
   actionMessage = null;
 
   try {
+    // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts.
+    //   A blank goes as NULL and a plain decimal goes as the STRING that was
+    //   typed.  A text that is NOT a plain decimal is NONE of the two: it is
+    //   refused HERE, in front of the reader, and NOTHING is written - the
+    //   screen stays on the form of the new load and it does not open a load
+    //   that has no value.
+    //
+    //   WHY: a load with NO value is a dead draft - the database refuses it
+    //   ('GIT: missing load value') and it may not be given a truck - and the
+    //   page of the load has no field of the value afterwards, so a value
+    //   that was lost is a value that is GONE.
+    const parsedValue = parseLoadValue(values.loadValue);
+
+    if (parsedValue.kind === 'invalid') {
+      actionMessage = { scope: 'load-create', text: LOAD_VALUE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     const payload = loadInsertPayload({
       kind: values.kind,
       customerId: values.customerId,

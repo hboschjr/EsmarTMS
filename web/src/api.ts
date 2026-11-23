@@ -21,13 +21,14 @@
 //   The value of a load travels as the STRING that was typed.  It is never a
 //   number of JavaScript and no arithmetic is ever done on it - the rounding
 //   of an amount is the work of the database.  A value that is not a plain
-//   decimal ('1e3') is never sent as a value at all - the rule is in
+//   decimal ('1e3') is NOT a value and NOT a blank: the form of the create
+//   refuses it in front of the reader and NOTHING is written - the rule is in
 //   src/decimal.ts.
 // ---------------------------------------------------------------------------
 
 import { supabase } from './supabase';
 import { messageFor, type ServerError } from './errors';
-import { decimalOrNull } from './decimal';
+import { parseLoadValue } from './decimal';
 import type { Profile } from './roles';
 
 /** The columns of a row - the shape of the answer of the database. */
@@ -349,8 +350,13 @@ export async function fetchDrivers(transporterId: string | null): Promise<Driver
  *
  * The loadcon and the status belong to the database and the fields of BE-1
  * are only there when they were filled in.  The value of the load is the
- * string that was typed - and it is NULL when it is blank or when it is not
- * a plain decimal, because a value that is not a decimal is never a value.
+ * string that was typed - and it is NULL ONLY when it is blank, because a
+ * blank is a value that is allowed to be missing.
+ *
+ * A value that is NOT a plain decimal is neither a value nor a blank: the
+ * form of the create refuses it in front of the reader (see handleSaveLoad
+ * in src/main.ts) and NOTHING is written.  So a body is never built for it
+ * and the value of the load is NEVER lost in silence.
  *
  * The two moments of the loadcon go as the instants that were typed - the
  * SAME conversion as the form of the edit - and a moment that was left empty
@@ -372,11 +378,21 @@ export function loadInsertPayload(values: {
   loadconSentToTransporterAt?: string | null;
   loadconSentToCustomerAt?: string | null;
 }): Row {
+  const parsedValue = parseLoadValue(values.loadValue);
+
+  // A value that is not a plain decimal is NOT a value and it is NOT a blank:
+  // the body of a load is not built for it.  The create of the screen refuses
+  // it BEFORE it gets here, so this is the belt to the braces of that
+  // refusal - and it is loud, because a lost value is a gone value.
+  if (parsedValue.kind === 'invalid') {
+    throw new Error('the value of the load is not a plain decimal - it is not written');
+  }
+
   const payload: Row = {
     kind: values.kind,
     customer_id: values.customerId === '' ? null : values.customerId,
     notes: values.notes === '' ? null : values.notes,
-    load_value_zar: decimalOrNull(values.loadValue),
+    load_value_zar: parsedValue.kind === 'blank' ? null : parsedValue.value,
   };
 
   if (values.customerReference !== undefined) payload.customer_reference = values.customerReference;

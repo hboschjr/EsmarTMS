@@ -287,13 +287,20 @@ SQL
 # server's own one (private.git_override_covers), so the script asks the same
 # question as the database: the script itself runs as postgres and may call
 # it.
+#
+# THE PREDICATE OF THE POLICY NUMBER is the ONE of the invariant of the
+# delivery as well - private.policy_is_real() - and NOT the locale-dependent
+# `[[:alnum:]]`: a policy number that holds no ASCII letter and no ASCII
+# digit (a Hangul filler, a fullwidth digit, a punctuation) is no policy
+# number, and a snapshot that carries one is an EMPTY snapshot.  A missing
+# policy number is covered by the same predicate (a NULL is not a real policy
+# number).  The script runs as postgres, so it may call the private function.
 # ---------------------------------------------------------------------------
 uncovered_legs() {
   "${PSQL[@]}" -c "
     select count(*) from public.legs l join public.loads lo on lo.id = l.load_id
      where l.id = '$1' and l.status = 'delivered'
-       and (l.git_snapshot_policy_number is null
-            or l.git_snapshot_policy_number !~ '[[:alnum:]]'
+       and (not private.policy_is_real(l.git_snapshot_policy_number)
             or l.git_snapshot_cover_limit_zar is null
             or l.git_snapshot_expiry is null
             or lo.load_value_zar is null

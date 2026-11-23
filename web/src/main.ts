@@ -30,7 +30,7 @@ import { isAuthPKCECodeVerifierMissingError, type AuthError, type Session } from
 
 import { fetchLegs, fetchLoad, fetchLoads, fetchProfile, fetchRegistrations } from './api';
 import type { LegRow, LoadRow } from './api';
-import { closeRecord, type CloseClient, type CloseStatus, type CloseTable } from './close';
+import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose } from './confirm';
 import { clear, el } from './dom';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
@@ -56,6 +56,27 @@ const app = root as HTMLElement;
 
 /** The session of the browser - null when nobody is signed in. */
 let session: Session | null = null;
+
+/**
+ * The id of the user whose session the app is working with - null when
+ * nobody is signed in.
+ *
+ * The session of the browser is SHARED by the tabs: it lives in the local
+ * storage, and a reset link that is opened in another tab replaces it with
+ * the session of the user of that link.  The app compares the id of every
+ * event of the session with this one, and a difference is a change of the
+ * session - the open pop-ups of the closing die with it.
+ */
+let authUserId: string | null = null;
+
+/**
+ * The number of the changes of the session that the app has seen.
+ *
+ * A pop-up of the closing remembers the number of the moment it was opened
+ * and may not write when the number has moved on: the session under which
+ * the pop-up was opened is not the session of the browser any more.
+ */
+let authGeneration = 0;
 
 /** The row of app_users of the caller - null when there is none. */
 let profile: Profile | null = null;
@@ -86,6 +107,12 @@ let resetError: string | null = null;
 
 /** The message of the last action that the server refused. */
 const errors = new Map<string, string>();
+
+/**
+ * The message of a pop-up that may not write - the session under which it was
+ * opened is not the session of the browser any more.
+ */
+const SESSION_CHANGED = 'Your session changed. Nothing was saved - please check and try again.';
 
 /**
  * The counter of the renders.
@@ -308,13 +335,19 @@ async function handleSignIn(email: string, password: string): Promise<void> {
     return;
   }
 
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
   if (error) {
     loginError = error.message;
     await render();
 
     return;
+  }
+
+  // The user that is signed in now - the events of the session of the SDK
+  // are compared with this id, and a difference is a change of the session.
+  if (data.session) {
+    authUserId = data.session.user.id;
   }
 
   idleNotice = null;
@@ -393,13 +426,56 @@ async function handleClose(
   button.disabled = true;
   errors.delete(id);
 
+  // THE SESSION UNDER WHICH THE POP-UP WAS OPENED - the pop-up may not write
+  // under a session that is not this one.
+  const snapshot: SessionSnapshot = {
+    userId: session?.user.id ?? null,
+    generation: authGeneration,
+  };
+
   try {
     const result = await closeRecord(
       supabase as unknown as CloseClient,
       table,
       id,
       status,
-      confirmClose,
+      async (question: CloseStatus) => {
+        const answer = await confirmClose(question);
+
+        if (!answer) return false;
+
+        // THE CHECK RIGHT BEFORE THE WRITE.
+        //
+        // The session of the browser is SHARED by the tabs and a write in
+        // THIS tab fires no event of the storage: the app may not know of a
+        // session that changed.  The session is therefore read from the
+        // storage of the browser - the storage that the other tab writes
+        // into - and it is compared with the session of the click.
+        //
+        // Nothing is written when ONE of the three does not hold:
+        //   * the number of the changes of the session is the same - no
+        //     event of the session came in between;
+        //   * the session of the app is the session of the click;
+        //   * the session of the STORAGE is the session of the click.
+        const storedUserId = (await supabase.auth.getSession()).data.session?.user.id ?? null;
+
+        const unchanged = await sessionIsUnchanged(
+          snapshot,
+          { userId: session?.user.id ?? null, generation: authGeneration },
+          storedUserId,
+        );
+
+        if (!unchanged) {
+          // NOTHING IS WRITTEN - and the user is told that nothing was saved.
+          if (session !== null) {
+            errors.set(id, SESSION_CHANGED);
+          }
+
+          return false;
+        }
+
+        return true;
+      },
     );
 
     // The user may have signed out while the write was on its way: then the
@@ -680,6 +756,32 @@ async function render(): Promise<void> {
  * Watches the session of Supabase.
  */
 supabase.auth.onAuthStateChange((event, nextSession) => {
+  // THE CHANGE OF THE SESSION IS SEEN AT ONCE - and the pop-ups of the
+  // closing die with it, in THIS task and not in the next one.
+  //
+  // The session of the browser is SHARED by the tabs: a reset link that is
+  // opened in another tab replaces the session of this tab with the session
+  // of the user of that link.  That exchange does not sign anybody out - it
+  // brings the event PASSWORD_RECOVERY - and the pop-up of the closing lived
+  // on, because it sits in the body of the page and not in the interface.
+  // Its YES then wrote with the token of the OTHER user: supabase-js reads
+  // the token of every call from the storage of the browser.
+  //
+  // The answer is SYNCHRONOUS on purpose: a sign out of another tab may not
+  // be answered one task later (KM2), and a pop-up that waits for the next
+  // tick of the clock may be clicked in the meantime.
+  const nextUserId = nextSession?.user.id ?? null;
+
+  if (event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' || nextUserId !== authUserId) {
+    authGeneration += 1;
+
+    // The pop-ups of the closing die with the session: their YES may not
+    // write under the next session and they may not block the sign in.
+    closeOpenConfirms();
+  }
+
+  authUserId = nextUserId;
+
   // The callback of the auth state may not await another call of Supabase:
   // the work happens in the next tick of the clock.
   window.setTimeout(() => {
@@ -758,6 +860,11 @@ async function start(): Promise<void> {
   const { data } = await supabase.auth.getSession();
 
   session = data.session;
+
+  // The id of the user of that session - the events of the session of the
+  // SDK are compared with it, and a difference is a change of the session.
+  authUserId = session?.user.id ?? null;
+
   resetLink = resetLinkState(error, code);
 
   await render();

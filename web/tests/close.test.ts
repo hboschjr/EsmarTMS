@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { closeRecord } from '../src/close';
+import { closeRecord, sessionIsUnchanged } from '../src/close';
 
 const LEG_ID = '20000000-0000-4000-8000-000000000020';
 const LOAD_ID = '10000000-0000-4000-8000-000000000010';
@@ -148,5 +148,70 @@ describe('closeRecord - the answer of the server', () => {
     const result = await closeRecord(client, 'legs', LEG_ID, 'delivered', confirm);
 
     expect(result.ok).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// N2b of the review of Dennis (round 3) - THE POP-UP MAY ONLY WRITE UNDER THE
+// SESSION IT WAS OPENED UNDER.
+//
+// The session of the browser is SHARED by the tabs: it lives in the local
+// storage, and a reset link that is opened in another tab replaces it with
+// the session of the user of that link.  A write in this tab fires no event
+// of the storage, so the app may not know of that change - and the write of
+// the pop-up would go out with the token of the other user.
+// ---------------------------------------------------------------------------
+
+describe('sessionIsUnchanged - the write of the pop-up', () => {
+  const USER = 'e2e0000-0000-4000-8000-000000000001';
+  const OTHER = 'e2e0000-0000-4000-8000-000000000002';
+
+  it('lets the write go out when nothing changed', async () => {
+    const snapshot = { userId: USER, generation: 3 };
+    const current = { userId: USER, generation: 3 };
+
+    await expect(sessionIsUnchanged(snapshot, current, USER)).resolves.toBe(true);
+  });
+
+  it('refuses the write when the session of the browser is another user', async () => {
+    const snapshot = { userId: USER, generation: 3 };
+    const current = { userId: USER, generation: 3 };
+
+    await expect(sessionIsUnchanged(snapshot, current, OTHER)).resolves.toBe(false);
+  });
+
+  it('refuses the write when the session of the browser is gone', async () => {
+    const snapshot = { userId: USER, generation: 3 };
+    const current = { userId: USER, generation: 3 };
+
+    await expect(sessionIsUnchanged(snapshot, current, null)).resolves.toBe(false);
+  });
+
+  it('refuses the write when the session of the app is another user', async () => {
+    const snapshot = { userId: USER, generation: 3 };
+    const current = { userId: OTHER, generation: 3 };
+
+    await expect(sessionIsUnchanged(snapshot, current, USER)).resolves.toBe(false);
+  });
+
+  it('refuses the write when the session of the app is gone', async () => {
+    const snapshot = { userId: USER, generation: 3 };
+    const current = { userId: null, generation: 3 };
+
+    await expect(sessionIsUnchanged(snapshot, current, USER)).resolves.toBe(false);
+  });
+
+  it('refuses the write when an event of the session came in between', async () => {
+    const snapshot = { userId: USER, generation: 3 };
+    const current = { userId: USER, generation: 4 };
+
+    await expect(sessionIsUnchanged(snapshot, current, USER)).resolves.toBe(false);
+  });
+
+  it('refuses the write when nobody was signed in', async () => {
+    const snapshot = { userId: null, generation: 0 };
+    const current = { userId: null, generation: 0 };
+
+    await expect(sessionIsUnchanged(snapshot, current, null)).resolves.toBe(false);
   });
 });

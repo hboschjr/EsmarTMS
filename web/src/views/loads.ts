@@ -12,8 +12,9 @@
 // THE FORM OF A NEW LOAD
 //   Operations and management get the button that creates a draft load -
 //   finance and administration keep a list that they only read.  The form
-//   sends the kind, the customer of the pick-list, the notes, the value and
-//   the fields of BE-1: the loadcon and the status belong to the database.
+//   sends the kind, the customer of the pick-list, the notes, the value, the
+//   fields of BE-1 and the two moments of the loadcon: the loadcon and the
+//   status belong to the database.
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
@@ -35,6 +36,9 @@ export interface LoadValues {
   commercialRequirements: string | null;
   depot: string | null;
   controller: string | null;
+  /** The moments of the loadcon - they are the moments of the edit. */
+  loadconSentToTransporterAt: string | null;
+  loadconSentToCustomerAt: string | null;
 }
 
 /** What the list needs. */
@@ -147,6 +151,18 @@ function loadCreateForm(context: LoadsContext): HTMLElement {
     textAreaField(scope, 'Commercial requirements', 'commercial_requirements', ''),
     textField(scope, 'Depot', 'depot', ''),
     textField(scope, 'Controller', 'controller', ''),
+    // THE MOMENTS OF THE LOADCON - the same labels as the form of the edit:
+    // the reader of the screen learns ONE thing about the loadcon and not
+    // two.
+    textField(
+      scope,
+      'Loadcon sent to the transporter',
+      'loadcon_sent_to_transporter_at',
+      '',
+      undefined,
+      'datetime-local',
+    ),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', '', undefined, 'datetime-local'),
   );
 
   // THE HINT OF THE TEXT - once in the form.
@@ -178,6 +194,8 @@ function loadCreateForm(context: LoadsContext): HTMLElement {
         commercialRequirements: valueOf(form, 'commercial_requirements'),
         depot: valueOf(form, 'depot'),
         controller: valueOf(form, 'controller'),
+        loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
+        loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
       },
       save,
     );

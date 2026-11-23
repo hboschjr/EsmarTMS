@@ -20,11 +20,14 @@
 // THE MONEY
 //   The value of a load travels as the STRING that was typed.  It is never a
 //   number of JavaScript and no arithmetic is ever done on it - the rounding
-//   of an amount is the work of the database.
+//   of an amount is the work of the database.  A value that is not a plain
+//   decimal ('1e3') is never sent as a value at all - the rule is in
+//   src/decimal.ts.
 // ---------------------------------------------------------------------------
 
 import { supabase } from './supabase';
 import { messageFor, type ServerError } from './errors';
+import { decimalOrNull } from './decimal';
 import type { Profile } from './roles';
 
 /** The columns of a row - the shape of the answer of the database. */
@@ -342,23 +345,16 @@ export async function fetchDrivers(transporterId: string | null): Promise<Driver
 // ---------------------------------------------------------------------------
 
 /**
- * The text that is not there - a blank text is nothing at all.
- *
- * @param value the text
- * @returns the text, or null when there is nothing visible
- */
-function blankToNull(value: string | null | undefined): string | null {
-  if (typeof value !== 'string') return null;
-
-  return value.trim() === '' ? null : value;
-}
-
-/**
  * The body of the INSERT of a load.
  *
  * The loadcon and the status belong to the database and the fields of BE-1
  * are only there when they were filled in.  The value of the load is the
- * string that was typed - and it is NULL when it is blank.
+ * string that was typed - and it is NULL when it is blank or when it is not
+ * a plain decimal, because a value that is not a decimal is never a value.
+ *
+ * The two moments of the loadcon go as the instants that were typed - the
+ * SAME conversion as the form of the edit - and a moment that was left empty
+ * is NULL and never a made up instant.
  *
  * @param values the values of the form
  * @returns the body
@@ -373,12 +369,14 @@ export function loadInsertPayload(values: {
   commercialRequirements?: string;
   depot?: string;
   controller?: string;
+  loadconSentToTransporterAt?: string | null;
+  loadconSentToCustomerAt?: string | null;
 }): Row {
   const payload: Row = {
     kind: values.kind,
     customer_id: values.customerId === '' ? null : values.customerId,
     notes: values.notes === '' ? null : values.notes,
-    load_value_zar: blankToNull(values.loadValue),
+    load_value_zar: decimalOrNull(values.loadValue),
   };
 
   if (values.customerReference !== undefined) payload.customer_reference = values.customerReference;
@@ -390,6 +388,18 @@ export function loadInsertPayload(values: {
   }
   if (values.depot !== undefined) payload.depot = values.depot;
   if (values.controller !== undefined) payload.controller = values.controller;
+
+  if (values.loadconSentToTransporterAt !== undefined) {
+    const toTransporter = timestampPayload(values.loadconSentToTransporterAt, undefined);
+
+    if (toTransporter !== undefined) payload.loadcon_sent_to_transporter_at = toTransporter;
+  }
+
+  if (values.loadconSentToCustomerAt !== undefined) {
+    const toCustomer = timestampPayload(values.loadconSentToCustomerAt, undefined);
+
+    if (toCustomer !== undefined) payload.loadcon_sent_to_customer_at = toCustomer;
+  }
 
   return payload;
 }

@@ -238,6 +238,73 @@ export interface MockMilestone {
   created_at: string | null;
 }
 
+// ---------------------------------------------------------------------------
+// THE COLUMNS THAT A WRITE MAY CHANGE
+// ---------------------------------------------------------------------------
+
+/**
+ * The columns of a load that a write may change.
+ *
+ * The id, the loadcon and the created_at belong to the server: a write never
+ * carries them and the fake never lets them change.
+ */
+const WRITABLE_LOAD_COLUMNS = [
+  'kind',
+  'notes',
+  'load_value_zar',
+  'customer_reference',
+  'customer_request_details',
+  'commercial_requirements',
+  'depot',
+  'controller',
+  'loadcon_sent_to_transporter_at',
+  'loadcon_sent_to_customer_at',
+  'status',
+];
+
+/**
+ * The columns of a leg that a write may change.
+ *
+ * The id and the load of the leg belong to the server.
+ */
+const WRITABLE_LEG_COLUMNS = [
+  'seq',
+  'status',
+  'delivery_date',
+  'vehicle_id',
+  'transporter_id',
+  'loading_address',
+  'offloading_address',
+  'driver_id',
+];
+
+/**
+ * Puts what was written into the row of the fake.
+ *
+ * THE FAKE KEEPS WHAT WAS WRITTEN
+ *   A write that changed a field has to change the row of the fake too, or a
+ *   read after a write is a lie: the reader of the screen would see a value
+ *   that the database never sent.  A field that is in the body is applied,
+ *   and a field that is in the body with a NULL is applied as NULL - the
+ *   clearing of a field is a write too.
+ *
+ * @param row     the row of the fake
+ * @param body    the body of the write
+ * @param columns the columns that the write may change
+ * @returns nothing
+ */
+function applyWritten(
+  row: Record<string, unknown>,
+  body: Record<string, unknown>,
+  columns: string[],
+): void {
+  for (const column of columns) {
+    if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+    row[column] = body[column];
+  }
+}
+
 /** A write that the browser sent - the record of it. */
 export interface PatchCall {
   /** The table that was written - "loads" or "legs". */
@@ -1129,7 +1196,15 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
-    row.status = (payload.status as string) ?? row.status;
+    // THE FIELDS THAT WERE WRITTEN ARE APPLIED - the closing of a record
+    // sends only the status and the edit of the fields of BE-1 sends the
+    // fields of BE-1, and the row of the fake carries what was written: a
+    // read after a write is honest.
+    applyWritten(
+      row as unknown as Record<string, unknown>,
+      payload,
+      table === 'loads' ? WRITABLE_LOAD_COLUMNS : WRITABLE_LEG_COLUMNS,
+    );
 
     await json(route, 200, [row]);
 
@@ -1272,6 +1347,11 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
  *   the client may not send them and the row of the fake proves that the
  *   client did not.
  *
+ * THE FAKE KEEPS WHAT WAS WRITTEN
+ *   The row carries the fields that were written - the fields of BE-1 of a
+ *   load, the transporter, the addresses and the driver of a leg - so that a
+ *   read after the insert is honest.
+ *
  * @param table the table that was written
  * @param body  the body of the insert
  * @param state the state of the fake
@@ -1288,6 +1368,15 @@ function insertedRow(table: string, body: unknown, state: MockState): Record<str
       status: 'draft',
       notes: (payload.notes as string) ?? null,
       load_value_zar: (payload.load_value_zar as string) ?? null,
+      // THE FIELDS OF BE-1 THAT WERE WRITTEN - they are on the row that the
+      // screen reads again.
+      customer_reference: (payload.customer_reference as string) ?? null,
+      customer_request_details: (payload.customer_request_details as string) ?? null,
+      commercial_requirements: (payload.commercial_requirements as string) ?? null,
+      depot: (payload.depot as string) ?? null,
+      controller: (payload.controller as string) ?? null,
+      loadcon_sent_to_transporter_at: (payload.loadcon_sent_to_transporter_at as string) ?? null,
+      loadcon_sent_to_customer_at: (payload.loadcon_sent_to_customer_at as string) ?? null,
     };
 
     state.loads = [row, ...state.loads];
@@ -1303,6 +1392,12 @@ function insertedRow(table: string, body: unknown, state: MockState): Record<str
       status: 'planned',
       delivery_date: (payload.delivery_date as string) ?? null,
       vehicle_id: (payload.vehicle_id as string) ?? null,
+      // THE TRANSPORTER, THE ADDRESSES AND THE DRIVER THAT WERE WRITTEN -
+      // they are on the row that the screen reads again.
+      transporter_id: (payload.transporter_id as string) ?? null,
+      loading_address: (payload.loading_address as string) ?? null,
+      offloading_address: (payload.offloading_address as string) ?? null,
+      driver_id: (payload.driver_id as string) ?? null,
     };
 
     state.legs = [...state.legs, row];

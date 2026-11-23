@@ -331,6 +331,12 @@ function legAddForm(context: LoadDetailContext): HTMLElement {
       void context.onPickLists(transporterId).then((lists) => {
         if (lists.error !== null) return;
 
+        // THE TRANSPORTER MAY HAVE CHANGED - the answer of the transporter
+        // that was left behind is LATE and it never reaches the lists of the
+        // form: the lists of the form are the lists of the transporter that
+        // is chosen NOW.
+        if (transporter.value !== transporterId) return;
+
         for (const option of vehicleOptions(lists.vehicles)) {
           vehicle.appendChild(el('option', { value: option.value }, option.label));
         }
@@ -372,12 +378,16 @@ function legEditForm(context: LoadDetailContext, leg: LegRow): HTMLElement {
   const scope = `leg-edit:${leg.id}`;
   const form = el('form', { class: 'form', 'data-form': 'leg-edit' });
 
+  // THE DRIVERS OF THE TRANSPORTER OF THE LEG - the map of the drivers is
+  // keyed by the id of the DRIVER (paintLoad), so the transporter is not
+  // looked up in it: the drivers that belong to the transporter of the leg
+  // are the ones that carry it.
   const drivers: DriverRow[] = [];
 
   if (leg.transporter_id) {
-    const known = context.drivers.get(leg.transporter_id);
-
-    if (known) drivers.push(known);
+    for (const driver of context.drivers.values()) {
+      if (driver.transporter_id === leg.transporter_id) drivers.push(driver);
+    }
   }
 
   const driverOptionsOfLeg = driverOptions(drivers);

@@ -645,6 +645,8 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
       commercialRequirements: values.commercialRequirements ?? undefined,
       depot: values.depot ?? undefined,
       controller: values.controller ?? undefined,
+      loadconSentToTransporterAt: values.loadconSentToTransporterAt ?? undefined,
+      loadconSentToCustomerAt: values.loadconSentToCustomerAt ?? undefined,
     });
 
     const result = await createLoad(payload);

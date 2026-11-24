@@ -19,6 +19,9 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 //   * a value that the SERVER refused goes out AGAIN when the reader saves
 //     the load once more - even when he touches NOTHING: the value of a
 //     refused draft is the value that the reader typed;
+//   * a successful save of a LEG leaves NO refused draft of the load behind:
+//     the next edit shows the STORED value and an untouched save carries NO
+//     value;
 //   * a form belongs to the USER that opened it: a session of ANOTHER user
 //     closes the form of the edit and the form of the new load, and a token
 //     that was refreshed of the SAME user does not close them;
@@ -1029,6 +1032,106 @@ test.describe('the value of the load in the form of the edit', () => {
     const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
 
     expect(row?.load_value_zar).toBe('45000.00');
+  });
+
+  // THE REFUSAL OF THE SERVER AND THE SAVE OF A LEG - DENNIS 15h r5, M6.
+  //
+  //   A successful save of a leg closes the forms.  It must throw the refused
+  //   draft of the load away with them: the next edit starts with the money
+  //   that is STORED, and a save that touches the value NOT at all carries NO
+  //   value.  A draft that comes back shows the reader money that was never
+  //   saved, and its untouched save closes the form without saying a word.
+  test('a successful leg save does NOT leave a refused load draft behind', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    // THE SERVER REFUSES - the GIT invariant of the cover
+    state.patchRefusal = 'GIT: load value exceeds cover';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD - THE DRAFT (E2E-MOCK-0003) with the value 50000.00
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+    const legForm = page.locator(FORM.legEdit);
+    const value = form.locator('input[name="load_value_zar"]');
+
+    // THE EDIT OF THE LOAD OPENS THE FORM OF THE LEG AS WELL
+    await expect(form).toBeVisible();
+    await expect(legForm).toBeVisible();
+    await expect(value).toHaveValue('50000.00');
+
+    // THE READER TYPES A VALUE OF HIS OWN - and a reference, so that the
+    // form looks like the save of a reader and not like the save of a machine.
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-780');
+    await value.fill('45000.00');
+    await page.locator(FORM.loadEdit).getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE WENT OUT - and the server refused it
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('GIT: load value exceeds cover');
+
+    // THE SCREEN STAYS ON THE LOAD AND THE FORM STAYS OPEN WITH THE REFUSED
+    // VALUE - the row itself still carries the money that is stored.
+    await expect(page).toHaveURL(new RegExp(`/loads/${LOAD_DRAFT.id}$`));
+    await expect(form).toBeVisible();
+    await expect(value).toHaveValue('45000.00');
+
+    const refused = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(refused?.load_value_zar).toBe('50000.00');
+
+    // THE REFUSAL WAS OF THE LOAD - the switch of the fake refuses every
+    // PATCH, so the successful save of the leg needs the switch cleared.
+    state.patchRefusal = null;
+
+    // ONLY THE LEG IS SAVED - the value of the load is not touched again and
+    // the Save of the load is not clicked.
+    await legForm.locator('input[name="loading_address"]').fill('E2E Test Loading Address 2');
+    await page.locator(FORM.legEdit).getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'legs').length).toBe(1);
+
+    const legBody = patchCallsOf(state, 'legs')[0].body as Record<string, unknown>;
+
+    expect(legBody.loading_address).toBe('E2E Test Loading Address 2');
+
+    // THE SUCCESSFUL SAVE OF THE LEG CLOSED THE FORM OF THE LOAD AS WELL
+    await expect(page.locator(FORM.loadEdit)).toHaveCount(0);
+
+    // THE NEXT EDIT - the value is the value of the ROW, not the refused
+    // draft, and no refusal of the old form comes back.
+    await loadEditButton(page).click();
+
+    await expect(form).toBeVisible();
+    await expect(value).toHaveValue('50000.00');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+
+    // THE READER SAVES WITHOUT TOUCHING THE VALUE - no fill, no key and no
+    // click in the field.  The body carries NO value and the row does not move.
+    await page.locator(FORM.loadEdit).getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(2);
+
+    const body = patchCallsOf(state, 'loads')[1].body as Record<string, unknown>;
+
+    expect(Object.keys(body)).not.toContain('load_value_zar');
+
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('50000.00');
   });
 
   // TWO TABS OF THE SAME LOAD - THE MONEY OF ONE TAB MAY NOT BE REVERTED BY

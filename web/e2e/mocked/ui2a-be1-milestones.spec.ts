@@ -16,6 +16,9 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 //   * a DRAFT that was refused belongs to ONE load and ONE user: the values
 //     that were typed do not walk to another load and they do not survive
 //     the Log out;
+//   * a value that the SERVER refused goes out AGAIN when the reader saves
+//     the load once more - even when he touches NOTHING: the value of a
+//     refused draft is the value that the reader typed;
 //   * a form belongs to the USER that opened it: a session of ANOTHER user
 //     closes the form of the edit and the form of the new load, and a token
 //     that was refreshed of the SAME user does not close them;
@@ -930,6 +933,104 @@ test.describe('the value of the load in the form of the edit', () => {
     expect(body.customer_reference).toBe('E2E-REF-778');
   });
 
+  // THE REFUSAL OF THE SERVER AND THE RETRY - DENNIS 15e r4.
+  //
+  //   A refusal of the SERVER is not a refusal of the form: the value was
+  //   typed, it was a plain decimal and the write went out.  The server says
+  //   no, the screen says the words of the server UNCHANGED, the form stays
+  //   open and the value that was typed is still in the field of the value.
+  //
+  //   The reader may then save the load AGAIN - and he may do it WITHOUT
+  //   touching the field of the value: no typing, no key and no click in the
+  //   field.  The value of his draft is the value that he typed, and that
+  //   value goes out as the STRING that he typed it.
+  //
+  //   A repaint that threw the typing of the reader away would send NO value
+  //   at all on that retry: the money of the load would stay as it is and the
+  //   screen would say that the load was saved.
+  test('a value that the SERVER refused goes out on a retry that touches NOTHING', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    // THE SERVER REFUSES - the GIT invariant of the cover
+    state.patchRefusal = 'GIT: load value exceeds cover';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD - THE DRAFT (E2E-MOCK-0003) with the value 50000.00
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    // THE FORM IS OPENED WITH THE VALUE OF THE LOAD - 50000.00
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+
+    // THE READER TYPES A VALUE OF HIS OWN - and a reference, so that the
+    // form looks like the save of a reader and not like the save of a
+    // machine.
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-779');
+    await form.locator('input[name="load_value_zar"]').fill('45000.00');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE WENT OUT - and the server refused it
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    // THE REFUSAL OF THE SERVER IS SHOWN UNCHANGED - the words of the server
+    // and not a rewording of them.
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('GIT: load value exceeds cover');
+
+    // THE SCREEN STAYS ON THE LOAD AND THE FORM STAYS OPEN
+    await expect(page).toHaveURL(new RegExp(`/loads/${LOAD_DRAFT.id}$`));
+    await expect(form).toBeVisible();
+
+    // AND THE VALUES THAT WERE TYPED ARE STILL IN THE FORM - the reader did
+    // not type them a second time.
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('45000.00');
+    await expect(form.locator('input[name="customer_reference"]')).toHaveValue('E2E-REF-779');
+
+    // AND THE MONEY OF THE LOAD IS STILL THERE - a write that was refused
+    // changed NO row.
+    const refused = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(refused?.load_value_zar).toBe('50000.00');
+
+    // THE SERVER DOES NOT REFUSE ANY MORE
+    state.patchRefusal = null;
+
+    // THE READER SAVES AGAIN - and he touches NOTHING: the field of the value
+    // is not filled, not typed in and not clicked.  The only thing that moves
+    // is the button of the save.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(2);
+
+    const body = patchCallsOf(state, 'loads')[1].body as Record<string, unknown>;
+
+    // THE VALUE THAT WAS TYPED GOES OUT - the STRING that was typed, byte
+    // for byte, and NOT nothing at all: the repaint of the refusal may not
+    // throw the typing of the reader away.
+    expect(typeof body.load_value_zar).toBe('string');
+    expect(body.load_value_zar).toBe('45000.00');
+
+    // AND THE REFERENCE THAT WAS TYPED WENT WITH IT
+    expect(body.customer_reference).toBe('E2E-REF-779');
+
+    // AND THE MONEY OF THE LOAD IS THE MONEY THAT WAS TYPED
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('45000.00');
+  });
+
   // TWO TABS OF THE SAME LOAD - THE MONEY OF ONE TAB MAY NOT BE REVERTED BY
   // THE OTHER ONE.
   //
@@ -1239,11 +1340,16 @@ test.describe('the draft of the form belongs to ONE load and ONE user', () => {
   //   is another reader, and the work of the reader that is not there any more
   //   may not stay on the screen.
   //
-  //   A form of the edit that is left open is worse than a form on the
-  //   screen: the value of the form is the value that the load had WHEN THE
-  //   FORM WAS OPENED, and a save that changed only the reference carries
+  //   THE REASON OF THE OLD APPROACH - the one that this file has left behind
+  //   - was the value of the form: it was the value that the load had WHEN THE
+  //   FORM WAS OPENED, and a save that changed only the reference carried
   //   that value - so the money of a load that was given a newer value in
-  //   the meanwhile is REVERTED in silence.
+  //   the meanwhile was REVERTED in silence.
+  //
+  //   THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT - the opened value is
+  //   the baseline of nothing any more.  And the form of a reader that is not
+  //   there any more is not his form any more: it is closed, and the reader
+  //   opens it again.
   test('a change of the user closes the form of the edit', async ({ context, page }) => {
     const state = freshState();
 
@@ -1428,10 +1534,15 @@ test.describe('the draft of the form belongs to ONE load and ONE user', () => {
   //   SAME user does not, and the form of that reader is his: it stays open.
   //
   //   But the form is PAINTED again: the load is read again and the field of
-  //   the value is built with the value that the load has NOW.  The baseline
-  //   of the change - the value that the form was OPENED with - stays old, so
-  //   the field that the reader sees is a value that he did NOT type, and the
-  //   comparison of the save reads that value as a CHANGE of the reader.
+  //   the value is built with the value that the load has NOW.  That is the
+  //   OLD trap of this file and the approach that it has left behind: the
+  //   baseline of the change was the value that the form was OPENED with, so
+  //   a paint that showed another value looked like a CHANGE of the reader -
+  //   and the comparison of the save read that value as a change and carried
+  //   it out.
+  //
+  //   The baseline of the value is the TYPING of the reader now, and a paint
+  //   of the same user is a paint and nothing else: it is not a change.
   //
   //   The save that changed only the reference may carry NO value at all, and
   //   the money of the load may NOT go back to the value that the form was

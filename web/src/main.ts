@@ -1123,6 +1123,10 @@ async function handleSaveLegEdit(
 
     editing = false;
 
+    // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
+    editDraft = null;
+    editValueTyped = false;
+
     await render();
   } finally {
     writing = false;

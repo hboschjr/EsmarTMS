@@ -24,6 +24,7 @@ import { expect, test } from '@playwright/test';
 
 import {
   CUSTOMER_ONE,
+  fillLogin,
   freshState,
   INSERTED_LOAD_ID,
   installMock,
@@ -346,14 +347,16 @@ test.describe('the create of a load', () => {
   //
   // WHY IT MATTERS
   //   A load with NO value is a dead draft: the database refuses it ('GIT:
-  //   missing load value') and it may not be given a truck.  There is no field
-  //   of the value on the page of the load afterwards - the detail only shows
-  //   it - so a value that is lost is a value that is GONE.
+  //   missing load value') and it may not be given a truck.  The value of a
+  //   DRAFT load may be given LATER - through the form of the edit of the
+  //   load, with the same rule as the create - but the value of a load that
+  //   is not a draft may not change at all.  So a value that is lost is a
+  //   value that is GONE.
   //
-  // These tests are written for the fix of the REDRAW and NOT for the code of
-  // today: today the screen says the refusal in front of the reader and
-  // NOTHING is written - but the form of the new load is built again with
-  // empty fields, so the values that were typed are LOST (Dennis S9).
+  // THE STATE OF TODAY
+  //   The screen says the refusal in front of the reader and NOTHING is
+  //   written - and the form of the new load is built again WITH the values
+  //   that were typed, so the work of the reader is kept (Dennis S9).
   for (const typed of ['R400 000.00', '1,000.50', '1e3']) {
     test(`the value "${typed}" is refused, NOTHING is written and the form stays`, async ({
       context,
@@ -518,5 +521,71 @@ test.describe('the create of a load', () => {
     // THE RULE MAY NOT BE STRICTER THAN "A PLAIN DECIMAL" - the decimals
     // that a double would lose are the business of the database.
     expect(body.load_value_zar).toBe('1.005');
+  });
+
+  // THE DRAFT OF THE FORM BELONGS TO ONE USER.
+  //
+  //   The values that were typed are kept when the server refuses (Dennis
+  //   S9) - and the draft of the form is the state of the INTERFACE: it
+  //   belongs to the user that was signed in.  A draft that outlives the
+  //   session of its user is the work of a reader that is not there any more,
+  //   and it may not be the beginning of the form of the next one.
+  //
+  //   THE PAGE IS NOT RELOADED - the draft lives in the state of the
+  //   interface, and a reload of the page would throw that state away and
+  //   hide the leak.
+  test('the values that were typed do NOT survive the Log out', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await createLoadButton(page).click();
+
+    const form = page.locator(FORM.loadCreate);
+
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.locator('input[name="notes"]').fill('NOTES-OF-USER-A');
+    await form.locator('input[name="customer_reference"]').fill('REF-OF-USER-A');
+    await form.locator('input[name="load_value_zar"]').fill('1e3');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
+
+    // A MOMENT - a write that goes out late would still be caught here.
+    await page.waitForTimeout(250);
+
+    // NOTHING WAS WRITTEN
+    expect(insertCallsOf(state, 'loads').length).toBe(0);
+
+    // THE LOG OUT - the page is NOT reloaded
+    await page.getByRole('button', { name: 'Log out' }).click();
+
+    await expect(page).toHaveURL(/\/login$/);
+
+    // THE SIGN IN AGAIN - the page is NOT reloaded
+    await fillLogin(page);
+
+    await expect(page).toHaveURL(/\/loads/);
+
+    // THE NEXT FORM OF A NEW LOAD IS EMPTY - the draft of the form died with
+    // the session of the user that typed it
+    if ((await page.locator(FORM.loadCreate).count()) === 0) {
+      await createLoadButton(page).click();
+    }
+
+    const next = page.locator(FORM.loadCreate);
+
+    await expect(next).toBeVisible();
+
+    expect(await next.locator('input[name="notes"]').inputValue()).toBe('');
+    expect(await next.locator('input[name="customer_reference"]').inputValue()).toBe('');
+    expect(await next.locator('input[name="load_value_zar"]').inputValue()).toBe('');
   });
 });

@@ -478,11 +478,30 @@ describe('loadFieldsPayload - the body of the UPDATE of the fields of BE-1', () 
 // THE VALUE OF THE LOAD IN THE BODY OF THE UPDATE OF THE FIELDS.
 //
 // WHY A BODY OF THE UPDATE MAY CARRY THE VALUE OF THE LOAD
-//   A load may be given its value LATER: the form of the edit of a draft load
-//   and of an open load carries the field of the value, and what is typed
-//   there goes to the database with the SAME rule as the create - a blank goes
-//   as NULL, a plain decimal goes as the STRING that was typed and a text
-//   that is not a plain decimal is REFUSED and NOTHING is written.
+//   A DRAFT load may be given its value LATER: the form of the edit of a
+//   draft load carries the field of the value, and what is typed there goes
+//   to the database with the SAME rule as the create - a blank goes as NULL,
+//   a plain decimal goes as the STRING that was typed and a text that is not
+//   a plain decimal is REFUSED and NOTHING is written.
+//
+//   The value of a load that is NOT a draft may not change: the form of the
+//   edit of such a load carries no field of the value at all, so the body of
+//   that edit carries no value either.  That is the scope that was agreed -
+//   the change of the value of an open load touches the GIT cover and stays
+//   out of this PR.
+//
+// WHY AN EDIT THAT CHANGES ONLY THE REFERENCE MAY NOT CARRY THE VALUE
+//   Two tabs of the same load are two screens of the same record.  The tab A
+//   saves a new value and the tab B - whose screen still shows the OLD value
+//   - saves only the reference.  If the body of the tab B carried the value
+//   that the reader of that tab did NOT change, it would silently REVERT the
+//   money of the tab A, and nobody would see it happen.  So a reference-only
+//   edit must leave the value out: the value goes with the body ONLY when
+//   the reader changed it.
+//
+//   The decision of whether the form carried a value belongs to the SCREEN
+//   and not only to this helper - the helper builds what it is given - so the
+//   two tabs are proved by the mocked test of the two tabs.
 //
 // THE BACKSTOP OF THE RULE
 //   The rule of src/decimal.ts is the rule of the screen: the form refuses a
@@ -493,8 +512,8 @@ describe('loadFieldsPayload - the body of the UPDATE of the fields of BE-1', () 
 //
 // THE SIGNATURE OF THE HELPER
 //   The signature of loadFieldsPayload carries the loadValue: the form of the
-//   edit has a field of the value and the body carries it with the fields.
-//   The helper below is the real one and it is called with the real type - no
+//   edit may carry the value and the body carries it with the fields.  The
+//   helper below is the real one and it is called with the real type - no
 //   cast and no shadow of the helper: the contract of the value is GREEN.
 // ---------------------------------------------------------------------------
 
@@ -564,6 +583,11 @@ describe('loadFieldsPayload - the value of the load in the body of the UPDATE', 
   it('leaves the value out when the form did not carry one at all', () => {
     // THE SEVEN COLUMNS OF BE-1 STAY SEVEN - a body without a value is the
     // body of the fields of BE-1 and nothing else.
+    //
+    // THIS IS THE BODY OF A REFERENCE-ONLY EDIT: the form did not carry a
+    // value, so the value may NOT go out - otherwise a second tab that saved
+    // a newer value of the load would be reverted in silence by an edit that
+    // changed only the reference.
     const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1 });
 
     expect(Object.keys(payload)).not.toContain('load_value_zar');

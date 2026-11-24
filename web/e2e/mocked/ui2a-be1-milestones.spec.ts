@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE FIELDS OF BE-1 AND THE TIMELINE OF A LEG - UI-2A.
@@ -8,8 +8,17 @@ import { expect, test } from '@playwright/test';
 //     and every one of them is read by its own name;
 //   * only Operations and Management may edit them and only while the load
 //     is open;
-//   * the value of a load may be set LATER - through the form of the edit,
-//     with the same rule as the create;
+//   * the value of a load may be set LATER - through the form of the edit of
+//     a DRAFT load, with the same rule as the create; the value of a load
+//     that is NOT a draft may not change at all, so the form of the edit of
+//     an open load carries NO field of the value (the change of the value of
+//     an open load touches the GIT cover and stays out of this PR);
+//   * a DRAFT that was refused belongs to ONE load and ONE user: the values
+//     that were typed do not walk to another load and they do not survive
+//     the Log out;
+//   * an edit that changes only the reference does NOT carry the value of the
+//     load - so a second tab that saves another field may never revert a
+//     newer value;
 //   * a field that was edited is still there after the load was read again;
 //   * the screen says "Up to 200 characters" and does NOTHING about the text
 //     that is typed - a text of 201 characters goes as it was typed;
@@ -25,6 +34,7 @@ import { expect, test } from '@playwright/test';
 // ---------------------------------------------------------------------------
 
 import {
+  fillLogin,
   freshState,
   insertCallsOf,
   installMock,
@@ -36,6 +46,27 @@ import {
   type MockMilestone,
 } from './support/supabase-mock';
 import { FORM, loadEditButton, signIn } from './support/ui2a';
+
+/**
+ * Opens a load of the fake from the list of the loads.
+ *
+ * THE ROW OPENS THE LOAD - it is a CLICK of the interface and NOT a reload
+ * of the page: the state of the interface belongs to the page, and a reload
+ * of the page would hide the leaks that this file is about.
+ *
+ * @param page    the page of the browser
+ * @param loadcon the loadcon of the load - it tells the rows of the list
+ *                apart
+ */
+async function openLoad(page: Page, loadcon: string): Promise<void> {
+  await page
+    .getByRole('row')
+    .filter({ hasText: loadcon })
+    .getByRole('button', { name: /^open$/i })
+    .click();
+
+  await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}$/);
+}
 
 /** A milestone of the fake - the timeline of the leg of the draft load. */
 const MILESTONE_LATE: MockMilestone = {
@@ -150,7 +181,10 @@ test.describe('the fields of BE-1', () => {
     await expect(page.locator(FORM.loadEdit)).toHaveCount(0);
   });
 
-  test('operations edits the fields of an open load', async ({ context, page }) => {
+  test('operations edits the fields of a draft load and the reference alone carries no value', async ({
+    context,
+    page,
+  }) => {
     const state = freshState();
 
     state.role = 'operations';
@@ -173,25 +207,23 @@ test.describe('the fields of BE-1', () => {
 
     const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
 
-    // ONLY the seven columns of BE-1 AND THE VALUE OF THE LOAD - the value
-    // goes with the fields, so that the edit of another field may never
-    // lose the value of the load.
+    // ONLY the seven columns of BE-1 - the value of the load is NOT one of
+    // them: the reader changed only the reference, so the value may not go
+    // out - a second tab that saved a newer value would be reverted by this
+    // save, in silence.
     expect(Object.keys(body).sort()).toEqual([
       'commercial_requirements',
       'controller',
       'customer_reference',
       'customer_request_details',
       'depot',
-      'load_value_zar',
       'loadcon_sent_to_customer_at',
       'loadcon_sent_to_transporter_at',
     ]);
 
-    expect(body.customer_reference).toBe('E2E-REF-002');
+    expect(Object.keys(body)).not.toContain('load_value_zar');
 
-    // THE VALUE OF THE LOAD GOES AS THE PLAIN DECIMAL OF THE LOAD - it is
-    // not the money of South Africa ('R50 000.00') and it is not a number.
-    expect(body.load_value_zar).toBe('50000.00');
+    expect(body.customer_reference).toBe('E2E-REF-002');
   });
 
   test('a closed load has NO form of the fields', async ({ context, page }) => {
@@ -324,15 +356,27 @@ test.describe('the fields of BE-1', () => {
 // ---------------------------------------------------------------------------
 // THE VALUE OF THE LOAD IN THE FORM OF THE EDIT.
 //
-// A load may be given its value LATER: the form of the edit of a draft load
-// and of an open load carries the field of the value, and what is typed there
-// goes with the SAME rule as the create - a blank goes as NULL, a plain
-// decimal goes as the STRING that was typed and a text that is NOT a plain
-// decimal is refused in front of the reader and NOTHING is written.
+// THE VALUE OF A DRAFT LOAD
+//   A load may be given its value LATER: the form of the edit of a DRAFT load
+//   carries the field of the value, and what is typed there goes with the
+//   SAME rule as the create - a blank goes as NULL, a plain decimal goes as
+//   the STRING that was typed and a text that is NOT a plain decimal is
+//   refused in front of the reader and NOTHING is written.
+//
+// THE VALUE OF A LOAD THAT IS NOT A DRAFT
+//   The value of a load that is not a draft may NOT change: the form of the
+//   edit of such a load carries NO field of the value at all.  That is the
+//   scope that was agreed: the change of the value of an open load touches
+//   the GIT cover and stays out of this PR.
 //
 // WHAT IS PROVED HERE
 //   * Operations and Management see the field of the value on the form of the
-//     edit of a draft load and of an open load;
+//     edit of a DRAFT load - and on the form of the edit of an open load
+//     there is NO field of the value, while the value itself is still shown
+//     on the page (read only);
+//   * an edit that changes only the reference does NOT carry the value of the
+//     load - neither on a draft nor on an open load;
+//   * a draft that was refused belongs to ONE load and ONE user;
 //   * Finance and Administration still see NO form of the edit - and a closed
 //     load still has NO form of the edit and NO field of the value;
 //   * a value that is a plain decimal goes as the STRING that was typed - the
@@ -398,7 +442,7 @@ test.describe('the value of the load in the form of the edit', () => {
     await expect(form.getByLabel('Load value (ZAR)', { exact: true })).toBeVisible();
   });
 
-  test('operations sees the field of the value on the form of the edit of an OPEN load', async ({
+  test('operations sees NO field of the value on the form of the edit of an OPEN load', async ({
     context,
     page,
   }) => {
@@ -414,10 +458,52 @@ test.describe('the value of the load in the form of the edit', () => {
     await loadEditButton(page).click();
 
     const form = page.locator(FORM.loadEdit);
-    const value = form.getByLabel('Load value (ZAR)', { exact: true });
 
-    await expect(value).toBeVisible();
-    await expect(value).toHaveValue('1234567.5');
+    // THE FORM OF THE FIELDS OF BE-1 IS THERE
+    await expect(form).toBeVisible();
+    await expect(form.locator('input[name="customer_reference"]')).toHaveCount(1);
+
+    // BUT THERE IS NO FIELD OF THE VALUE - the value of a load that is not a
+    // draft may not change, so the form does not carry it (the change of the
+    // value of an open load touches the GIT cover and stays out of this PR).
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveCount(0);
+    await expect(form.getByLabel('Load value (ZAR)', { exact: true })).toHaveCount(0);
+
+    // THE VALUE IS STILL ON THE PAGE - it is shown, and it is read only
+    await expect(page.getByText('Value (ZAR)', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^R1[\s\u00A0]234[\s\u00A0]567\.50$/)).toBeVisible();
+  });
+
+  test('a reference-only save of an open load does NOT carry the value of the load', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_ONE.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-002');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE OF THE LOAD IS NOT IN THE BODY - the reader changed only the
+    // reference, so the value may not go out: a second tab that saved a newer
+    // value would be reverted by this save, in silence.
+    expect(Object.keys(body)).not.toContain('load_value_zar');
+
+    expect(body.customer_reference).toBe('E2E-REF-002');
   });
 
   test('finance has NO form of the edit of an open load', async ({ context, page }) => {
@@ -619,6 +705,238 @@ test.describe('the value of the load in the form of the edit', () => {
       await expect(form.locator('input[name="load_value_zar"]')).toHaveValue(typed);
     });
   }
+
+  // TWO TABS OF THE SAME LOAD - THE MONEY OF ONE TAB MAY NOT BE REVERTED BY
+  // THE OTHER ONE.
+  //
+  //   The form of the edit carries the value of the load, and the reader may
+  //   change it.  Two tabs of the same load are two screens of the same
+  //   record: the tab A saves a new value and the tab B - whose screen still
+  //   shows the OLD value - saves only the reference.  If the tab B carries
+  //   the value that it did not change, it silently REVERTS the money of the
+  //   tab A, and the reader of the tab B never sees it happen.
+  test('a reference-only save in one tab does NOT revert the value that another tab saved', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE SECOND TAB - the same load, the same browser, the same fake
+    const second = await context.newPage();
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+    await second.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+    await loadEditButton(second).click();
+
+    // THE TAB A - THE VALUE CHANGES
+    const formA = page.locator(FORM.loadEdit);
+
+    await formA.locator('input[name="load_value_zar"]').fill('200.00');
+    await formA.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const first = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE GOES AS THE STRING THAT WAS TYPED - never a number
+    expect(typeof first.load_value_zar).toBe('string');
+    expect(first.load_value_zar).toBe('200.00');
+
+    // THE TAB B - ONLY THE REFERENCE CHANGES
+    const formB = second.locator(FORM.loadEdit);
+
+    await formB.locator('input[name="customer_reference"]').fill('E2E-REF-OF-THE-SECOND-TAB');
+    await formB.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(2);
+
+    const secondBody = patchCallsOf(state, 'loads')[1].body as Record<string, unknown>;
+
+    // THE VALUE OF THE LOAD IS NOT IN THE BODY OF THE SECOND TAB - the
+    // reader of that tab changed only the reference, so the value may not go
+    // out: the money of the tab A may not be reverted in silence.
+    expect(Object.keys(secondBody)).not.toContain('load_value_zar');
+
+    expect(secondBody.customer_reference).toBe('E2E-REF-OF-THE-SECOND-TAB');
+
+    // AND THE MONEY OF THE TAB A IS STILL THERE
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('200.00');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DRAFT OF THE FORM BELONGS TO ONE LOAD AND ONE USER.
+//
+// A refusal keeps the values that were typed (Dennis S9) - and the draft of
+// the form is the state of the INTERFACE and not the state of a record: it
+// belongs to the load that was open and to the user that was signed in.
+//
+// So a draft of a refused edit of the load A may NOT be the draft of the edit
+// of the load B, and it may not survive the Log out: a refused edit of the
+// load A that is applied to the load B writes the fields of the load A onto
+// the load B, and a draft that outlives the session of its user is the work
+// of a reader that is not there any more.
+//
+// THE WAY OUT OF THE PAGE
+//   The page is NOT reloaded anywhere in these tests: the draft lives in the
+//   state of the interface, and a reload of the page would throw that state
+//   away and hide the leak.  The Back of the browser and the Back of the page
+//   are the ways of the interface that a reader uses.
+// ---------------------------------------------------------------------------
+
+test.describe('the draft of the form belongs to ONE load and ONE user', () => {
+  test('a refused edit of ONE load is NOT the draft of ANOTHER load', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD A - THE DRAFT (E2E-MOCK-0003)
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const formA = page.locator(FORM.loadEdit);
+
+    await formA.locator('input[name="customer_reference"]').fill('A-REF-OF-THE-DRAFT');
+    await formA.locator('input[name="depot"]').fill('A-DEPOT');
+    await formA.locator('input[name="load_value_zar"]').fill('1e3');
+    await formA.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL - the same words as the create of a load
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
+
+    // A MOMENT - a write that goes out late would still be caught here.
+    await page.waitForTimeout(250);
+
+    // NOTHING WAS WRITTEN
+    expect(patchCallsOf(state, 'loads').length).toBe(0);
+
+    // THE SCREEN STAYS ON THE LOAD A AND THE FORM STAYS OPEN
+    await expect(page).toHaveURL(new RegExp(`/loads/${LOAD_DRAFT.id}$`));
+    await expect(page.locator(FORM.loadEdit)).toBeVisible();
+
+    // THE BACK OF THE BROWSER - the load A is left behind and the page is
+    // NOT reloaded
+    await page.goBack();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // THE LOAD B - THE ACTIVE ONE (E2E-MOCK-0001)
+    await openLoad(page, 'E2E-MOCK-0001');
+
+    await loadEditButton(page).click();
+
+    const formB = page.locator(FORM.loadEdit);
+    const referenceOfB = await formB.locator('input[name="customer_reference"]').inputValue();
+    const depotOfB = await formB.locator('input[name="depot"]').inputValue();
+
+    // THE FORM OF B CARRIES B'S OWN FIELDS - and NOTHING of the load A
+    expect(referenceOfB).not.toContain('A-REF-OF-THE-DRAFT');
+    expect(depotOfB).not.toContain('A-DEPOT');
+
+    // AND THE LOAD B HAS NO FIELDS OF BE-1 OF ITS OWN - the form of B is
+    // empty and it is not the form of the load A with other words in it
+    expect(referenceOfB).toBe('');
+    expect(depotOfB).toBe('');
+
+    // ONLY THE REFERENCE OF B CHANGES
+    await formB.locator('input[name="customer_reference"]').fill('B-REF-ONLY');
+    await formB.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const call = patchCallsOf(state, 'loads')[0];
+
+    // THE WRITE WENT TO THE LOAD B
+    expect(call.url).toContain(`loads?id=eq.${LOAD_ONE.id}`);
+
+    const body = call.body as Record<string, unknown>;
+
+    expect(body.customer_reference).toBe('B-REF-ONLY');
+
+    // AND NOTHING OF THE LOAD A WENT WITH IT - the fields of the load A are
+    // NOT the fields of the load B
+    const sent = JSON.stringify(body);
+
+    expect(sent).not.toContain('A-REF-OF-THE-DRAFT');
+    expect(sent).not.toContain('A-DEPOT');
+    expect(sent).not.toContain('E2E mocked request details');
+    expect(sent).not.toContain('E2E mocked commercial requirements');
+    expect(sent).not.toContain('E2E Test Controller');
+  });
+
+  test('a refused edit does NOT survive the Log out', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD A - THE REFUSED EDIT
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const formA = page.locator(FORM.loadEdit);
+
+    await formA.locator('input[name="customer_reference"]').fill('REF-OF-USER-A');
+    await formA.locator('input[name="load_value_zar"]').fill('1e3');
+    await formA.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
+
+    // A MOMENT - a write that goes out late would still be caught here.
+    await page.waitForTimeout(250);
+
+    expect(patchCallsOf(state, 'loads').length).toBe(0);
+
+    // BACK TO THE LIST - the page of the load is left and the page is NOT
+    // reloaded
+    await page.getByRole('button', { name: /back to the loads/i }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // THE LOG OUT - the page is NOT reloaded
+    await page.getByRole('button', { name: 'Log out' }).click();
+
+    await expect(page).toHaveURL(/\/login$/);
+
+    // THE SIGN IN AGAIN - the page is NOT reloaded
+    await fillLogin(page);
+
+    await expect(page).toHaveURL(/\/loads/);
+
+    // THE FORM OF ANOTHER LOAD - NOTHING of the user that was signed out
+    await openLoad(page, 'E2E-MOCK-0001');
+
+    await loadEditButton(page).click();
+
+    const formB = page.locator(FORM.loadEdit);
+    const referenceOfB = await formB.locator('input[name="customer_reference"]').inputValue();
+
+    expect(referenceOfB).not.toContain('REF-OF-USER-A');
+    expect(referenceOfB).toBe('');
+  });
 });
 
 test.describe('the timeline of a leg', () => {

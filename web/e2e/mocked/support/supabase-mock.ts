@@ -53,6 +53,23 @@
 //   * GET  /rest/v1/loads?id=eq.<uuid>           one load
 //   * GET  /rest/v1/legs                         the legs of a load
 //   * GET  /rest/v1/transporter_vehicles         the trucks of the legs
+//   * GET  /rest/v1/leg_financials               the money of the legs - the
+//                                               answer is the MATRIX of the
+//                                               RLS: finance and management
+//                                               read every row, operations
+//                                               reads ONLY the rows that it
+//                                               entered and administration
+//                                               reads NOTHING at all
+//   * POST /rest/v1/leg_financials               the INSERT of the money of a
+//                                               leg - the server stamps the
+//                                               caller, forces the row
+//                                               UNLOCKED and refuses a leg
+//                                               that already carries a row
+//   * PATCH /rest/v1/leg_financials              the UPDATE of the money - the
+//                                               guard of the database: a row
+//                                               that finance has locked is
+//                                               refused with the words of the
+//                                               server
 //   * PATCH /rest/v1/loads and /rest/v1/legs     the closing of a record -
 //                                               every call is RECORDED with
 //                                               its Authorization header AND
@@ -245,6 +262,35 @@ export interface MockMilestone {
   created_at: string | null;
 }
 
+/**
+ * A row of the money of a leg - the shape of public.leg_financials.
+ *
+ * THE MONEY IS TEXT
+ *   The amounts and the rate are the TEXT of the decimal of the database: the
+ *   read asks for them as text (`customer_rate_share::text`) and the browser
+ *   never reads them as numbers of JavaScript.
+ *
+ * THE LOCK
+ *   locked_at is the moment of the lock and locked_by is the user that locked
+ *   the row: the SERVER stamps them and the client never sends them.
+ */
+export interface MockFinancial {
+  leg_id: string;
+  customer_rate_share: string;
+  customer_currency: string;
+  transporter_cost: string;
+  cost_currency: string;
+  usd_zar_rate: string | null;
+  rate_date: string | null;
+  rate_source: string | null;
+  /** The user that entered the row - the server stamps it. */
+  entered_by: string | null;
+  /** The moment of the lock - the server stamps it. */
+  locked_at: string | null;
+  /** The user that locked the row - the server stamps it. */
+  locked_by: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // THE COLUMNS THAT A WRITE MAY CHANGE
 // ---------------------------------------------------------------------------
@@ -283,6 +329,32 @@ const WRITABLE_LEG_COLUMNS = [
   'loading_address',
   'offloading_address',
   'driver_id',
+];
+
+/**
+ * The columns of the money of a leg that a write may change.
+ *
+ * The leg, the caller and the lock belong to the server: the client sends the
+ * fields of the business and nothing else.
+ */
+const WRITABLE_FINANCIAL_COLUMNS = [
+  'customer_rate_share',
+  'customer_currency',
+  'transporter_cost',
+  'cost_currency',
+  'usd_zar_rate',
+  'rate_date',
+  'rate_source',
+];
+
+/**
+ * The fields of the money that the database does NOT allow to be empty.
+ */
+const REQUIRED_FINANCIAL_COLUMNS = [
+  'customer_rate_share',
+  'customer_currency',
+  'transporter_cost',
+  'cost_currency',
 ];
 
 /**
@@ -376,6 +448,13 @@ export interface MockState {
   drivers: MockDriver[];
   /** The milestones of the timelines. */
   milestones: MockMilestone[];
+  /** The money of the legs - the rows of public.leg_financials. */
+  financials: MockFinancial[];
+  /**
+   * The reads of the money - the address of every read of the table of the
+   * money.  A test may prove that NO request for the money was sent at all.
+   */
+  financialReads: string[];
   /** The answer of the read of app_users - 200 is the normal one. */
   profileStatus: number;
   /** When it is true, the PATCH answers 200 with [] - a write of no row. */
@@ -630,6 +709,169 @@ export const MILESTONE_ONE: MockMilestone = {
   created_at: '2030-01-01T08:00:01.000Z',
 };
 
+// ---------------------------------------------------------------------------
+// THE MONEY OF THE LEGS - the rows of public.leg_financials.
+//
+// THE THREE ROWS OF THE TESTS
+//   FINANCIAL_MINE      the row that the reader of the test entered - it is
+//                       UNLOCKED and it is in ZAR
+//   FINANCIAL_THEIRS    the row of ANOTHER user - operations may not read it
+//                       and it is LOCKED by the other user
+//   FINANCIAL_LOCKED    the row of the reader that FINANCE has locked - the
+//                       reader may read it but the server refuses every change
+//
+// THE FOUR LEGS OF THE MONEY
+//   The key of the table is the leg: a leg carries ONE row of money.  The
+//   legs below are added to the state of the test that needs them - the legs
+//   of the state of the fake stay as they are, so that the tests of UI-2A
+//   find the legs that they know.
+// ---------------------------------------------------------------------------
+
+/** The load that carries the money of the tests. */
+export const LOAD_MONEY: MockLoad = {
+  id: '11111111-1111-4111-8111-000000000005',
+  loadcon: 'E2E-MOCK-0005',
+  kind: 'LC',
+  status: 'draft',
+  notes: 'E2E mocked money load',
+  load_value_zar: '50000.00',
+  customer_reference: 'E2E-REF-005',
+  customer_request_details: 'E2E mocked request details',
+  commercial_requirements: 'E2E mocked commercial requirements',
+  depot: 'E2E Test Depot',
+  controller: 'E2E Test Controller',
+  loadcon_sent_to_transporter_at: null,
+  loadcon_sent_to_customer_at: null,
+};
+
+/** The id of the leg that carries the money of the reader of the test. */
+export const LEG_MONEY = '22222222-2222-4222-8222-000000000011';
+
+/** The id of the leg that carries the money of ANOTHER user. */
+export const LEG_MONEY_THEIRS = '22222222-2222-4222-8222-000000000012';
+
+/** The id of the leg that carries the money that finance has locked. */
+export const LEG_MONEY_LOCKED = '22222222-2222-4222-8222-000000000013';
+
+/** The id of the leg that has NO money yet - the INSERT of the tests. */
+export const LEG_MONEY_NEW = '22222222-2222-4222-8222-000000000014';
+
+/** The id of the leg of the CLOSED load that carries money. */
+export const LEG_MONEY_CLOSED = '22222222-2222-4222-8222-000000000015';
+
+/** The money of the reader of the test - ZAR and UNLOCKED. */
+export const FINANCIAL_MINE: MockFinancial = {
+  leg_id: LEG_MONEY,
+  customer_rate_share: '20000.00',
+  customer_currency: 'ZAR',
+  transporter_cost: '15000.00',
+  cost_currency: 'ZAR',
+  usd_zar_rate: null,
+  rate_date: null,
+  rate_source: null,
+  entered_by: USER_ID,
+  locked_at: null,
+  locked_by: null,
+};
+
+/** The money of ANOTHER user - USD and LOCKED. */
+export const FINANCIAL_THEIRS: MockFinancial = {
+  leg_id: LEG_MONEY_THEIRS,
+  customer_rate_share: '40000.00',
+  customer_currency: 'USD',
+  transporter_cost: '35000.00',
+  cost_currency: 'USD',
+  usd_zar_rate: '18.25',
+  rate_date: '2030-01-01',
+  rate_source: 'E2E mocked rate source',
+  entered_by: USER_ID_TWO,
+  locked_at: '2030-01-01T09:00:00.000Z',
+  locked_by: USER_ID_TWO,
+};
+
+/** The money of the reader that finance has LOCKED. */
+export const FINANCIAL_LOCKED: MockFinancial = {
+  leg_id: LEG_MONEY_LOCKED,
+  customer_rate_share: '30000.00',
+  customer_currency: 'ZAR',
+  transporter_cost: '25000.00',
+  cost_currency: 'ZAR',
+  usd_zar_rate: null,
+  rate_date: null,
+  rate_source: null,
+  entered_by: USER_ID,
+  locked_at: '2030-01-01T09:00:00.000Z',
+  locked_by: USER_ID_TWO,
+};
+
+/** The money of the leg of the CLOSED load. */
+export const FINANCIAL_CLOSED: MockFinancial = {
+  leg_id: LEG_MONEY_CLOSED,
+  customer_rate_share: '12000.00',
+  customer_currency: 'ZAR',
+  transporter_cost: '9000.00',
+  cost_currency: 'ZAR',
+  usd_zar_rate: null,
+  rate_date: null,
+  rate_source: null,
+  entered_by: USER_ID,
+  locked_at: null,
+  locked_by: null,
+};
+
+/**
+ * A leg of the money of the tests.
+ *
+ * @param id   the id of the leg
+ * @param load the load that carries the leg
+ * @param seq  the number of the leg
+ * @returns the leg
+ */
+function moneyLeg(id: string, load: string, seq: number): MockLeg {
+  return {
+    id,
+    load_id: load,
+    seq,
+    status: 'planned',
+    delivery_date: '2030-01-01',
+    vehicle_id: VEHICLE_ONE.id,
+    transporter_id: TRANSPORTER_ONE.id,
+    loading_address: 'E2E Test Loading Address',
+    offloading_address: 'E2E Test Port',
+    driver_id: null,
+  };
+}
+
+/**
+ * The load, the legs and the money of the tests - the load of the money
+ * carries FOUR legs and the closed load carries one, so that the matrix of
+ * the roles has something to read and something to hide.
+ *
+ * @returns the load, the legs and the rows of the money
+ */
+export function moneyFixtures(): {
+  load: MockLoad;
+  legs: MockLeg[];
+  financials: MockFinancial[];
+} {
+  return {
+    load: { ...LOAD_MONEY },
+    legs: [
+      moneyLeg(LEG_MONEY, LOAD_MONEY.id, 1),
+      moneyLeg(LEG_MONEY_THEIRS, LOAD_MONEY.id, 2),
+      moneyLeg(LEG_MONEY_LOCKED, LOAD_MONEY.id, 3),
+      moneyLeg(LEG_MONEY_NEW, LOAD_MONEY.id, 4),
+      moneyLeg(LEG_MONEY_CLOSED, LOAD_CLOSED.id, 1),
+    ],
+    financials: [
+      { ...FINANCIAL_MINE },
+      { ...FINANCIAL_THEIRS },
+      { ...FINANCIAL_LOCKED },
+      { ...FINANCIAL_CLOSED },
+    ],
+  };
+}
+
 /**
  * A fresh state of the fake.
  *
@@ -652,6 +894,8 @@ export function freshState(): MockState {
     transporters: [{ ...TRANSPORTER_ONE }, { ...TRANSPORTER_TWO }],
     drivers: [{ ...DRIVER_ONE }, { ...DRIVER_TWO }, { ...DRIVER_THREE }],
     milestones: [{ ...MILESTONE_ONE }],
+    financials: [],
+    financialReads: [],
     profileStatus: 200,
     patchChangesNoRow: false,
     patchRefusal: null,
@@ -1120,6 +1364,19 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
+    // THE MONEY OF A LEG - the server stamps the caller and refuses a leg
+    // that already carries a row of money.
+    if (table === 'leg_financials') {
+      await insertFinancial(
+        route,
+        state,
+        body,
+        subOf(request.headers()['authorization'] ?? null),
+      );
+
+      return;
+    }
+
     await json(route, 201, [insertedRow(table, body, state)]);
 
     return;
@@ -1175,6 +1432,21 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     const payload = (body ?? {}) as Record<string, unknown>;
+
+    // THE MONEY OF A LEG - the guard of the database: a row that finance has
+    // locked may not be changed by operations, and the refusal of the server
+    // is shown UNCHANGED.
+    if (table === 'leg_financials') {
+      await patchFinancial(
+        route,
+        state,
+        url,
+        payload,
+        subOf(request.headers()['authorization'] ?? null),
+      );
+
+      return;
+    }
 
     if (table === 'leg_milestones') {
       const row = state.milestones.find((candidate) => candidate.id === id);
@@ -1356,6 +1628,35 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     return;
   }
 
+  if (table === 'leg_financials') {
+    // THE MATRIX OF THE READ - the RLS of the database, answered by the fake:
+    // finance and management read EVERY row, operations reads ONLY the rows
+    // that it entered itself and administration reads NOTHING at all.
+    state.financialReads.push(request.url());
+
+    const sub = subOf(request.headers()['authorization'] ?? null);
+    const role = roleOfCaller(state, sub);
+
+    if (role === 'administration') {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    const wanted = idsOf(url.searchParams.get('leg_id'));
+
+    const rows = state.financials.filter((row) => {
+      if (wanted.length > 0 && !wanted.includes(row.leg_id)) return false;
+      if (role === 'operations') return row.entered_by === sub;
+
+      return true;
+    });
+
+    await json(route, 200, rows);
+
+    return;
+  }
+
   await json(route, 200, []);
 }
 
@@ -1437,6 +1738,238 @@ function insertedRow(table: string, body: unknown, state: MockState): Record<str
   state.milestones = [...state.milestones, row];
 
   return { ...row };
+}
+
+/**
+ * The ids that the filter of the money carries - "eq.<id>" and "in.(<a>,<b>)".
+ *
+ * @param filter the value of the filter of the query
+ * @returns the ids
+ */
+function idsOf(filter: string | null): string[] {
+  if (!filter) return [];
+
+  if (filter.startsWith('eq.')) return [filter.slice(3)];
+
+  if (filter.startsWith('in.(')) {
+    return filter
+      .slice(4, -1)
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '');
+  }
+
+  return [];
+}
+
+/**
+ * The role of the caller of a call - the role of the state of the test, or
+ * MANAGEMENT for the second user of the fake project.
+ *
+ * @param state the state of the fake
+ * @param sub   the id of the user whose session it is
+ * @returns the role
+ */
+function roleOfCaller(state: MockState, sub: string | null): string {
+  if (!sub) return 'anonymous';
+  if (sub === USER_ID_TWO) return ROLE_TWO;
+
+  return state.role;
+}
+
+/**
+ * The text of a value that the browser sent - the money is TEXT and the fake
+ * keeps it as the text that arrived.
+ *
+ * @param value the value of the body
+ * @returns the text, or null when the value was null
+ */
+function textOf(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return value;
+
+  return String(value);
+}
+
+/**
+ * The INSERT of the money of a leg.
+ *
+ * THE SERVER OWNS THE CALLER AND THE LOCK
+ *   The fake stamps entered_by with the session of the caller and forces the
+ *   new row to be UNLOCKED - the client may not send those columns and the
+ *   row of the fake proves that the client did not.
+ *
+ * A LEG CARRIES ONE ROW
+ *   The key of the table is the leg: an insert of a leg that already carries
+ *   money is refused with the words of the database.
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ * @param body  the body of the insert
+ * @param sub   the id of the user whose session it is
+ */
+async function insertFinancial(
+  route: Route,
+  state: MockState,
+  body: unknown,
+  sub: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const legId = typeof payload.leg_id === 'string' ? payload.leg_id : '';
+
+  if (state.financials.some((row) => row.leg_id === legId)) {
+    await json(route, 409, {
+      code: '23505',
+      message: 'duplicate key value violates unique constraint "leg_financials_pkey"',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  const row: MockFinancial = {
+    leg_id: legId,
+    customer_rate_share: textOf(payload.customer_rate_share) ?? '',
+    customer_currency: textOf(payload.customer_currency) ?? '',
+    transporter_cost: textOf(payload.transporter_cost) ?? '',
+    cost_currency: textOf(payload.cost_currency) ?? '',
+    usd_zar_rate: textOf(payload.usd_zar_rate),
+    rate_date: textOf(payload.rate_date),
+    rate_source: textOf(payload.rate_source),
+    entered_by: sub,
+    locked_at: null,
+    locked_by: null,
+  };
+
+  state.financials = [...state.financials, row];
+
+  await json(route, 201, [{ ...row }]);
+}
+
+/**
+ * The UPDATE of the money of a leg.
+ *
+ * THE MATRIX OF THE WRITE
+ *   Finance and management may change EVERY row - a locked row as well.
+ *   Operations may change ONLY the rows that it entered itself and that are
+ *   NOT locked: the row of another user is not even visible to the writer
+ *   and the row that finance has locked is refused by the guard of the
+ *   database with the words of the server.
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ * @param url   the address of the call - the filter of the leg
+ * @param body  the body of the write
+ * @param sub   the id of the user whose session it is
+ */
+async function patchFinancial(
+  route: Route,
+  state: MockState,
+  url: URL,
+  body: Record<string, unknown>,
+  sub: string | null,
+): Promise<void> {
+  const wanted = idsOf(url.searchParams.get('leg_id'));
+  const row = state.financials.find((candidate) => wanted.includes(candidate.leg_id));
+
+  // A WRITE THAT MATCHED NO ROW - the server answers 200 with an empty list
+  // and the interface must not call that a success.
+  if (!row) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  const role = roleOfCaller(state, sub);
+
+  // ADMINISTRATION MAY NOT TOUCH THE MONEY AT ALL.
+  if (role === 'administration') {
+    await json(route, 403, {
+      code: '42501',
+      message: 'permission denied for table leg_financials',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  if (role === 'operations') {
+    // THE RLS - the row of another user is not visible to the writer.
+    if (row.entered_by !== sub) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    // THE GUARD - a row that finance has locked may not be changed.
+    if (row.locked_at !== null) {
+      await json(route, 409, {
+        code: 'P0001',
+        message: 'refused: the row is locked by finance and may not be changed',
+        details: null,
+        hint: null,
+      });
+
+      return;
+    }
+  }
+
+  // THE FIELDS OF THE BUSINESS MAY NOT BE EMPTY.
+  for (const column of REQUIRED_FINANCIAL_COLUMNS) {
+    if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+    if (textOf(body[column]) === '') {
+      await json(route, 409, {
+        code: '23502',
+        message: `null value in column "${column}" of relation "leg_financials" violates not-null constraint`,
+        details: null,
+        hint: null,
+      });
+
+      return;
+    }
+  }
+
+  applyFinancial(row, body, sub);
+
+  await json(route, 200, [{ ...row }]);
+}
+
+/**
+ * Puts what was written into the row of the money.
+ *
+ * THE LOCK BELONGS TO THE SERVER
+ *   The client sends locked_at and nothing else: the fake stamps the locker
+ *   and clears it with the unlock.  A write of the business that carries no
+ *   locked_at leaves the lock of the row as it is - finance may edit a row
+ *   that is locked, and the lock stays.
+ *
+ * @param row    the row of the money
+ * @param body   the body of the write
+ * @param sub    the id of the user whose session it is
+ */
+function applyFinancial(row: MockFinancial, body: Record<string, unknown>, sub: string | null): void {
+  const target = row as unknown as Record<string, unknown>;
+
+  for (const column of WRITABLE_FINANCIAL_COLUMNS) {
+    if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+    target[column] = textOf(body[column]);
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(body, 'locked_at')) return;
+
+  if (body.locked_at === null) {
+    row.locked_at = null;
+    row.locked_by = null;
+
+    return;
+  }
+
+  row.locked_at = textOf(body.locked_at);
+  row.locked_by = sub;
 }
 
 /**
@@ -1599,7 +2132,7 @@ export function rowWithNotes(page: Page, notes: string) {
  * The writes that the browser sent to the table of the records.
  *
  * @param state the state of the fake
- * @param table the table - "loads" or "legs"
+ * @param table the table - "loads", "legs" or "leg_financials"
  * @returns the writes
  */
 export function patchCallsOf(state: MockState, table: string): PatchCall[] {
@@ -1610,7 +2143,7 @@ export function patchCallsOf(state: MockState, table: string): PatchCall[] {
  * The inserts that the browser sent to the table of the records.
  *
  * @param state the state of the fake
- * @param table the table - "loads", "legs" or "leg_milestones"
+ * @param table the table - "loads", "legs", "leg_milestones" or "leg_financials"
  * @returns the inserts
  */
 export function insertCallsOf(state: MockState, table: string): InsertCall[] {
@@ -1626,4 +2159,15 @@ export function insertCallsOf(state: MockState, table: string): InsertCall[] {
  */
 export function loadWithNotes(state: MockState, notes: string): MockLoad | null {
   return state.loads.find((load) => load.notes === notes) ?? null;
+}
+
+/**
+ * The row of the money of a leg - the row that the fake holds.
+ *
+ * @param state the state of the fake
+ * @param legId the id of the leg
+ * @returns the row of the money, or null when the leg has none
+ */
+export function financialOf(state: MockState, legId: string): MockFinancial | null {
+  return state.financials.find((row) => row.leg_id === legId) ?? null;
 }

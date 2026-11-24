@@ -1599,6 +1599,12 @@ async function handleSaveFinancialAdd(
 /**
  * Saves the money of a leg - ONLY the fields that the reader typed in.
  *
+ * A SAVE THAT CHANGED NOTHING IS NOT A WRITE
+ *   An untouched form has NOTHING in its body - and a write with no fields in
+ *   it is not a write at all: nothing goes out to the database, the form stays
+ *   open and the reader is told exactly "No change was saved.".  The reader
+ *   is never told that he saved something that was never sent.
+ *
  * @param legId   the id of the leg
  * @param values  the values of the form
  * @param touched the fields that the reader typed in
@@ -1623,6 +1629,15 @@ async function handleSaveFinancialEdit(
       payload = financialUpdatePayload(touchedFinancialValues(values, touched));
     } catch (error) {
       actionMessage = { scope: `financial-edit:${legId}`, text: wordsOf(error) };
+
+      await render();
+
+      return;
+    }
+
+    // NO EMPTY BODY GOES OUT - a write with no fields in it is not a write.
+    if (Object.keys(payload).length === 0) {
+      actionMessage = { scope: `financial-edit:${legId}`, text: NO_CHANGE };
 
       await render();
 
@@ -1658,6 +1673,14 @@ async function handleSaveFinancialEdit(
  *   The caller of the lock is the server that stamps it, and the server is
  *   the guard of the lock: the lock belongs to finance and to management.
  *
+ * THE LOCK IS A WRITE OF ITS OWN AND IT CLOSES THE FORM
+ *   A form that stays open after a lock shows the reader a field that carries
+ *   the value that is STORED instead of the value that he typed - and his
+ *   untouched save would then write an empty body over the row.  The reader
+ *   may not be left looking at a field that was reset in silence: the form of
+ *   the money is closed with the lock, exactly as it is closed with a
+ *   successful save.
+ *
  * @param legId  the id of the leg
  * @param locked whether the money is locked after this write
  * @param button the button that was clicked
@@ -1690,6 +1713,9 @@ async function handleLockFinancial(
       return;
     }
 
+    // THE FORM OF THE MONEY IS CLOSED - and the drafts go with it.
+    addingFinancialFor = null;
+    editingFinancialFor = null;
     clearFinancialDrafts();
 
     await render();
@@ -1933,25 +1959,7 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
   // and the page that is on the screen knows its own data already.
   screenOfTheLoad = screen;
 
-  const draftOfThisLoad = editDraft && editDraft.loadId === load.id ? editDraft.values : null;
-
-  const replaced = paint(renderLoadDetail(detailContext(screen)));
-
-  // THE FLAG OF THE VALUE - a form that is built again and that carries NO
-  // draft is a CLEAN form: the reader typed NOTHING in the field of the
-  // value, and the value that the form is painted with is NOT a value that
-  // he typed.  A paint of the same user reads the load again and builds the
-  // field with the value that the load has NOW - and that value may not go
-  // out with a save that changed only the reference.
-  //
-  //   A form that was NOT replaced keeps the words of the reader - and the
-  //   flag with them.
-  //
-  //   A form that carries a draft is NOT clean: it is built with the values
-  //   that the reader typed and were refused (Dennis S9), and the flag of the
-  //   value stays with the draft - so a retry sends the value that was typed
-  //   and not nothing at all.
-  if (replaced && draftOfThisLoad === null) editValueTyped = false;
+  paintTheDetailOfTheLoad(screen);
 }
 
 /**
@@ -2083,6 +2091,47 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
 }
 
 /**
+ * Paints the detail of a load - and takes the flag of the value with it when
+ * the page was built again.
+ *
+ * THE ONE PAINT OF THE DETAIL
+ *   The detail of a load is painted in TWO ways: the paint that reads the load
+ *   from the server and the paint that uses the screen that is already on the
+ *   page.  Both of them build the WHOLE page again - and the value that the
+ *   form of the load is painted with is NEVER a value that the reader typed.
+ *
+ *   So the flag of the value is taken with the page in BOTH of them - through
+ *   THIS ONE helper, so that a paint may never forget the rule of the other
+ *   one again.
+ *
+ * @param screen the screen of the load
+ * @returns true when the page on the screen was replaced
+ */
+function paintTheDetailOfTheLoad(screen: ScreenOfTheLoad): boolean {
+  const draftOfThisLoad = editDraft && editDraft.loadId === screen.load.id ? editDraft.values : null;
+
+  const replaced = paint(renderLoadDetail(detailContext(screen)));
+
+  // THE FLAG OF THE VALUE - a form that is built again and that carries NO
+  // draft is a CLEAN form: the reader typed NOTHING in the field of the
+  // value, and the value that the form is painted with is NOT a value that
+  // he typed.  A paint of the same user reads the load again and builds the
+  // field with the value that the load has NOW - and that value may not go
+  // out with a save that changed only the reference.
+  //
+  //   A form that was NOT replaced keeps the words of the reader - and the
+  //   flag with them.
+  //
+  //   A form that carries a draft is NOT clean: it is built with the values
+  //   that the reader typed and were refused (Dennis S9), and the flag of the
+  //   value stays with the draft - so a retry sends the value that was typed
+  //   and not nothing at all.
+  if (replaced && draftOfThisLoad === null) editValueTyped = false;
+
+  return replaced;
+}
+
+/**
  * Paints the load that is on the screen AGAIN - without asking the server.
  *
  * OPENING A FORM WRITES NOTHING
@@ -2095,7 +2144,7 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
 function paintTheLoadOnTheScreen(): boolean {
   if (!screenOfTheLoad) return false;
 
-  return paint(renderLoadDetail(detailContext(screenOfTheLoad)));
+  return paintTheDetailOfTheLoad(screenOfTheLoad);
 }
 
 /**

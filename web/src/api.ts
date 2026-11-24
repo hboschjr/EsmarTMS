@@ -988,6 +988,13 @@ export async function updateMilestone(milestoneId: string, payload: Row): Promis
 //   dollar and the day of that rate.  The rate is POSITIVE and the rule of
 //   that is lexical - a rate of '0' and a rate of '0.00' are not a rate - and
 //   the browser never reads the rate as a number of JavaScript.
+//
+// THE DAY IS A DAY OF THE CALENDAR
+//   The day of the rate is a DATE of the database and not a text: a day that
+//   is not a day is refused by the helpers of the money, in front of the
+//   reader, and NOTHING goes out.  The rule of the day is lexical as well -
+//   the year, the month and the day are TEXT and the browser invents no day
+//   that the calendar does not have.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1060,6 +1067,122 @@ function textOfValue(value: string | null | undefined): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+// ---------------------------------------------------------------------------
+// THE DAY OF THE RATE
+//
+//   The day of the rate is a DAY of the calendar and not a text: the column of
+//   the database carries a date and the browser may not send it a word.  A day
+//   that is not a day - "31/12/2030", "2030/01/01", "2030-13-01", "not a day" -
+//   is REFUSED by the helpers of the money, in front of the reader, and NOTHING
+//   goes out.
+//
+//   THE RULE IS LEXICAL
+//     The day is read as TEXT - four digits, a dash, two digits, a dash and
+//     two digits - and it is never read as a number of JavaScript.  The days
+//     of the months are a table and the leap year is a table too: the browser
+//     counts with nothing and it may not invent a day that the calendar does
+//     not have.
+// ---------------------------------------------------------------------------
+
+/**
+ * A day of the calendar - the year, the month and the day.
+ */
+const CALENDAR_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * The days of every month of the year - the days of February are decided by
+ * the year and by nothing else.
+ */
+const DAYS_OF_THE_MONTH = new Map<string, string>([
+  ['01', '31'],
+  ['02', '29'],
+  ['03', '31'],
+  ['04', '30'],
+  ['05', '31'],
+  ['06', '30'],
+  ['07', '31'],
+  ['08', '31'],
+  ['09', '30'],
+  ['10', '31'],
+  ['11', '30'],
+  ['12', '31'],
+]);
+
+/**
+ * The two digits that are a multiple of four - the rule of the leap year.
+ *
+ * A year is a leap year when its last two digits are here - and a year of a
+ * century is a leap year only when its first two digits are here as well: a
+ * hundred is not a leap year and four hundred is.
+ */
+const MULTIPLES_OF_FOUR: ReadonlySet<string> = new Set([
+  '00', '04', '08', '12', '16', '20', '24', '28', '32', '36',
+  '40', '44', '48', '52', '56', '60', '64', '68', '72', '76',
+  '80', '84', '88', '92', '96',
+]);
+
+/**
+ * Whether a year is a leap year - the rule is lexical and counts nothing.
+ *
+ * @param year the four digits of the year
+ * @returns true when the year is a leap year
+ */
+function isLeapYear(year: string): boolean {
+  const head = year.slice(0, 2);
+  const tail = year.slice(2);
+
+  if (!MULTIPLES_OF_FOUR.has(tail)) return false;
+
+  // A century is a leap year only when it is a multiple of four hundred.
+  if (tail === '00') return MULTIPLES_OF_FOUR.has(head);
+
+  return true;
+}
+
+/**
+ * Whether a text is a day of the calendar - "2030-01-01" and nothing else.
+ *
+ * @param text the text
+ * @returns true when the text is a day of the calendar
+ */
+function isCalendarDay(text: string): boolean {
+  const match = CALENDAR_DAY.exec(text);
+
+  if (!match) return false;
+
+  const [, year, month, day] = match;
+
+  const days = DAYS_OF_THE_MONTH.get(month);
+
+  if (days === undefined) return false;
+
+  // The days of February are twenty-nine only in a leap year.
+  const last = month === '02' && !isLeapYear(year) ? '28' : days;
+
+  // The two digits of the day and the two digits of the last day of the month
+  // are compared as the TEXTS that they are: both of them carry a leading
+  // zero and the order of the texts is the order of the days.
+  return day >= '01' && day <= last;
+}
+
+/**
+ * The day of the rate - a DAY of the calendar and not a text.
+ *
+ * @param value the text that was typed
+ * @returns the text that was typed
+ * @throws when the text is not a day of the calendar
+ */
+function financialDay(value: string | null | undefined): string {
+  const text = textOfValue(value);
+
+  if (!isCalendarDay(text)) {
+    throw new Error('Rate date: a day of the calendar, e.g. 2030-01-01.');
+  }
+
+  // THE STRING THAT WAS TYPED - and never a day of a number of JavaScript.
+  return value as string;
+}
+
 /**
  * An amount of the money of a leg - UNSIGNED and plain.
  *
@@ -1128,6 +1251,11 @@ function financialRate(value: string | null | undefined): string {
  *   A money of ZAR only may leave the rate, the day and the source out - and
  *   a rate that is there is a rate that is positive.
  *
+ * THE DAY IS A DAY OF THE CALENDAR
+ *   A day that is there is a day of the calendar: "2030-01-01" and nothing
+ *   else.  A day that is not a day is refused here, in front of the reader,
+ *   and NOTHING goes out.
+ *
  * @param values the values of the form
  * @returns the body
  * @throws when a value of the form is not a value that may be written
@@ -1160,12 +1288,12 @@ export function financialInsertPayload(values: FinancialValues): Row {
 
     if (day === '') throw new Error('Rate date: a USD needs the day of the rate.');
 
-    body.rate_date = values.rateDate;
+    body.rate_date = financialDay(values.rateDate);
   } else {
     // ZAR ONLY - a rate that is there is a rate that is positive, and a blank
     // rate and a blank day are left out of the body.
     if (rate !== '') body.usd_zar_rate = financialRate(values.usdZarRate);
-    if (day !== '') body.rate_date = values.rateDate;
+    if (day !== '') body.rate_date = financialDay(values.rateDate);
   }
 
   if (source !== '') body.rate_source = values.rateSource;
@@ -1188,6 +1316,11 @@ export function financialInsertPayload(values: FinancialValues): Row {
  *   and a day belongs to the row as a whole and the DATABASE is the guard of
  *   it: a clear of the rate of a USD row is refused by the database in the
  *   words of the database.
+ *
+ * THE DAY IS A DAY OF THE CALENDAR
+ *   A day that is there is a day of the calendar: "2030-01-01" and nothing
+ *   else.  A day that is not a day is refused here, in front of the reader,
+ *   and NOTHING goes out.
  *
  * @param values the values of the form
  * @returns the body
@@ -1225,8 +1358,12 @@ export function financialUpdatePayload(values: FinancialValues): Row {
   if (values.rateDate !== undefined) {
     if (values.rateDate === null) {
       body.rate_date = null;
+    } else if (textOfValue(values.rateDate) === '') {
+      body.rate_date = null;
     } else {
-      body.rate_date = textOfValue(values.rateDate) === '' ? null : values.rateDate;
+      // THE DAY IS A DAY - a day that is not a day is refused in front of the
+      // reader and NOTHING goes out.
+      body.rate_date = financialDay(values.rateDate);
     }
   }
 

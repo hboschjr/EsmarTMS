@@ -29,7 +29,7 @@
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
-import { formatZar } from '../format';
+import { formatMoney, formatZar } from '../format';
 import {
   canActivateLoad,
   canAddLeg,
@@ -852,7 +852,9 @@ function financialForm(
     textField(scope, 'Transporter cost', 'transporter_cost', values.transporter_cost),
     selectField(scope, 'Cost currency', 'cost_currency', currencyOptions(), values.cost_currency),
     textField(scope, 'USD/ZAR rate', 'usd_zar_rate', values.usd_zar_rate),
-    textField(scope, 'Rate date', 'rate_date', values.rate_date),
+    // THE DAY OF THE RATE IS A DAY - the control of the browser is a date and
+    // not a text: the words that are not a day are not a day there either.
+    textField(scope, 'Rate date', 'rate_date', values.rate_date, undefined, 'date'),
     textField(scope, 'Rate source', 'rate_source', values.rate_source),
   );
 
@@ -929,11 +931,12 @@ function financialForm(
  *   an administrator sees NO section of the money at all, and the browser of
  *   an administrator never asks for a penny of it.
  *
- * THE MONEY IS SHOWN AS THE DATABASE SENT IT
- *   The amounts are shown with formatZar - which shows a dash for an amount
- *   with more than two decimals, because such an amount is not a stored
- *   amount - and the rate is shown as the text that came: the rate is not
- *   money and it is not rounded.
+ * THE MONEY IS SHOWN IN THE CURRENCY OF THE MONEY
+ *   The amounts are shown with formatMoney - the amount of a leg wears the
+ *   currency that it carries, so a dollar is "USD 40 000.00" and never
+ *   "R40 000.00" - and formatMoney shows a dash for an amount with more than
+ *   two decimals, because such an amount is not a stored amount.  The rate is
+ *   shown as the text that came: the rate is not money and it is not rounded.
  *
  * THERE IS NO DELETE
  *   The money of a leg is never deleted by the screen: there is no button of
@@ -954,11 +957,11 @@ function financialBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
         'dl',
         { class: 'facts' },
         el('dt', {}, 'Customer rate share'),
-        el('dd', {}, formatZar(row.customer_rate_share)),
+        el('dd', {}, formatMoney(row.customer_rate_share, row.customer_currency)),
         el('dt', {}, 'Customer currency'),
         el('dd', {}, text(row.customer_currency)),
         el('dt', {}, 'Transporter cost'),
-        el('dd', {}, formatZar(row.transporter_cost)),
+        el('dd', {}, formatMoney(row.transporter_cost, row.cost_currency)),
         el('dt', {}, 'Cost currency'),
         el('dd', {}, text(row.cost_currency)),
         el('dt', {}, 'USD/ZAR rate'),

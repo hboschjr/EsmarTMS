@@ -29,10 +29,20 @@
 // ---------------------------------------------------------------------------
 
 import { el, text } from '../dom';
-import { formatZar } from '../format';
-import { canActivateLoad, canAddLeg, canEditLeg, canEditLoadFields, canEditLoadValue, canWriteMilestone } from '../roles';
-import type { DriverRow, LegRow, LoadRow, MilestoneRow, TransporterRow, VehicleRow } from '../api';
-import { MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
+import { formatMoney, formatZar } from '../format';
+import {
+  canActivateLoad,
+  canAddLeg,
+  canEditLeg,
+  canEditLoadFields,
+  canEditLoadValue,
+  canLockFinancials,
+  canSeeFinancials,
+  canWriteFinancials,
+  canWriteMilestone,
+} from '../roles';
+import type { DriverRow, FinancialRow, LegRow, LoadRow, MilestoneRow, TransporterRow, VehicleRow } from '../api';
+import { FINANCIAL_CURRENCIES, MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
 import {
   cancelButton,
@@ -90,6 +100,39 @@ export interface MilestoneValues {
   comment: string | null;
 }
 
+/**
+ * The names of the fields of the money of a leg - the names that the form
+ * sends and the names that the fields of the form carry.
+ */
+export const FINANCIAL_FIELDS = [
+  'customer_rate_share',
+  'customer_currency',
+  'transporter_cost',
+  'cost_currency',
+  'usd_zar_rate',
+  'rate_date',
+  'rate_source',
+] as const;
+
+/**
+ * The values of the form of the money of a leg - by the name of the field.
+ *
+ * The values are the TEXT that was typed: the money of a leg is never a number
+ * of JavaScript and the browser never rounds it.
+ */
+export type FinancialFormValues = Record<string, string>;
+
+/** The values of the form of the money of a leg - by the name of the field. */
+export interface FinancialValues {
+  customerRateShare: string;
+  customerCurrency: string;
+  transporterCost: string;
+  costCurrency: string;
+  usdZarRate: string;
+  rateDate: string;
+  rateSource: string;
+}
+
 /** The pick-lists of a transporter - the trucks and the drivers. */
 export interface PickLists {
   vehicles: VehicleRow[];
@@ -103,6 +146,11 @@ export interface LoadDetailContext {
   legs: LegRow[];
   /** The milestones of every leg - by the id of the leg. */
   milestones: Map<string, MilestoneRow[]>;
+  /**
+   * The money of every leg - by the id of the leg.  A leg that has no money yet
+   * is a null in the map and NOT an empty row.
+   */
+  financials: Map<string, FinancialRow | null>;
   /** The drivers of the transporters of the legs - by the id of the driver. */
   drivers: Map<string, DriverRow>;
   /** The transporters of the pick-list. */
@@ -130,6 +178,31 @@ export interface LoadDetailContext {
   addingMilestoneFor: string | null;
   /** The milestone whose form of the edit is open. */
   editingMilestone: string | null;
+  /** The leg whose form of a NEW row of money is open. */
+  addingFinancialFor: string | null;
+  /** The leg whose form of the edit of the row of money is open. */
+  editingFinancialFor: string | null;
+  /**
+   * The values that were typed in the form of a new row of money - they are
+   * the defaults of the form after a refusal, because a refusal may never
+   * throw the work of the reader away (Dennis S9).
+   */
+  financialAddDraft: FinancialFormValues | null;
+  /**
+   * The values that were typed in the form of the edit of the money of a leg.
+   */
+  financialEditDraft: FinancialFormValues | null;
+  /**
+   * The fields of the form of a new row of money that the reader TYPED in.
+   *
+   * THE BODY CARRIES WHAT THE READER TOUCHED
+   *   A field that the reader did not touch is NOT in the body of the write:
+   *   the baseline of the change is the TYPING of the reader and not the value
+   *   that the form was painted with.
+   */
+  financialAddTouched: ReadonlySet<string>;
+  /** The fields of the form of the edit of the money that the reader TYPED in. */
+  financialEditTouched: ReadonlySet<string>;
   /** The refusal of the last action - and the place where it belongs. */
   message: ActionMessage | null;
   errors: Map<string, string>;
@@ -160,6 +233,33 @@ export interface LoadDetailContext {
   onCancelMilestoneEdit: () => void;
   onSaveMilestone: (legId: string, values: MilestoneValues, button: HTMLButtonElement) => void;
   onSaveMilestoneEdit: (milestoneId: string, values: MilestoneValues, button: HTMLButtonElement) => void;
+  onAddFinancial: (legId: string) => void;
+  onCancelFinancialAdd: () => void;
+  onEditFinancial: (legId: string) => void;
+  onCancelFinancialEdit: () => void;
+  onSaveFinancialAdd: (legId: string, values: FinancialValues, button: HTMLButtonElement) => void;
+  onSaveFinancialEdit: (
+    legId: string,
+    values: FinancialValues,
+    touched: ReadonlySet<string>,
+    button: HTMLButtonElement,
+  ) => void;
+  onLockFinancial: (legId: string, locked: boolean, button: HTMLButtonElement) => void;
+  /**
+   * Called when the reader TYPES in a field of the form of the money.
+   *
+   * THE DRAFT FOLLOWS THE TYPING
+   *   The values that were typed are the defaults of the form the next time it
+   *   is painted, so that a paint of the same screen may never throw the work
+   *   of the reader away - and so that the field that the reader typed in is
+   *   the field that goes out with the write.
+   */
+  onFinancialTyped: (
+    kind: 'add' | 'edit',
+    legId: string,
+    field: string,
+    values: FinancialFormValues,
+  ) => void;
   onPickLists: (transporterId: string) => Promise<PickLists>;
 }
 
@@ -653,6 +753,285 @@ function milestoneEditForm(context: LoadDetailContext, milestone: MilestoneRow):
 }
 
 /**
+ * The options of the currencies of the money - ZAR and USD and nothing else.
+ *
+ * @returns the options
+ */
+function currencyOptions(): Option[] {
+  return FINANCIAL_CURRENCIES().map((currency) => ({ value: currency, label: currency }));
+}
+
+/**
+ * The values of a form of the money that is added - the money of a leg that
+ * has none yet.
+ *
+ * @returns the values
+ */
+function emptyFinancialValues(): FinancialFormValues {
+  return {
+    customer_rate_share: '',
+    customer_currency: 'ZAR',
+    transporter_cost: '',
+    cost_currency: 'ZAR',
+    usd_zar_rate: '',
+    rate_date: '',
+    rate_source: '',
+  };
+}
+
+/**
+ * The values of the form of the edit of the money of a leg - the row as the
+ * database stored it.
+ *
+ * @param row the row of the money
+ * @returns the values
+ */
+function financialValuesOf(row: FinancialRow): FinancialFormValues {
+  return {
+    customer_rate_share: row.customer_rate_share ?? '',
+    customer_currency: row.customer_currency ?? '',
+    transporter_cost: row.transporter_cost ?? '',
+    cost_currency: row.cost_currency ?? '',
+    usd_zar_rate: row.usd_zar_rate ?? '',
+    rate_date: row.rate_date ?? '',
+    rate_source: row.rate_source ?? '',
+  };
+}
+
+/**
+ * The values of a form of the money - the text of every field of it.
+ *
+ * @param form the form
+ * @returns the values, by the name of the field
+ */
+function financialValuesOfForm(form: HTMLFormElement): FinancialFormValues {
+  const values: FinancialFormValues = {};
+
+  for (const name of FINANCIAL_FIELDS) values[name] = valueOf(form, name);
+
+  return values;
+}
+
+/**
+ * Builds the form of the money of a leg - the form of a NEW row of money and
+ * the form of the edit of the row that is there.
+ *
+ * THE VALUES THAT WERE TYPED
+ *   After a refusal the form is built again - and the values that were typed
+ *   are the defaults of it, so that the reader does not type all of it a
+ *   second time (Dennis S9).
+ *
+ * THE TYPING OF THE READER
+ *   The flag of every field is set by the EVENT of the typing and by nothing
+ *   else: the value that the form is PAINTED with is not a value that the
+ *   reader typed.  Only the fields that the reader typed go out with the
+ *   write - and a field that was cleared on purpose goes out as a NULL.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @param kind    "add" for a new row and "edit" for the row that is there
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ * @returns the form
+ */
+function financialForm(
+  context: LoadDetailContext,
+  leg: LegRow,
+  kind: 'add' | 'edit',
+  values: FinancialFormValues,
+  touched: ReadonlySet<string>,
+): HTMLElement {
+  const scope = `financial-${kind}:${leg.id}`;
+  const form = el('form', { class: 'form', 'data-form': `financial-${kind}` });
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    textField(scope, 'Customer rate share', 'customer_rate_share', values.customer_rate_share),
+    selectField(scope, 'Customer currency', 'customer_currency', currencyOptions(), values.customer_currency),
+    textField(scope, 'Transporter cost', 'transporter_cost', values.transporter_cost),
+    selectField(scope, 'Cost currency', 'cost_currency', currencyOptions(), values.cost_currency),
+    textField(scope, 'USD/ZAR rate', 'usd_zar_rate', values.usd_zar_rate),
+    // THE DAY OF THE RATE IS A DAY - the control of the browser is a date and
+    // not a text: the words that are not a day are not a day there either.
+    textField(scope, 'Rate date', 'rate_date', values.rate_date, undefined, 'date'),
+    textField(scope, 'Rate source', 'rate_source', values.rate_source),
+  );
+
+  const refusal = refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => {
+    if (kind === 'add') {
+      context.onCancelFinancialAdd();
+      return;
+    }
+
+    context.onCancelFinancialEdit();
+  });
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  // THE TYPING OF THE READER - the draft of the form follows the typing, so
+  // that a paint of the same screen may never throw the work of the reader
+  // away.
+  //
+  //   The controls are looked for in the form and not in the grid of the
+  //   fields: the form is the one that carries the values of the form, and
+  //   the values that are read at the typing are the values of the FORM.
+  for (const name of FINANCIAL_FIELDS) {
+    const control = form.elements.namedItem(name) as HTMLElement | null;
+
+    if (!control) continue;
+
+    const report = (): void => {
+      context.onFinancialTyped(kind, leg.id, name, financialValuesOfForm(form));
+    };
+
+    control.addEventListener('input', report);
+    control.addEventListener('change', report);
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    const read: FinancialValues = {
+      customerRateShare: valueOf(form, 'customer_rate_share'),
+      customerCurrency: valueOf(form, 'customer_currency'),
+      transporterCost: valueOf(form, 'transporter_cost'),
+      costCurrency: valueOf(form, 'cost_currency'),
+      usdZarRate: valueOf(form, 'usd_zar_rate'),
+      rateDate: valueOf(form, 'rate_date'),
+      rateSource: valueOf(form, 'rate_source'),
+    };
+
+    if (kind === 'add') {
+      context.onSaveFinancialAdd(leg.id, read, save);
+      return;
+    }
+
+    context.onSaveFinancialEdit(leg.id, read, touched, save);
+  });
+
+  return form;
+}
+
+/**
+ * Builds the section of the money of a leg.
+ *
+ * ONE SECTION FOR EVERY LEG
+ *   The money of a leg is on the load that already exists: there is NO route
+ *   of the money and NO page of its own.  The section is built for every leg
+ *   of the load - and it is built only for the role that may read the money:
+ *   an administrator sees NO section of the money at all, and the browser of
+ *   an administrator never asks for a penny of it.
+ *
+ * THE MONEY IS SHOWN IN THE CURRENCY OF THE MONEY
+ *   The amounts are shown with formatMoney - the amount of a leg wears the
+ *   currency that it carries, so a dollar is "USD 40 000.00" and never
+ *   "R40 000.00" - and formatMoney shows a dash for an amount with more than
+ *   two decimals, because such an amount is not a stored amount.  The rate is
+ *   shown as the text that came: the rate is not money and it is not rounded.
+ *
+ * THERE IS NO DELETE
+ *   The money of a leg is never deleted by the screen: there is no button of
+ *   the deleting and there is no route of the deleting.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @returns the section
+ */
+function financialBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
+  const block = el('section', { class: 'financial-block' }, el('h4', {}, 'The money of the leg'));
+
+  const row = context.financials.get(leg.id) ?? null;
+
+  if (row) {
+    block.appendChild(
+      el(
+        'dl',
+        { class: 'facts' },
+        el('dt', {}, 'Customer rate share'),
+        el('dd', {}, formatMoney(row.customer_rate_share, row.customer_currency)),
+        el('dt', {}, 'Customer currency'),
+        el('dd', {}, text(row.customer_currency)),
+        el('dt', {}, 'Transporter cost'),
+        el('dd', {}, formatMoney(row.transporter_cost, row.cost_currency)),
+        el('dt', {}, 'Cost currency'),
+        el('dd', {}, text(row.cost_currency)),
+        el('dt', {}, 'USD/ZAR rate'),
+        el('dd', {}, text(row.usd_zar_rate)),
+        el('dt', {}, 'Rate date'),
+        el('dd', {}, text(row.rate_date)),
+        el('dt', {}, 'Rate source'),
+        el('dd', {}, text(row.rate_source)),
+        el('dt', {}, 'Locked'),
+        el('dd', {}, row.locked_at ? 'Yes' : 'No'),
+      ),
+    );
+  }
+
+  const actions = el('div', { class: 'actions' });
+  const mayWrite = canWriteFinancials(context.role);
+
+  if (row) {
+    // THE EDIT OF THE ROW THAT IS THERE - the lock is NOT a read-only row for
+    // the office that owns the money: finance and management edit a locked
+    // row, and the attempt of operations reaches the guard of the database.
+    if (mayWrite) {
+      const edit = el('button', { type: 'button', class: 'button button-small' }, 'Edit');
+
+      edit.addEventListener('click', () => context.onEditFinancial(leg.id));
+
+      actions.appendChild(edit);
+    }
+  } else if (mayWrite) {
+    const add = el('button', { type: 'button', class: 'button button-small button-primary' }, 'Add money');
+
+    add.addEventListener('click', () => context.onAddFinancial(leg.id));
+
+    actions.appendChild(add);
+  }
+
+  // THE LOCK - the lock belongs to the office of the money: finance and
+  // management lock and unlock, and operations never does.
+  if (row && canLockFinancials(context.role)) {
+    const locked = typeof row.locked_at === 'string' && row.locked_at !== '';
+    const lock = el('button', { type: 'button', class: 'button button-small' }, locked ? 'Unlock' : 'Lock');
+
+    lock.addEventListener('click', () => context.onLockFinancial(leg.id, !locked, lock));
+
+    actions.appendChild(lock);
+  }
+
+  if (actions.childElementCount > 0) block.appendChild(actions);
+
+  // THE REFUSAL OF THE LOCK - it belongs to the money of this leg.
+  const refusal = refusalOf(`financial:${leg.id}`, context.message);
+
+  if (refusal) block.appendChild(refusal);
+
+  if (context.addingFinancialFor === leg.id) {
+    const draft = context.financialAddDraft ?? emptyFinancialValues();
+
+    block.appendChild(financialForm(context, leg, 'add', draft, context.financialAddTouched));
+  }
+
+  if (context.editingFinancialFor === leg.id && row) {
+    const draft = context.financialEditDraft ?? financialValuesOf(row);
+
+    block.appendChild(financialForm(context, leg, 'edit', draft, context.financialEditTouched));
+  }
+
+  return block;
+}
+
+/**
  * The local date and time of now - the moment that a new milestone gets.
  *
  * @returns the local date and time
@@ -964,6 +1343,12 @@ function legBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
   }
 
   block.appendChild(timeline);
+
+  // THE MONEY OF THE LEG - one section for every leg, and NO section at all
+  // for the role that may not read the money.
+  if (canSeeFinancials(context.role)) {
+    block.appendChild(financialBlock(context, leg));
+  }
 
   if (context.editing && canEditLeg(context.role, context.load.status, leg.status)) {
     block.appendChild(legEditForm(context, leg));

@@ -34,6 +34,7 @@ import {
   addMilestone,
   fetchCustomers,
   fetchDrivers,
+  fetchLegFinancials,
   fetchLegs,
   fetchLoad,
   fetchLoads,
@@ -53,10 +54,17 @@ import {
   updateLoadFields,
   updateMilestone,
   createLoad,
+  addFinancial,
+  updateFinancial,
+  financialInsertPayload,
+  financialLockPayload,
+  financialUnlockPayload,
+  financialUpdatePayload,
 } from './api';
 import type {
   CustomerRow,
   DriverRow,
+  FinancialRow,
   LegRow,
   LoadRow,
   MilestoneRow,
@@ -68,10 +76,20 @@ import { parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
-import { canClose, routeFor, type Profile } from './roles';
+import { canClose, canSeeFinancials, routeFor, type Profile } from './roles';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
-import { renderLoadDetail, type ActionMessage, type LegValues, type LoadFieldsValues, type MilestoneValues, type PickLists } from './views/load-detail';
+import {
+  renderLoadDetail,
+  type ActionMessage,
+  type LoadDetailContext,
+  type FinancialFormValues,
+  type FinancialValues,
+  type LegValues,
+  type LoadFieldsValues,
+  type MilestoneValues,
+  type PickLists,
+} from './views/load-detail';
 import { renderLoads, type LoadValues } from './views/loads';
 import { renderLogin, clearPasswordField } from './views/login';
 import { renderNoAccess } from './views/no-access';
@@ -239,6 +257,63 @@ let loadOfTheScreen: LoadRow | null = null;
  * ISO of the server of a moment that was not changed is kept byte for byte.
  */
 const milestonesOfTheScreen = new Map<string, MilestoneRow>();
+
+/**
+ * The forms of the money of the legs.
+ *
+ * ONE FORM AT A TIME
+ *   The form of a new row of money and the form of the edit of a row of money
+ *   are the forms of the screen: they live in the state of the app and not in
+ *   the markup, because a write is followed by a read of the server and by a
+ *   paint of the page - and the form that the reader opened is still open
+ *   after that paint.
+ */
+let addingFinancialFor: string | null = null;
+let editingFinancialFor: string | null = null;
+
+/**
+ * The draft of the form of the money of a leg.
+ *
+ * IT BELONGS TO ONE LOAD AND ONE LEG
+ *   The values that were typed are the fields of the leg that was open, and of
+ *   no other leg: the screen gives the form of the leg B only the draft of the
+ *   leg B.  The draft is the work of the reader and it may not survive the Log
+ *   out into the sign in of the next reader.
+ */
+interface FinancialDraft {
+  /** The id of the load the draft belongs to. */
+  loadId: string;
+  /** The id of the leg the draft belongs to. */
+  legId: string;
+  /** The values that were typed - by the name of the field. */
+  values: FinancialFormValues;
+}
+
+/** The draft of the form of a new row of money. */
+let financialAddDraft: FinancialDraft | null = null;
+
+/** The draft of the form of the edit of the money of a leg. */
+let financialEditDraft: FinancialDraft | null = null;
+
+/**
+ * The fields of the form of a new row of money that the reader TYPED in.
+ *
+ * THE BODY CARRIES WHAT THE READER TOUCHED
+ *   Two tabs of the same leg are two screens of the same row: the tab A saves
+ *   a new cost and the tab B - whose screen still shows the old one - saves
+ *   only the rate share.  The cost of the tab B may NOT go out with it: it
+ *   would revert the money of the tab A in silence, and nobody would see it
+ *   happen.
+ *
+ *   The flag is set by the EVENT of the typing and by nothing else: the value
+ *   that the form is PAINTED with is never a value that the reader typed.  So
+ *   the baseline of the change is not the value that the form was opened with:
+ *   it is the TYPING of the reader.
+ */
+const financialAddTouched = new Set<string>();
+
+/** The fields of the form of the edit of the money that the reader TYPED in. */
+const financialEditTouched = new Set<string>();
 
 /**
  * Whether a write of UI-2A is on its way - the buttons of the write are
@@ -1299,6 +1374,358 @@ async function handleSaveMilestoneEdit(
 }
 
 /**
+ * Opens the form of a new row of money for a leg.
+ *
+ * THE FORM OPENS AT ONCE
+ *   Opening a form writes NOTHING: the page that is on the screen knows its
+ *   own data already, and the form of the money opens with the click and not
+ *   after a read of the server.
+ *
+ * @param legId the id of the leg
+ */
+function handleAddFinancialOpen(legId: string): void {
+  addingFinancialFor = legId;
+  editingFinancialFor = null;
+  financialAddDraft = null;
+  financialEditDraft = null;
+  financialAddTouched.clear();
+  financialEditTouched.clear();
+  actionMessage = null;
+
+  paintTheLoadOnTheScreen();
+}
+
+/**
+ * Closes the form of a new row of money - NOTHING is written.
+ */
+function handleCancelFinancialAdd(): void {
+  addingFinancialFor = null;
+  financialAddDraft = null;
+  financialAddTouched.clear();
+  actionMessage = null;
+
+  paintTheLoadOnTheScreen();
+}
+
+/**
+ * Opens the form of the edit of the money of a leg.
+ *
+ * @param legId the id of the leg
+ */
+function handleEditFinancialOpen(legId: string): void {
+  editingFinancialFor = legId;
+  addingFinancialFor = null;
+  financialAddDraft = null;
+  financialEditDraft = null;
+  financialAddTouched.clear();
+  financialEditTouched.clear();
+  actionMessage = null;
+
+  paintTheLoadOnTheScreen();
+}
+
+/**
+ * Closes the form of the edit of the money of a leg - NOTHING is written.
+ */
+function handleCancelFinancialEdit(): void {
+  editingFinancialFor = null;
+  financialEditDraft = null;
+  financialEditTouched.clear();
+  actionMessage = null;
+
+  paintTheLoadOnTheScreen();
+}
+
+/**
+ * The reader TYPED in a field of the form of the money.
+ *
+ * THE DRAFT FOLLOWS THE TYPING
+ *   The values that were typed are the defaults of the form the next time it
+ *   is painted, so that a paint of the same screen may never throw the work of
+ *   the reader away (Dennis S9) - and so that a form that is built again
+ *   after a refusal carries the values that were typed.
+ *
+ * @param kind   "add" for a new row and "edit" for the row that is there
+ * @param legId  the id of the leg
+ * @param field  the name of the field that was typed in
+ * @param values the values of the form - by the name of the field
+ */
+function handleFinancialTyped(
+  kind: 'add' | 'edit',
+  legId: string,
+  field: string,
+  values: FinancialFormValues,
+): void {
+  const touched = kind === 'add' ? financialAddTouched : financialEditTouched;
+
+  touched.add(field);
+
+  const fresh: FinancialDraft = {
+    loadId: loadOfTheScreen?.id ?? '',
+    legId,
+    values,
+  };
+
+  if (kind === 'add') {
+    financialAddDraft = fresh;
+    return;
+  }
+
+  financialEditDraft = fresh;
+}
+
+/**
+ * Throws the drafts of the money of the legs away.
+ *
+ * A successful write of the money closes the form of the money - and it throws
+ * the refused draft of the money away with it (Dennis 15h r5, M6).  A draft
+ * that comes back shows the reader money that was never saved, and its
+ * untouched save closes the form without saying a word.
+ */
+function clearFinancialDrafts(): void {
+  financialAddDraft = null;
+  financialEditDraft = null;
+  financialAddTouched.clear();
+  financialEditTouched.clear();
+}
+
+/**
+ * The body of the UPDATE of the money of a leg - ONLY the fields that the
+ * reader typed in.
+ *
+ * A field that the reader did not touch is not in the body, and a field that
+ * was cleared on purpose goes out as a NULL.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ * @returns the body
+ */
+function touchedFinancialValues(
+  values: FinancialValues,
+  touched: ReadonlySet<string>,
+): {
+  customerRateShare?: string;
+  customerCurrency?: string;
+  transporterCost?: string;
+  costCurrency?: string;
+  usdZarRate?: string | null;
+  rateDate?: string | null;
+  rateSource?: string | null;
+} {
+  return {
+    customerRateShare: touched.has('customer_rate_share') ? values.customerRateShare : undefined,
+    customerCurrency: touched.has('customer_currency') ? values.customerCurrency : undefined,
+    transporterCost: touched.has('transporter_cost') ? values.transporterCost : undefined,
+    costCurrency: touched.has('cost_currency') ? values.costCurrency : undefined,
+    usdZarRate: touched.has('usd_zar_rate') ? values.usdZarRate : undefined,
+    rateDate: touched.has('rate_date') ? values.rateDate : undefined,
+    rateSource: touched.has('rate_source') ? values.rateSource : undefined,
+  };
+}
+
+/**
+ * Adds the money of a leg.
+ *
+ * THE BODY CARRIES THE LEG AND THE BUSINESS
+ *   The body carries the leg and the fields of the business - and nothing
+ *   else: the caller and the lock belong to the server.  The amounts are the
+ *   STRING that was typed: the browser never rounds an amount and the
+ *   rounding is the work of the database.
+ *
+ * A MONEY THAT MAY NOT BE WRITTEN IS REFUSED IN FRONT OF THE READER
+ *   A blank that is required and a text that is not a plain unsigned decimal
+ *   are refused here and NOTHING goes out: the money of a leg is never lost in
+ *   silence.
+ *
+ * @param legId  the id of the leg
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveFinancialAdd(
+  legId: string,
+  values: FinancialValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    let payload;
+
+    try {
+      payload = financialInsertPayload({
+        legId,
+        customerRateShare: values.customerRateShare,
+        customerCurrency: values.customerCurrency,
+        transporterCost: values.transporterCost,
+        costCurrency: values.costCurrency,
+        usdZarRate: values.usdZarRate,
+        rateDate: values.rateDate,
+        rateSource: values.rateSource,
+      });
+    } catch (error) {
+      actionMessage = { scope: `financial-add:${legId}`, text: wordsOf(error) };
+
+      await render();
+
+      return;
+    }
+
+    const result = await addFinancial(payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: `financial-add:${legId}`, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    addingFinancialFor = null;
+    clearFinancialDrafts();
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Saves the money of a leg - ONLY the fields that the reader typed in.
+ *
+ * A SAVE THAT CHANGED NOTHING IS NOT A WRITE
+ *   An untouched form has NOTHING in its body - and a write with no fields in
+ *   it is not a write at all: nothing goes out to the database, the form stays
+ *   open and the reader is told exactly "No change was saved.".  The reader
+ *   is never told that he saved something that was never sent.
+ *
+ * @param legId   the id of the leg
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ * @param button  the button that was clicked
+ */
+async function handleSaveFinancialEdit(
+  legId: string,
+  values: FinancialValues,
+  touched: ReadonlySet<string>,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    let payload;
+
+    try {
+      payload = financialUpdatePayload(touchedFinancialValues(values, touched));
+    } catch (error) {
+      actionMessage = { scope: `financial-edit:${legId}`, text: wordsOf(error) };
+
+      await render();
+
+      return;
+    }
+
+    // NO EMPTY BODY GOES OUT - a write with no fields in it is not a write.
+    if (Object.keys(payload).length === 0) {
+      actionMessage = { scope: `financial-edit:${legId}`, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = await updateFinancial(legId, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: `financial-edit:${legId}`, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    editingFinancialFor = null;
+    clearFinancialDrafts();
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Locks the money of a leg - or unlocks it.
+ *
+ * THE BODY CARRIES THE MOMENT OF THE LOCK AND NOTHING ELSE
+ *   The caller of the lock is the server that stamps it, and the server is
+ *   the guard of the lock: the lock belongs to finance and to management.
+ *
+ * THE LOCK IS A WRITE OF ITS OWN AND IT CLOSES THE FORM
+ *   A form that stays open after a lock shows the reader a field that carries
+ *   the value that is STORED instead of the value that he typed - and his
+ *   untouched save would then write an empty body over the row.  The reader
+ *   may not be left looking at a field that was reset in silence: the form of
+ *   the money is closed with the lock, exactly as it is closed with a
+ *   successful save.
+ *
+ * @param legId  the id of the leg
+ * @param locked whether the money is locked after this write
+ * @param button the button that was clicked
+ */
+async function handleLockFinancial(
+  legId: string,
+  locked: boolean,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const payload = locked
+      ? financialLockPayload(new Date().toISOString())
+      : financialUnlockPayload();
+
+    const result = await updateFinancial(legId, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      actionMessage = { scope: `financial:${legId}`, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE FORM OF THE MONEY IS CLOSED - and the drafts go with it.
+    addingFinancialFor = null;
+    editingFinancialFor = null;
+    clearFinancialDrafts();
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
  * Reads the trucks and the drivers of a transporter.
  *
  * A list that could not be read is an ERROR and never an empty list: the
@@ -1460,6 +1887,29 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
 
   if (!isCurrent(stamp)) return;
 
+  // THE MONEY OF THE LEGS - the money is read only for the role that may read
+  // it: an administration reads NO money at all, and the browser of an
+  // administrator never asks for a penny of it.
+  const financials = new Map<string, FinancialRow | null>();
+
+  if (canSeeFinancials(profile?.role)) {
+    try {
+      const answers = await Promise.all(legs.map((leg) => fetchLegFinancials(leg.id)));
+
+      for (const [index, leg] of legs.entries()) {
+        financials.set(leg.id, answers[index]);
+      }
+    } catch (error) {
+      if (!isCurrent(stamp)) return;
+
+      paintFailure(error);
+
+      return;
+    }
+  }
+
+  if (!isCurrent(stamp)) return;
+
   // THE DRIVERS OF THE LEGS - the name of a driver is for the reader of the
   // screen.  A driver that may not be read has no name: the list of the
   // drivers of the FORMS is read again when the form needs it.
@@ -1494,66 +1944,173 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
     for (const milestone of milestones) milestonesOfTheScreen.set(milestone.id, milestone);
   }
 
+  const screen: ScreenOfTheLoad = {
+    load,
+    legs,
+    milestones: timelines,
+    financials,
+    drivers,
+    transporters: transportersOfTheForm,
+    registrations,
+  };
+
+  // THE SCREEN THAT IS ON THE PAGE - the data of the load is kept, so that a
+  // form of the money may be opened AT ONCE: opening a form writes NOTHING
+  // and the page that is on the screen knows its own data already.
+  screenOfTheLoad = screen;
+
+  paintTheDetailOfTheLoad(screen);
+}
+
+/**
+ * The data of the load that is on the screen.
+ *
+ * IT IS KEPT, SO THAT THE SCREEN MAY BE PAINTED AGAIN AT ONCE
+ *   Opening a form of the money of a leg writes NOTHING: the page that is on
+ *   the screen knows its own data already, and the form opens at once instead
+ *   of after a read of the server.
+ */
+interface ScreenOfTheLoad {
+  load: LoadRow;
+  legs: LegRow[];
+  milestones: Map<string, MilestoneRow[]>;
+  financials: Map<string, FinancialRow | null>;
+  drivers: Map<string, DriverRow>;
+  transporters: TransporterRow[];
+  registrations: Map<string, string>;
+}
+
+/** The load that is on the screen - its data, as it was read. */
+let screenOfTheLoad: ScreenOfTheLoad | null = null;
+
+/**
+ * The context of the detail of the load - the screen and the state of the
+ * forms.
+ *
+ * @param screen the data of the load that is on the screen
+ * @returns the context
+ */
+function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
+  const load = screen.load;
+
   // THE DRAFT OF THIS LOAD - the draft of the load A is not the draft of
   // the load B, and the form of the load B is painted with the fields of
   // the load B.
   const draftOfThisLoad = editDraft && editDraft.loadId === load.id ? editDraft.values : null;
 
-  const replaced = paint(
-    renderLoadDetail({
-      load,
-      legs,
-      milestones: timelines,
-      drivers,
-      transporters: transportersOfTheForm,
-      registrations,
-      role: profile?.role ?? null,
-      mayClose: canClose(profile?.role),
-      editing,
-      editDraft: draftOfThisLoad,
-      addingLeg,
-      addingMilestoneFor,
-      editingMilestone,
-      message: actionMessage,
-      errors,
-      onClose: handleClose,
-      onBack: () => navigate('/loads'),
-      onEdit: handleEdit,
-      onCancelEdit: handleCancelEdit,
-      onValueTyped: () => {
-        // THE READER TYPED IN THE FIELD OF THE VALUE - the value goes out
-        // with the body of the save, and it goes as the STRING that he typed.
-        editValueTyped = true;
-      },
-      onAddLeg: () => {
-        void handleAddLegOpen();
-      },
-      onCancelAddLeg: handleCancelAddLeg,
-      onActivate: (loadId, button) => {
-        void handleActivate(loadId, button);
-      },
-      onSaveFields: (values, button) => {
-        void handleSaveFields(values, button);
-      },
-      onSaveLeg: (values, button) => {
-        void handleSaveLeg(load.id, values, button);
-      },
-      onSaveLegEdit: (legId, values, button) => {
-        void handleSaveLegEdit(legId, values, button);
-      },
-      onAddMilestone: handleAddMilestoneOpen,
-      onCancelMilestone: handleCancelMilestone,
-      onCancelMilestoneEdit: handleCancelMilestoneEdit,
-      onSaveMilestone: (legId, values, button) => {
-        void handleSaveMilestone(legId, values, button);
-      },
-      onEditMilestone: handleEditMilestoneOpen,
-      onSaveMilestoneEdit: (milestoneId, values, button) => {
-        void handleSaveMilestoneEdit(milestoneId, values, button);
-      },
-      onPickLists: handlePickLists,
-    }),
-  );
+  // THE DRAFT OF THE MONEY OF THIS LOAD - the draft of the money belongs to
+  // the load AND to the leg that it was typed for.
+  const addDraftOfThisLoad =
+    financialAddDraft &&
+    financialAddDraft.loadId === load.id &&
+    financialAddDraft.legId === addingFinancialFor
+      ? financialAddDraft.values
+      : null;
+
+  const editDraftOfThisLoad =
+    financialEditDraft &&
+    financialEditDraft.loadId === load.id &&
+    financialEditDraft.legId === editingFinancialFor
+      ? financialEditDraft.values
+      : null;
+
+  return {
+    load,
+    legs: screen.legs,
+    milestones: screen.milestones,
+    financials: screen.financials,
+    drivers: screen.drivers,
+    transporters: screen.transporters,
+    registrations: screen.registrations,
+    role: profile?.role ?? null,
+    mayClose: canClose(profile?.role),
+    editing,
+    editDraft: draftOfThisLoad,
+    addingLeg,
+    addingMilestoneFor,
+    editingMilestone,
+    addingFinancialFor,
+    editingFinancialFor,
+    financialAddDraft: addDraftOfThisLoad,
+    financialEditDraft: editDraftOfThisLoad,
+    financialAddTouched,
+    financialEditTouched,
+    message: actionMessage,
+    errors,
+    onClose: handleClose,
+    onBack: () => navigate('/loads'),
+    onEdit: handleEdit,
+    onCancelEdit: handleCancelEdit,
+    onValueTyped: () => {
+      // THE READER TYPED IN THE FIELD OF THE VALUE - the value goes out
+      // with the body of the save, and it goes as the STRING that he typed.
+      editValueTyped = true;
+    },
+    onAddLeg: () => {
+      void handleAddLegOpen();
+    },
+    onCancelAddLeg: handleCancelAddLeg,
+    onActivate: (loadId, button) => {
+      void handleActivate(loadId, button);
+    },
+    onSaveFields: (values, button) => {
+      void handleSaveFields(values, button);
+    },
+    onSaveLeg: (values, button) => {
+      void handleSaveLeg(load.id, values, button);
+    },
+    onSaveLegEdit: (legId, values, button) => {
+      void handleSaveLegEdit(legId, values, button);
+    },
+    onAddMilestone: handleAddMilestoneOpen,
+    onCancelMilestone: handleCancelMilestone,
+    onCancelMilestoneEdit: handleCancelMilestoneEdit,
+    onSaveMilestone: (legId, values, button) => {
+      void handleSaveMilestone(legId, values, button);
+    },
+    onEditMilestone: handleEditMilestoneOpen,
+    onSaveMilestoneEdit: (milestoneId, values, button) => {
+      void handleSaveMilestoneEdit(milestoneId, values, button);
+    },
+    onAddFinancial: handleAddFinancialOpen,
+    onCancelFinancialAdd: handleCancelFinancialAdd,
+    onEditFinancial: handleEditFinancialOpen,
+    onCancelFinancialEdit: handleCancelFinancialEdit,
+    onSaveFinancialAdd: (legId, values, button) => {
+      void handleSaveFinancialAdd(legId, values, button);
+    },
+    onSaveFinancialEdit: (legId, values, touched, button) => {
+      void handleSaveFinancialEdit(legId, values, touched, button);
+    },
+    onLockFinancial: (legId, locked, button) => {
+      void handleLockFinancial(legId, locked, button);
+    },
+    onFinancialTyped: handleFinancialTyped,
+    onPickLists: handlePickLists,
+  };
+}
+
+/**
+ * Paints the detail of a load - and takes the flag of the value with it when
+ * the page was built again.
+ *
+ * THE ONE PAINT OF THE DETAIL
+ *   The detail of a load is painted in TWO ways: the paint that reads the load
+ *   from the server and the paint that uses the screen that is already on the
+ *   page.  Both of them build the WHOLE page again - and the value that the
+ *   form of the load is painted with is NEVER a value that the reader typed.
+ *
+ *   So the flag of the value is taken with the page in BOTH of them - through
+ *   THIS ONE helper, so that a paint may never forget the rule of the other
+ *   one again.
+ *
+ * @param screen the screen of the load
+ * @returns true when the page on the screen was replaced
+ */
+function paintTheDetailOfTheLoad(screen: ScreenOfTheLoad): boolean {
+  const draftOfThisLoad = editDraft && editDraft.loadId === screen.load.id ? editDraft.values : null;
+
+  const replaced = paint(renderLoadDetail(detailContext(screen)));
 
   // THE FLAG OF THE VALUE - a form that is built again and that carries NO
   // draft is a CLEAN form: the reader typed NOTHING in the field of the
@@ -1570,6 +2127,24 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
   //   value stays with the draft - so a retry sends the value that was typed
   //   and not nothing at all.
   if (replaced && draftOfThisLoad === null) editValueTyped = false;
+
+  return replaced;
+}
+
+/**
+ * Paints the load that is on the screen AGAIN - without asking the server.
+ *
+ * OPENING A FORM WRITES NOTHING
+ *   The form of the money of a leg opens AT ONCE: the page knows its own data
+ *   already, and the reader does not wait for a read of the server to see the
+ *   form that he asked for.
+ *
+ * @returns true when the page was replaced
+ */
+function paintTheLoadOnTheScreen(): boolean {
+  if (!screenOfTheLoad) return false;
+
+  return paintTheDetailOfTheLoad(screenOfTheLoad);
 }
 
 /**
@@ -1764,6 +2339,13 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     addingLeg = false;
     addingMilestoneFor = null;
     editingMilestone = null;
+
+    // THE FORMS OF THE MONEY DIE WITH THE SESSION - the money of a leg is the
+    // work of the reader that typed it, and the reader of this tab is another
+    // one now.
+    addingFinancialFor = null;
+    editingFinancialFor = null;
+    clearFinancialDrafts();
   }
 
   authUserId = nextUserId;
@@ -1839,6 +2421,14 @@ onRouteChange(() => {
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;
+
+  // THE FORMS OF THE MONEY BELONG TO THE PAGE - the money of a leg is the
+  // money of the load that is on the screen, and the draft of the money of
+  // the load that was left is not the draft of the money of the load that
+  // comes.
+  addingFinancialFor = null;
+  editingFinancialFor = null;
+  clearFinancialDrafts();
   actionMessage = null;
 
   void render();

@@ -361,6 +361,22 @@ label {
   margin-top: 0.5rem;
 }
 
+/*
+   THE MONEY OF A LEG - the section of the money of every leg.  It is a part
+   of the block of the leg and it never makes the page scroll sideways.
+*/
+.financial-block {
+  border-top: 1px solid var(--line);
+  margin-top: var(--gap);
+  padding-top: var(--gap);
+}
+
+.financial-block h4 {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  margin: 0.75rem 0 0.5rem;
+}
+
 /* the confirm step ------------------------------------------------------ */
 
 .confirm {

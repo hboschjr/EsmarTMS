@@ -25,6 +25,13 @@
 --     'E2E detail-cancel'  the LOAD may be cancelled from the detail page
 --     'E2E mgmt-deliver'   MANAGEMENT delivers the LOAD from the list
 --
+--   And the money of the legs (UI-2B):
+--
+--     'E2E ui2b money'     an active ML with three active legs and a row of
+--                          money on every leg: the money of ZAR, the money of
+--                          USD with its rate and its day, and the money of
+--                          another user that finance has locked
+--
 -- WHAT IT IS NOT
 --   * no user and no auth row: the browser tests sign in with the test users
 --     of Herman/Tommy (E2E_<ROLE>_EMAIL / E2E_<ROLE>_PASSWORD);
@@ -357,6 +364,14 @@ declare
   v_driver_three    uuid;
   v_load            uuid;
   v_leg             uuid;
+  v_leg1            uuid;
+  v_leg2            uuid;
+  v_leg3            uuid;
+  -- the SYNTHETIC owners of the money of the legs (UI-2B): the seed makes no
+  -- user and no auth row, so the rows of the money belong to users that do
+  -- not exist.  The reader of the browser tests never sees them as his own.
+  v_fin_owner       uuid := 'e2e00000-0000-4000-8000-000000000001';
+  v_fin_other       uuid := 'e2e00000-0000-4000-8000-000000000002';
   v_grant           uuid;
   v_notes           text;
 begin
@@ -884,6 +899,112 @@ begin
     update public.legs set status = 'active' where id = v_leg;
 
     update public.loads set status = 'cancelled' where id = v_load;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.11 - the MONEY of the legs (UI-2B): the fixtures of the money of a leg.
+  --
+  --        The load 'E2E ui2b money' is an ACTIVE ML with THREE active legs on
+  --        the good truck, and every leg carries a row of money:
+  --
+  --          leg 1  the money of ZAR - the amounts are round and there is NO
+  --                  rate: a money of ZAR only needs no rate at all
+  --
+  --          leg 2  the money of USD - the rate of the dollar, the day of the
+  --                  rate and the source of it
+  --
+  --          leg 3  the money of ANOTHER user and LOCKED by finance - the lock
+  --                  is the final word of finance and the user that entered
+  --                  the row may not change it
+  --
+  --        THE OWNERSHIP IS SYNTHETIC
+  --          The seed makes no user and no auth row - so the rows of the seed
+  --          are entered by SYNTHETIC users.  The reader of the browser tests
+  --          never sees them as his own, and operations sees NO row of the
+  --          seed at all: the policy leg_financials_select gives operations
+  --          only the rows that it entered itself.  The row of the reader is
+  --          made by the reader himself, through the screen.
+  --
+  --        THE ROUNDING IS THE WORK OF THE DATABASE
+  --          The amount of the first leg is inserted with THREE decimals and
+  --          the trigger private.round_zar stores it with TWO: the browser
+  --          never rounds an amount and the seed does not either.
+  --
+  --        IT TOPS UP AND IT DOES NOT DOUBLE
+  --          The load is looked up by its notes, the legs by their number and
+  --          the money by the leg - so a second apply of the seed changes
+  --          NOTHING.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2b money'
+     and l.status = 'active'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    -- an ML and not an LC: an LC needs exactly ONE leg and the money of the
+    -- tests wants a leg for every fixture
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'ML', v_customer, 50000.00, 'E2E ui2b money')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg1;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 2, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg2;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 3, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg3;
+
+    -- the legs are active (the database has no trigger that activates a leg)
+    update public.legs set status = 'active' where id in (v_leg1, v_leg2, v_leg3);
+
+    update public.loads set status = 'active' where id = v_load;
+  end if;
+
+  select g.id into v_leg1 from public.legs g where g.load_id = v_load and g.seq = 1;
+  select g.id into v_leg2 from public.legs g where g.load_id = v_load and g.seq = 2;
+  select g.id into v_leg3 from public.legs g where g.load_id = v_load and g.seq = 3;
+
+  -- the money of ZAR: the amounts are round and there is NO rate
+  if v_leg1 is not null
+     and not exists (select 1 from public.leg_financials f where f.leg_id = v_leg1) then
+    insert into public.leg_financials
+      (leg_id, customer_rate_share, customer_currency, transporter_cost,
+       cost_currency, entered_by)
+    values (v_leg1, 20000.005, 'ZAR', 15000.00, 'ZAR', v_fin_owner);
+  end if;
+
+  -- the money of USD: the rate of the dollar, the day of it and its source
+  if v_leg2 is not null
+     and not exists (select 1 from public.leg_financials f where f.leg_id = v_leg2) then
+    insert into public.leg_financials
+      (leg_id, customer_rate_share, customer_currency, transporter_cost,
+       cost_currency, usd_zar_rate, rate_date, rate_source, entered_by)
+    values (v_leg2, 40000.00, 'USD', 15000.00, 'ZAR', 18.250000, current_date,
+            'E2E seed: the rate of the morning', v_fin_owner);
+  end if;
+
+  -- the money of ANOTHER user, LOCKED by finance
+  if v_leg3 is not null
+     and not exists (select 1 from public.leg_financials f where f.leg_id = v_leg3) then
+    insert into public.leg_financials
+      (leg_id, customer_rate_share, customer_currency, transporter_cost,
+       cost_currency, entered_by)
+    values (v_leg3, 30000.00, 'ZAR', 25000.00, 'ZAR', v_fin_other);
+
+    -- THE LOCK OF FINANCE - it is set AFTER the insert, because the guard of
+    -- the insert always clears the lock of a new row.  The update is the
+    -- FIRST one of the row: the guard refuses a change of a row that is
+    -- ALREADY locked by everybody but finance and management.
+    update public.leg_financials
+       set locked_at = now(), locked_by = v_fin_owner
+     where leg_id = v_leg3;
   end if;
 end
 $$;

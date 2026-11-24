@@ -34,7 +34,7 @@
 
 import { supabase } from './supabase';
 import { messageFor, type ServerError } from './errors';
-import { parseLoadValue } from './decimal';
+import { isPlainUnsignedDecimal, isPositiveUnsignedDecimal, parseLoadValue } from './decimal';
 import type { Profile } from './roles';
 
 /** The columns of a row - the shape of the answer of the database. */
@@ -950,6 +950,504 @@ export async function updateMilestone(milestoneId: string, payload: Row): Promis
       .update(payload)
       .eq('id', milestoneId)
       .select('id, leg_id, milestone_type, occurred_at, comment, created_at')
+      .maybeSingle(),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// THE MONEY OF THE LEGS - UI-2B
+//
+// THE AMOUNTS ARE TEXT
+//   The rate share of the customer and the cost of the transporter travel as
+//   the STRING that was typed - never as a number of JavaScript and never
+//   rounded.  The rounding of an amount is the work of the database (the
+//   function private.round_zar) and the browser never touches the digits of
+//   an amount.  The rate of the dollar keeps its six decimals and it is not
+//   an amount of money at all.
+//
+// THE AMOUNTS ARE UNSIGNED
+//   The money of a leg is PAID money: the rate share and the cost may not be
+//   negative.  The rule of the minus belongs to the value of a load and to
+//   nothing else - so the rule of the money is the rule of an UNSIGNED
+//   decimal (see src/decimal.ts).  A text that is not one ('1e3', '-5') is
+//   refused in front of the reader and NOTHING is written.
+//
+// THE BODY CARRIES THE BUSINESS AND NOTHING ELSE
+//   The leg, the caller and the lock belong to the SERVER: the body of the
+//   insert carries the leg and the fields of the business, the body of the
+//   update carries ONLY the fields of the business that the reader touched
+//   and the body of the lock carries ONLY the moment of the lock.
+//
+// THE UPDATE CARRIES WHAT THE READER TOUCHED
+//   A field that the reader did not touch is NOT in the body: the KEY of the
+//   body is what counts.  A field that was cleared on purpose is a NULL and
+//   not an absence - a clear of the rate of the dollar is a write too.
+//
+// THE USD NEEDS A RATE AND A DAY
+//   When one of the two currencies is USD the money needs the rate of the
+//   dollar and the day of that rate.  The rate is POSITIVE and the rule of
+//   that is lexical - a rate of '0' and a rate of '0.00' are not a rate - and
+//   the browser never reads the rate as a number of JavaScript.
+//
+// THE DAY IS A DAY OF THE CALENDAR
+//   The day of the rate is a DATE of the database and not a text: a day that
+//   is not a day is refused by the helpers of the money, in front of the
+//   reader, and NOTHING goes out.  The rule of the day is lexical as well -
+//   the year, the month and the day are TEXT and the browser invents no day
+//   that the calendar does not have.
+// ---------------------------------------------------------------------------
+
+/**
+ * The two currencies of the money of a leg - ZAR and USD.
+ *
+ * IT IS A CALL AND IT IS A LIST
+ *   The name is read as a list by the screen and it is CALLED for the list of
+ *   the two of them, so that a reader of the code may use it the way that
+ *   fits: `FINANCIAL_CURRENCIES()` for the list of the currencies and
+ *   `[...FINANCIAL_CURRENCIES]` for the very same list.
+ */
+const CURRENCIES = ['ZAR', 'USD'] as const;
+
+/** The currencies of the money of a leg - a call and a list of the two. */
+export const FINANCIAL_CURRENCIES = Object.assign(
+  (): readonly string[] => CURRENCIES,
+  { [Symbol.iterator]: (): IterableIterator<string> => CURRENCIES[Symbol.iterator]() },
+);
+
+/** A row of the money of a leg - the amounts are TEXT. */
+export interface FinancialRow {
+  leg_id: string;
+  customer_rate_share: string | null;
+  customer_currency: string | null;
+  transporter_cost: string | null;
+  cost_currency: string | null;
+  usd_zar_rate: string | null;
+  rate_date: string | null;
+  rate_source: string | null;
+  entered_by: string | null;
+  locked_at: string | null;
+  locked_by: string | null;
+}
+
+/**
+ * The columns of the money of a leg - the amounts and the rate are read as
+ * TEXT, so that the EXACT decimal of the database arrives.
+ */
+const FINANCIAL_COLUMNS =
+  'leg_id, customer_rate_share::text, customer_currency, transporter_cost::text, cost_currency, usd_zar_rate::text, rate_date, rate_source, entered_by, locked_at, locked_by';
+
+/**
+ * The values of the money of a leg - the form of the screen speaks in the
+ * names of the form and the body of the write speaks in the names of the
+ * database.
+ *
+ * A value that is UNDEFINED was not touched by the reader and it is not in the
+ * body of the update.  A value that is NULL was cleared on purpose and it goes
+ * as a NULL.
+ */
+export interface FinancialValues {
+  /** The leg the money belongs to - it is in the body of the insert only. */
+  legId?: string;
+  customerRateShare?: string;
+  customerCurrency?: string;
+  transporterCost?: string;
+  costCurrency?: string;
+  usdZarRate?: string | null;
+  rateDate?: string | null;
+  rateSource?: string | null;
+}
+
+/**
+ * The text of a value of the form, trimmed - the text of spaces is a blank.
+ *
+ * @param value the value
+ * @returns the text
+ */
+function textOfValue(value: string | null | undefined): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+// ---------------------------------------------------------------------------
+// THE DAY OF THE RATE
+//
+//   The day of the rate is a DAY of the calendar and not a text: the column of
+//   the database carries a date and the browser may not send it a word.  A day
+//   that is not a day - "31/12/2030", "2030/01/01", "2030-13-01", "not a day" -
+//   is REFUSED by the helpers of the money, in front of the reader, and NOTHING
+//   goes out.
+//
+//   THE RULE IS LEXICAL
+//     The day is read as TEXT - four digits, a dash, two digits, a dash and
+//     two digits - and it is never read as a number of JavaScript.  The days
+//     of the months are a table and the leap year is a table too: the browser
+//     counts with nothing and it may not invent a day that the calendar does
+//     not have.
+// ---------------------------------------------------------------------------
+
+/**
+ * A day of the calendar - the year, the month and the day.
+ */
+const CALENDAR_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * The days of every month of the year - the days of February are decided by
+ * the year and by nothing else.
+ */
+const DAYS_OF_THE_MONTH = new Map<string, string>([
+  ['01', '31'],
+  ['02', '29'],
+  ['03', '31'],
+  ['04', '30'],
+  ['05', '31'],
+  ['06', '30'],
+  ['07', '31'],
+  ['08', '31'],
+  ['09', '30'],
+  ['10', '31'],
+  ['11', '30'],
+  ['12', '31'],
+]);
+
+/**
+ * The two digits that are a multiple of four - the rule of the leap year.
+ *
+ * A year is a leap year when its last two digits are here - and a year of a
+ * century is a leap year only when its first two digits are here as well: a
+ * hundred is not a leap year and four hundred is.
+ */
+const MULTIPLES_OF_FOUR: ReadonlySet<string> = new Set([
+  '00', '04', '08', '12', '16', '20', '24', '28', '32', '36',
+  '40', '44', '48', '52', '56', '60', '64', '68', '72', '76',
+  '80', '84', '88', '92', '96',
+]);
+
+/**
+ * Whether a year is a leap year - the rule is lexical and counts nothing.
+ *
+ * @param year the four digits of the year
+ * @returns true when the year is a leap year
+ */
+function isLeapYear(year: string): boolean {
+  const head = year.slice(0, 2);
+  const tail = year.slice(2);
+
+  if (!MULTIPLES_OF_FOUR.has(tail)) return false;
+
+  // A century is a leap year only when it is a multiple of four hundred.
+  if (tail === '00') return MULTIPLES_OF_FOUR.has(head);
+
+  return true;
+}
+
+/**
+ * Whether a text is a day of the calendar - "2030-01-01" and nothing else.
+ *
+ * @param text the text
+ * @returns true when the text is a day of the calendar
+ */
+function isCalendarDay(text: string): boolean {
+  const match = CALENDAR_DAY.exec(text);
+
+  if (!match) return false;
+
+  const [, year, month, day] = match;
+
+  const days = DAYS_OF_THE_MONTH.get(month);
+
+  if (days === undefined) return false;
+
+  // The days of February are twenty-nine only in a leap year.
+  const last = month === '02' && !isLeapYear(year) ? '28' : days;
+
+  // The two digits of the day and the two digits of the last day of the month
+  // are compared as the TEXTS that they are: both of them carry a leading
+  // zero and the order of the texts is the order of the days.
+  return day >= '01' && day <= last;
+}
+
+/**
+ * The day of the rate - a DAY of the calendar and not a text.
+ *
+ * @param value the text that was typed
+ * @returns the text that was typed
+ * @throws when the text is not a day of the calendar
+ */
+function financialDay(value: string | null | undefined): string {
+  const text = textOfValue(value);
+
+  if (!isCalendarDay(text)) {
+    throw new Error('Rate date: a day of the calendar, e.g. 2030-01-01.');
+  }
+
+  // THE STRING THAT WAS TYPED - and never a day of a number of JavaScript.
+  return value as string;
+}
+
+/**
+ * An amount of the money of a leg - UNSIGNED and plain.
+ *
+ * @param value the text that was typed
+ * @param label the name of the amount, for the words of the refusal
+ * @returns the text that was typed
+ * @throws when the amount is blank or is not a plain unsigned decimal
+ */
+function financialAmount(value: string | null | undefined, label: string): string {
+  const text = textOfValue(value);
+
+  if (text === '') throw new Error(`${label} is required.`);
+
+  if (!isPlainUnsignedDecimal(text)) {
+    throw new Error(`${label}: digits and one point only, e.g. 20000.00`);
+  }
+
+  // THE STRING THAT WAS TYPED - and never a number of JavaScript.
+  return value as string;
+}
+
+/**
+ * The currency of the money of a leg - ZAR or USD and nothing else.
+ *
+ * @param value the text that was typed
+ * @returns the currency
+ * @throws when the currency is not one of the two
+ */
+function financialCurrency(value: string | null | undefined): string {
+  const text = textOfValue(value);
+
+  if (!FINANCIAL_CURRENCIES().includes(text)) {
+    throw new Error('Currency: ZAR or USD.');
+  }
+
+  return text;
+}
+
+/**
+ * The rate of the dollar - positive, and never read as a number.
+ *
+ * @param value the text that was typed
+ * @returns the text that was typed
+ * @throws when the rate is not a positive unsigned decimal
+ */
+function financialRate(value: string | null | undefined): string {
+  const text = textOfValue(value);
+
+  if (!isPositiveUnsignedDecimal(text)) {
+    throw new Error('Rate: the rate has to be a positive number, e.g. 18.25');
+  }
+
+  return value as string;
+}
+
+/**
+ * The body of the INSERT of the money of a leg.
+ *
+ * THE BODY CARRIES THE LEG AND THE BUSINESS
+ *   The leg is the row that the money belongs to and the fields of the
+ *   business are the two amounts and the two currencies with the rate, the day
+ *   and the source of the rate.  The caller and the lock are NOT in the body:
+ *   the server stamps them.
+ *
+ * THE RATE IS ONLY THERE WHEN IT IS NEEDED
+ *   A money of ZAR only may leave the rate, the day and the source out - and
+ *   a rate that is there is a rate that is positive.
+ *
+ * THE DAY IS A DAY OF THE CALENDAR
+ *   A day that is there is a day of the calendar: "2030-01-01" and nothing
+ *   else.  A day that is not a day is refused here, in front of the reader,
+ *   and NOTHING goes out.
+ *
+ * @param values the values of the form
+ * @returns the body
+ * @throws when a value of the form is not a value that may be written
+ */
+export function financialInsertPayload(values: FinancialValues): Row {
+  const legId = textOfValue(values.legId);
+
+  if (legId === '') throw new Error('The leg of the money is required.');
+
+  const customerCurrency = financialCurrency(values.customerCurrency);
+  const costCurrency = financialCurrency(values.costCurrency);
+
+  const body: Row = {
+    leg_id: values.legId,
+    customer_rate_share: financialAmount(values.customerRateShare, 'Customer rate share'),
+    customer_currency: customerCurrency,
+    transporter_cost: financialAmount(values.transporterCost, 'Transporter cost'),
+    cost_currency: costCurrency,
+  };
+
+  const rate = textOfValue(values.usdZarRate);
+  const day = textOfValue(values.rateDate);
+  const source = textOfValue(values.rateSource);
+
+  // A USD NEEDS A RATE AND A DAY - and the rate is positive.
+  if (customerCurrency === 'USD' || costCurrency === 'USD') {
+    if (rate === '') throw new Error('Rate: a USD needs a positive rate, e.g. 18.25');
+
+    body.usd_zar_rate = financialRate(values.usdZarRate);
+
+    if (day === '') throw new Error('Rate date: a USD needs the day of the rate.');
+
+    body.rate_date = financialDay(values.rateDate);
+  } else {
+    // ZAR ONLY - a rate that is there is a rate that is positive, and a blank
+    // rate and a blank day are left out of the body.
+    if (rate !== '') body.usd_zar_rate = financialRate(values.usdZarRate);
+    if (day !== '') body.rate_date = financialDay(values.rateDate);
+  }
+
+  if (source !== '') body.rate_source = values.rateSource;
+
+  return body;
+}
+
+/**
+ * The body of the UPDATE of the money of a leg.
+ *
+ * ONLY WHAT THE READER TOUCHED
+ *   A field that is UNDEFINED was not touched and it is not in the body - the
+ *   body of an edit of the cost may therefore never revert the rate of
+ *   another tab.  A field that was cleared on purpose is a NULL and not an
+ *   absence.
+ *
+ * THE CURRENCY AND THE RATE
+ *   A currency that is not ZAR and not USD is refused, and a rate that is
+ *   there is a rate that is positive.  The rule of the USD that needs a rate
+ *   and a day belongs to the row as a whole and the DATABASE is the guard of
+ *   it: a clear of the rate of a USD row is refused by the database in the
+ *   words of the database.
+ *
+ * THE DAY IS A DAY OF THE CALENDAR
+ *   A day that is there is a day of the calendar: "2030-01-01" and nothing
+ *   else.  A day that is not a day is refused here, in front of the reader,
+ *   and NOTHING goes out.
+ *
+ * @param values the values of the form
+ * @returns the body
+ * @throws when a value of the form is not a value that may be written
+ */
+export function financialUpdatePayload(values: FinancialValues): Row {
+  const body: Row = {};
+
+  if (values.customerRateShare !== undefined) {
+    body.customer_rate_share = financialAmount(values.customerRateShare, 'Customer rate share');
+  }
+
+  if (values.customerCurrency !== undefined) {
+    body.customer_currency = financialCurrency(values.customerCurrency);
+  }
+
+  if (values.transporterCost !== undefined) {
+    body.transporter_cost = financialAmount(values.transporterCost, 'Transporter cost');
+  }
+
+  if (values.costCurrency !== undefined) {
+    body.cost_currency = financialCurrency(values.costCurrency);
+  }
+
+  if (values.usdZarRate !== undefined) {
+    if (values.usdZarRate === null) {
+      body.usd_zar_rate = null;
+    } else if (textOfValue(values.usdZarRate) === '') {
+      body.usd_zar_rate = null;
+    } else {
+      body.usd_zar_rate = financialRate(values.usdZarRate);
+    }
+  }
+
+  if (values.rateDate !== undefined) {
+    if (values.rateDate === null) {
+      body.rate_date = null;
+    } else if (textOfValue(values.rateDate) === '') {
+      body.rate_date = null;
+    } else {
+      // THE DAY IS A DAY - a day that is not a day is refused in front of the
+      // reader and NOTHING goes out.
+      body.rate_date = financialDay(values.rateDate);
+    }
+  }
+
+  if (values.rateSource !== undefined) {
+    if (values.rateSource === null) {
+      body.rate_source = null;
+    } else {
+      body.rate_source = textOfValue(values.rateSource) === '' ? null : values.rateSource;
+    }
+  }
+
+  return body;
+}
+
+/**
+ * The body of the LOCK of the money of a leg - the moment of the lock and
+ * nothing else.  The caller of the lock is the server that stamps it.
+ *
+ * @param lockedAt the moment of the lock - an ISO
+ * @returns the body
+ */
+export function financialLockPayload(lockedAt: string): Row {
+  return { locked_at: lockedAt };
+}
+
+/**
+ * The body of the UNLOCK of the money of a leg - the moment of the lock goes
+ * back to NULL and nothing else.
+ *
+ * @returns the body
+ */
+export function financialUnlockPayload(): Row {
+  return { locked_at: null };
+}
+
+/**
+ * Reads the money of a leg.
+ *
+ * A leg that has no money yet answers null - it is not an empty row and it is
+ * not an error.  A read that is broken is an ERROR and never a null.
+ *
+ * @param legId the id of the leg
+ * @returns the row of the money, or null when the leg has no money yet
+ */
+export async function fetchLegFinancials(legId: string): Promise<FinancialRow | null> {
+  const { data, error } = await supabase
+    .from('leg_financials')
+    .select(FINANCIAL_COLUMNS)
+    .eq('leg_id', legId)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  return (data as FinancialRow | null) ?? null;
+}
+
+/**
+ * The INSERT of the money of a leg.  The body carries the fields of the
+ * business and nothing else.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function addFinancial(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('leg_financials').insert(payload).select(FINANCIAL_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of the money of a leg - the fields of the business that the
+ * reader touched, and the lock of the money.
+ *
+ * @param legId   the id of the leg
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function updateFinancial(legId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('leg_financials')
+      .update(payload)
+      .eq('leg_id', legId)
+      .select(FINANCIAL_COLUMNS)
       .maybeSingle(),
   );
 }

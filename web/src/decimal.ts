@@ -72,6 +72,64 @@ export function isPlainDecimal(value: string | null | undefined): boolean {
 }
 
 /**
+ * A plain UNSIGNED decimal: the digits and at most one point with digits after
+ * it - and NO minus.
+ *
+ * THE MONEY OF A LEG IS UNSIGNED
+ *   The value of a load may be negative - a load that is credited - and the
+ *   money of a leg may not: the rate share of the customer and the cost of the
+ *   transporter are amounts that are PAID, and the rule of the minus belongs
+ *   to the value of the load and to nothing else.
+ *
+ *   The shape is the shape of PLAIN_DECIMAL without its minus, so that the
+ *   exponent, the hexadecimal, the binary, the plus and the thousands are NOT
+ *   decimals here either.
+ */
+const PLAIN_UNSIGNED_DECIMAL = /^(\d+(\.\d*)?|\.\d+)$/;
+
+/**
+ * A digit that is not a zero - the only way to say that a decimal is POSITIVE
+ * without reading it as a number.
+ */
+const NON_ZERO_DIGIT = /[1-9]/;
+
+/**
+ * Whether a text is a plain unsigned decimal - the form that the database
+ * reads as an amount that is not negative.
+ *
+ * @param value the text
+ * @returns true when the text is a plain unsigned decimal
+ */
+export function isPlainUnsignedDecimal(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') return false;
+
+  const text = value.trim();
+
+  if (text === '') return false;
+
+  return PLAIN_UNSIGNED_DECIMAL.test(text);
+}
+
+/**
+ * Whether a text is a plain unsigned decimal that is NOT zero.
+ *
+ * THE POSITIVITY IS LEXICAL
+ *   The rate of the dollar is a number that the database checks, and the
+ *   browser does not read it as a number of JavaScript: a rate of '0' and a
+ *   rate of '0.00' are not a rate, and a rate of '18.25' is.  The question is
+ *   answered by the TEXT - it carries a digit that is not a zero - and never by
+ *   a conversion that would round it.
+ *
+ * @param value the text
+ * @returns true when the text is a plain unsigned decimal above zero
+ */
+export function isPositiveUnsignedDecimal(value: string | null | undefined): boolean {
+  if (!isPlainUnsignedDecimal(value)) return false;
+
+  return NON_ZERO_DIGIT.test((value as string).trim());
+}
+
+/**
  * The three answers of the value of a load.
  *
  * BLANK, a VALUE or INVALID - and an invalid value is NOT a blank.

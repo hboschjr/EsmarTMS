@@ -159,6 +159,66 @@ let editingMilestone: string | null = null;
 /** The customers of the form of a new load. */
 let customersOfTheForm: CustomerRow[] = [];
 
+/**
+ * The values that were typed in the form of a new load.
+ *
+ * A refusal may NEVER throw the work of the reader away (Dennis S9): the
+ * values that were typed are kept here and they are the defaults of the form
+ * the next time it is painted.  The draft is thrown away when the load is
+ * made and when the reader cancels the form.
+ */
+let createDraft: LoadValues | null = null;
+
+/**
+ * The draft of the form of the edit of a load.
+ *
+ * IT BELONGS TO ONE LOAD
+ *   The values that were typed are the fields of the load that was open, and
+ *   of no other load: the screen gives the form of the load B only the draft
+ *   of the load B.
+ */
+interface EditDraft {
+  /** The id of the load the draft belongs to. */
+  loadId: string;
+  /** The values that were typed and were refused. */
+  values: LoadFieldsValues;
+}
+
+/**
+ * The values that were typed in the form of the edit of a load.
+ *
+ * The same rule as the form of the new load: a refusal keeps the values that
+ * were typed, and the draft is thrown away when the edit is saved and when
+ * the reader cancels it.
+ *
+ * THE DRAFT BELONGS TO ONE LOAD AND ONE USER
+ *   The draft is the work of the reader: it belongs to the load that was open
+ *   and to the reader that was signed in.  The draft of a refused edit of the
+ *   load A may NOT be the draft of the edit of the load B - the fields of the
+ *   load A are not the fields of the load B - and it may not survive the Log
+ *   out into the sign in of the next reader.
+ */
+let editDraft: EditDraft | null = null;
+
+/**
+ * Whether the READER typed in the field of the value of the form of the edit.
+ *
+ * THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
+ *   Two tabs of the same load are two screens of the same record: the tab A
+ *   saves a new value and the tab B - whose screen still shows the old one -
+ *   saves only the reference.  The value of the tab B may NOT go out with it:
+ *   it would revert the money of the tab A in silence, and nobody would see
+ *   it happen.
+ *
+ *   The flag is set by the EVENT of the typing and by nothing else: the value
+ *   that the form is PAINTED with is never a value that the reader typed.  A
+ *   paint of the same user reads the load again and builds the field with the
+ *   value that the load has NOW - and that value may be a value that the
+ *   reader never saw and never typed.  So the baseline of the change is not
+ *   the value that the form was opened with: it is the TYPING of the reader.
+ */
+let editValueTyped = false;
+
 /** The transporters of the form of a new leg. */
 let transportersOfTheForm: TransporterRow[] = [];
 
@@ -278,8 +338,10 @@ let resetLink: ResetLinkState = 'none';
  * there.
  *
  * @param node the page
+ * @returns true when the page on the screen was REPLACED - false when the
+ *          page that was already there was left alone
  */
-function paint(node: HTMLElement): void {
+function paint(node: HTMLElement): boolean {
   // The page on the screen and the page that is about to be painted are the
   // SAME page - the user may be typing in it: the page stays as it is.
   //
@@ -293,10 +355,12 @@ function paint(node: HTMLElement): void {
   // same HTML, a page that is not painted again keeps the OLD buttons, and
   // the button of the row then closes a load that is not the load of that
   // row any more (KM1).
-  if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return;
+  if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return false;
 
   clear(app);
   app.appendChild(node);
+
+  return true;
 }
 
 /**
@@ -613,6 +677,7 @@ async function handleCreateOpen(): Promise<void> {
  */
 function handleCancelCreate(): void {
   creating = false;
+  createDraft = null;
   actionMessage = null;
 
   void render();
@@ -634,6 +699,12 @@ const LOAD_VALUE_REFUSAL = 'Load value: digits and one point only, e.g. 400000.0
  * fields of the client only.  On success the load is read again and its own
  * page is opened.
  *
+ * THE VALUES THAT WERE TYPED ARE KEPT
+ *   A refusal may never throw the work of the reader away (Dennis S9): the
+ *   values that were typed are the defaults of the form after a refusal - of
+ *   the value and of the server alike.  The draft is thrown away when the
+ *   load is made.
+ *
  * @param values the values of the form
  * @param button the button that was clicked
  */
@@ -644,6 +715,10 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
   button.disabled = true;
   actionMessage = null;
 
+  // THE DRAFT OF THE FORM - it is kept until the load is made or the reader
+  // cancels the form.
+  createDraft = values;
+
   try {
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts.
     //   A blank goes as NULL and a plain decimal goes as the STRING that was
@@ -652,10 +727,11 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     //   screen stays on the form of the new load and it does not open a load
     //   that has no value.
     //
-    //   WHY: a load with NO value is a dead draft - the database refuses it
-    //   ('GIT: missing load value') and it may not be given a truck - and the
-    //   page of the load has no field of the value afterwards, so a value
-    //   that was lost is a value that is GONE.
+    //   WHY: a load with NO value may not be activated - the database refuses
+    //   it ('GIT: missing load value') and it may not be given a truck.  The
+    //   value may be given LATER - the form of the edit of a DRAFT carries
+    //   the field of the value - but a value that was lost in silence is a
+    //   value that is GONE.
     const parsedValue = parseLoadValue(values.loadValue);
 
     if (parsedValue.kind === 'invalid') {
@@ -704,6 +780,9 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     }
 
     creating = false;
+
+    // THE LOAD WAS MADE - the draft of the form is thrown away with it.
+    createDraft = null;
 
     // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE - the page of the
     // load reads it again from the server.
@@ -846,6 +925,16 @@ function handleEdit(): void {
   editing = !editing;
   actionMessage = null;
 
+  // THE FLAG OF THE VALUE - the form is opened with the value that the load
+  // has and the reader typed NOTHING in it yet.  The form that is closed
+  // takes the flag with it.
+  editValueTyped = false;
+
+  if (!editing) {
+    // THE DRAFT OF THE FORM - it is thrown away with the form.
+    editDraft = null;
+  }
+
   void render();
 }
 
@@ -855,16 +944,51 @@ function handleEdit(): void {
 function handleCancelEdit(): void {
   editing = false;
   editingMilestone = null;
+  editDraft = null;
+  editValueTyped = false;
   actionMessage = null;
 
   void render();
 }
 
 /**
- * Saves the seven fields of BE-1 of a load.
+ * Saves the fields of BE-1 of a load - AND the value of the load, when the
+ * reader typed it.
  *
- * The body carries those seven columns and nothing else, and the text goes
- * as it was typed: the database normalises it or refuses it.
+ * The body carries the seven columns of BE-1 - and the value of the load ONLY
+ * when the reader typed in the field of the value: an edit of another field
+ * may never revert a value that was saved in the meantime by another tab (see
+ * the rule of the value below).
+ *
+ * THE VALUE OF THE LOAD
+ *   A blank goes as NULL and a plain decimal goes as the STRING that was
+ *   typed.  A text that is NOT a plain decimal is refused HERE, in front of
+ *   the reader: NOTHING is written, the screen stays on the load and the form
+ *   stays open with the values that were typed.
+ *
+ *   The form of a load that is not a DRAFT carries NO field of the value -
+ *   the value of such a load may not change - and then there is nothing to
+ *   parse and nothing to send.
+ *
+ * WHY THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
+ *   Two tabs of the same load are two screens of the same record: the tab A
+ *   saves a new value and the tab B - whose screen still shows the old one -
+ *   saves only the reference.  The value of the tab B may NOT go out with it:
+ *   it would revert the money of the tab A in silence, and nobody would see
+ *   it happen.
+ *
+ *   So the baseline of the value is not the value that the form was OPENED
+ *   with: it is the TYPING of the reader.  The value that the form is PAINTED
+ *   with is never a value that he typed - a paint of the same user reads the
+ *   load again and builds the field with the value that the load has NOW, and
+ *   that value may be a value that the reader never saw.  A save that changed
+ *   only the reference carries NO value at all, and the money of the load may
+ *   NOT be reverted in silence.
+ *
+ * THE VALUES THAT WERE TYPED ARE KEPT
+ *   A refusal may never throw the work of the reader away (Dennis S9): the
+ *   values that were typed are the defaults of the form after a refusal - of
+ *   the value and of the server alike.
  *
  * @param values the values of the form
  * @param button the button that was clicked
@@ -879,6 +1003,49 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
   try {
     const load = loadOfTheScreen;
 
+    if (!load) {
+      actionMessage = { scope: 'load-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE DRAFT OF THE FORM - it is kept until the edit is saved or the reader
+    // cancels it, and it belongs to the load that is on the screen.
+    editDraft = { loadId: load.id, values };
+
+    // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts,
+    // the same rule as the create.  A text that is NOT a plain decimal is
+    // refused HERE, in front of the reader: NOTHING is written, the screen
+    // stays on the load and the form stays open with the values that were
+    // typed.
+    //
+    //   A form without the field of the value - the form of a load that is
+    //   not a DRAFT - carries no value at all: there is nothing to parse and
+    //   nothing to send.
+    let loadValue: string | undefined;
+
+    if (values.loadValue !== undefined) {
+      const parsedValue = parseLoadValue(values.loadValue);
+
+      if (parsedValue.kind === 'invalid') {
+        actionMessage = { scope: 'load-edit', text: LOAD_VALUE_REFUSAL };
+
+        await render();
+
+        return;
+      }
+
+      // ONLY A VALUE THAT THE READER TYPED GOES OUT - a blank that the
+      // reader typed goes as NULL and a plain decimal goes as the STRING
+      // that he typed.  A value that the form was PAINTED with is not a
+      // value that the reader typed, and nothing goes out at all.
+      if (editValueTyped) {
+        loadValue = values.loadValue;
+      }
+    }
+
     const payload = loadFieldsPayload({
       customerReference: values.customerReference,
       customerRequestDetails: values.customerRequestDetails,
@@ -887,17 +1054,10 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
       controller: values.controller,
       loadconSentToTransporterAt: values.loadconSentToTransporterAt,
       loadconSentToCustomerAt: values.loadconSentToCustomerAt,
-      originalLoadconSentToTransporterAt: load?.loadcon_sent_to_transporter_at ?? null,
-      originalLoadconSentToCustomerAt: load?.loadcon_sent_to_customer_at ?? null,
+      loadValue,
+      originalLoadconSentToTransporterAt: load.loadcon_sent_to_transporter_at ?? null,
+      originalLoadconSentToCustomerAt: load.loadcon_sent_to_customer_at ?? null,
     });
-
-    if (!load) {
-      actionMessage = { scope: 'load-edit', text: NO_CHANGE };
-
-      await render();
-
-      return;
-    }
 
     const result = await updateLoadFields(load.id, payload);
 
@@ -912,6 +1072,10 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     }
 
     editing = false;
+
+    // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
+    editDraft = null;
+    editValueTyped = false;
 
     await render();
   } finally {
@@ -958,6 +1122,10 @@ async function handleSaveLegEdit(
     }
 
     editing = false;
+
+    // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
+    editDraft = null;
+    editValueTyped = false;
 
     await render();
   } finally {
@@ -1205,6 +1373,7 @@ async function paintLoads(stamp: RenderStamp): Promise<void> {
       role: profile?.role ?? null,
       customers: customersOfTheForm,
       creating,
+      createDraft,
       message: actionMessage,
       errors,
       onOpen: (id) => navigate(`/loads/${id}`),
@@ -1325,7 +1494,12 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
     for (const milestone of milestones) milestonesOfTheScreen.set(milestone.id, milestone);
   }
 
-  paint(
+  // THE DRAFT OF THIS LOAD - the draft of the load A is not the draft of
+  // the load B, and the form of the load B is painted with the fields of
+  // the load B.
+  const draftOfThisLoad = editDraft && editDraft.loadId === load.id ? editDraft.values : null;
+
+  const replaced = paint(
     renderLoadDetail({
       load,
       legs,
@@ -1336,6 +1510,7 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       role: profile?.role ?? null,
       mayClose: canClose(profile?.role),
       editing,
+      editDraft: draftOfThisLoad,
       addingLeg,
       addingMilestoneFor,
       editingMilestone,
@@ -1345,6 +1520,11 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       onBack: () => navigate('/loads'),
       onEdit: handleEdit,
       onCancelEdit: handleCancelEdit,
+      onValueTyped: () => {
+        // THE READER TYPED IN THE FIELD OF THE VALUE - the value goes out
+        // with the body of the save, and it goes as the STRING that he typed.
+        editValueTyped = true;
+      },
       onAddLeg: () => {
         void handleAddLegOpen();
       },
@@ -1374,6 +1554,22 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       onPickLists: handlePickLists,
     }),
   );
+
+  // THE FLAG OF THE VALUE - a form that is built again and that carries NO
+  // draft is a CLEAN form: the reader typed NOTHING in the field of the
+  // value, and the value that the form is painted with is NOT a value that
+  // he typed.  A paint of the same user reads the load again and builds the
+  // field with the value that the load has NOW - and that value may not go
+  // out with a save that changed only the reference.
+  //
+  //   A form that was NOT replaced keeps the words of the reader - and the
+  //   flag with them.
+  //
+  //   A form that carries a draft is NOT clean: it is built with the values
+  //   that the reader typed and were refused (Dennis S9), and the flag of the
+  //   value stays with the draft - so a retry sends the value that was typed
+  //   and not nothing at all.
+  if (replaced && draftOfThisLoad === null) editValueTyped = false;
 }
 
 /**
@@ -1530,12 +1726,44 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   // tick of the clock may be clicked in the meantime.
   const nextUserId = nextSession?.user.id ?? null;
 
+  // A CHANGE OF THE USER IS A CHANGE OF THE READER - the branch below runs on
+  // a Log out, on a reset of the password and on a session of ANOTHER user.
+  //   A token that was REFRESHED of the SAME user is NOT a change of the
+  //   user: the form of that reader is his and it stays open - a form that is
+  //   closed for nothing is a form that costs the reader his work - and the
+  //   flag of the value is not thrown away with the session: a save that
+  //   changed only the reference still sends no value at all.
   if (event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' || nextUserId !== authUserId) {
     authGeneration += 1;
 
     // The pop-ups of the closing die with the session: their YES may not
     // write under the next session and they may not block the sign in.
     closeOpenConfirms();
+
+    // THE DRAFTS OF THE FORMS DIE WITH THE SESSION - the values that were
+    // typed are the work of a reader that is not there any more, and they may
+    // not be the beginning of the form of the next one.  A leftover draft of
+    // the load A or of the reader that has gone may NOT be written under the
+    // next session.
+    createDraft = null;
+    editDraft = null;
+
+    // THE FLAG OF THE VALUE DIES WITH THE SESSION - the value that the
+    // reader typed belongs to the reader that typed it.
+    editValueTyped = false;
+
+    // THE FORMS THEMSELVES DIE WITH THE SESSION - a form belongs to the
+    // reader that opened it, and the reader of this tab is another one now.
+    //
+    //   The form of the edit that is left open is worse than a form on the
+    //   screen: it carries the work of the reader that is not there any more
+    //   - the values that were typed - and the next reader opens the form
+    //   again with the values that HE has.
+    creating = false;
+    editing = false;
+    addingLeg = false;
+    addingMilestoneFor = null;
+    editingMilestone = null;
   }
 
   authUserId = nextUserId;
@@ -1597,8 +1825,17 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 onRouteChange(() => {
   // THE FORMS OF UI-2A BELONG TO THE PAGE - a page that is left has no form
   // any more, and nothing is written by leaving it.
+  //
+  //   The drafts go with them: the values that were typed in the form of the
+  //   page that was left are NOT the values of the form of the page that
+  //   comes.  A refusal keeps the values that were typed on the form that was
+  //   refused - and this is a ROUTE that changed, so the form of that page
+  //   is gone and its draft goes with it.
   creating = false;
   editing = false;
+  createDraft = null;
+  editDraft = null;
+  editValueTyped = false;
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;

@@ -149,14 +149,15 @@ test.describe('the create and the activation of a load - UI-2A', () => {
 
     await login(page, 'OPERATIONS');
 
-    // THE CREATE
+    // THE CREATE - THE VALUE OF THE LOAD IS LEFT BLANK
     await page.getByRole('button', { name: /^create load$/i }).click();
 
     const form = page.locator('form[data-form="load-create"]');
 
     await form.locator('select[name="kind"]').selectOption('LC');
     await form.locator('input[name="notes"]').fill('E2E ui2a created lc');
-    await form.locator('input[name="load_value_zar"]').fill('50000.00');
+    // THE VALUE IS NOT FILLED IN HERE - it is set afterwards, through the form
+    // of the edit of the load that the database made.
     await form.getByRole('button', { name: /^save$/i }).click();
 
     // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE
@@ -166,6 +167,27 @@ test.describe('the create and the activation of a load - UI-2A', () => {
 
     // THE LOADCON IS THE ONE OF THE DATABASE - it is never empty
     await expect(page.getByText(/E2E-|LC-/).first()).toBeVisible();
+
+    // THE VALUE OF THE LOAD COMES LATER - the form of the edit of a load
+    // carries the field of the value, and what is typed there goes as the
+    // STRING that was typed.
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const edit = page.locator('form[data-form="load-edit"]');
+
+    await edit.locator('input[name="load_value_zar"]').fill('50000.00');
+    await edit.getByRole('button', { name: /^save$/i }).click();
+
+    // THE SAVE MUST FINISH FIRST - the form must be closed before the reload
+    await expect(page.locator('form[data-form="load-edit"]')).toHaveCount(0);
+
+    // THE VALUE IS THERE AFTER THE LOAD WAS READ AGAIN - the money of South
+    // Africa with the space of the thousands.  The space may be an ordinary
+    // one and it may be a space that does not break, so both of them are
+    // allowed here.
+    await page.reload();
+
+    await expect(page.getByText(/^R50[\s\u00A0]000\.00$/)).toBeVisible();
 
     // THE LEG
     await page.getByRole('button', { name: /^add leg$/i }).click();

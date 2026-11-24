@@ -14,9 +14,14 @@
 //
 // THE EDIT BUTTON
 //   The button that says "Edit" opens the form of the fields of BE-1 of the
-//   load AND the form of the addresses and the driver of every leg that may
-//   be edited.  Every milestone carries its own button that says "Edit" and
-//   it opens the form of that milestone.
+//   load - with the field of the VALUE of the load, because a value may be
+//   given later - AND the form of the addresses and the driver of every leg
+//   that may be edited.  Every milestone carries its own button that says
+//   "Edit" and it opens the form of that milestone.
+//
+// A REFUSAL KEEPS THE FORM
+//   A form that is refused is built again with the values that were typed -
+//   the work of the reader is never thrown away (Dennis S9).
 //
 // THE TIMELINE
 //   The milestones of a leg are ordered for the reader by the moment of the
@@ -25,7 +30,7 @@
 
 import { el, text } from '../dom';
 import { formatZar } from '../format';
-import { canActivateLoad, canAddLeg, canEditLeg, canEditLoadFields, canWriteMilestone } from '../roles';
+import { canActivateLoad, canAddLeg, canEditLeg, canEditLoadFields, canEditLoadValue, canWriteMilestone } from '../roles';
 import type { DriverRow, LegRow, LoadRow, MilestoneRow, TransporterRow, VehicleRow } from '../api';
 import { MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
@@ -56,6 +61,16 @@ export interface LoadFieldsValues {
   controller: string;
   loadconSentToTransporterAt: string;
   loadconSentToCustomerAt: string;
+  /**
+   * The value of the load - the STRING that was typed.
+   *
+   * The value of a DRAFT load may be given LATER, so the form of the edit of
+   * a draft carries it - and the form of the edit of a load that is NOT a
+   * draft carries NO field of the value at all: the value of such a load may
+   * not change.  The field is not there, and the value is not in this
+   * object either: there is nothing to parse and nothing to send.
+   */
+  loadValue?: string;
 }
 
 /** The values of the form of a leg. */
@@ -99,6 +114,16 @@ export interface LoadDetailContext {
   mayClose: boolean;
   /** Whether the edit of the fields of BE-1 and of the legs is open. */
   editing: boolean;
+  /**
+   * The values that were typed in the form of the edit - they are the
+   * defaults of the form after a refusal, because a refusal may never throw
+   * the work of the reader away (Dennis S9).
+   *
+   * The draft BELONGS TO ONE LOAD: it is the draft of the load that is on the
+   * screen and of nobody else.  The screen gives this form only the draft of
+   * its own load.
+   */
+  editDraft: LoadFieldsValues | null;
   /** Whether the form of a new leg is open. */
   addingLeg: boolean;
   /** The leg whose form of a milestone is open. */
@@ -112,6 +137,17 @@ export interface LoadDetailContext {
   onBack: () => void;
   onEdit: () => void;
   onCancelEdit: () => void;
+  /**
+   * Called when the reader TYPES in the field of the value of the load.
+   *
+   * THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
+   *   The value that the form is PAINTED with is never a value that the
+   *   reader typed: a paint of the same user reads the load again and builds
+   *   the field with the value that the load has NOW.  So the flag of the
+   *   value is set by the EVENT of the typing and by nothing else - and the
+   *   field of the value of a load that is NOT a draft does not exist at all.
+   */
+  onValueTyped: () => void;
   onAddLeg: () => void;
   onCancelAddLeg: () => void;
   onActivate: (loadId: string, button: HTMLButtonElement) => void;
@@ -210,6 +246,27 @@ function refusalOf(scope: string, message: ActionMessage | null): HTMLElement | 
 /**
  * Builds the form of the fields of BE-1 of a load.
  *
+ * THE VALUE OF THE LOAD
+ *   The value may be given LATER - so the form of the edit of a DRAFT load
+ *   carries the field of the value, with the PLAIN DECIMAL of the load in it
+ *   and not the money of South Africa ('R50 000.00'): a text of money is not
+ *   a decimal of a database and the reader has to be able to change the
+ *   digits.
+ *
+ *   The form of the edit of a load that is NOT a draft carries NO field of
+ *   the value: the value of such a load may not change.  The value itself is
+ *   still on the page - read only, as the fact "Value (ZAR)".
+ *
+ * THE VALUES THAT WERE TYPED
+ *   After a refusal the form is built again - and the values that were typed
+ *   are the defaults of it, so that the reader does not type all of it a
+ *   second time (Dennis S9).
+ *
+ * THE TYPING OF THE READER
+ *   The field of the value tells the app that the reader typed in it - and
+ *   the value of the load goes out ONLY when he did.  A value that the form
+ *   was PAINTED with is not a value that the reader typed.
+ *
  * @param context what the detail needs
  * @returns the form
  */
@@ -217,19 +274,52 @@ function loadEditForm(context: LoadDetailContext): HTMLElement {
   const scope = 'load-edit';
   const load = context.load;
 
+  // THE DRAFT OF THE FORM - the values that were typed and were refused.  It
+  // belongs to THIS load: the draft of the load A is not the draft of the
+  // load B.
+  const draft = context.editDraft;
+
   const form = el('form', { class: 'form', 'data-form': scope });
 
-  const fields = el(
-    'div',
-    { class: 'form-grid' },
-    textField(scope, 'Customer reference', 'customer_reference', load.customer_reference),
-    textAreaField(scope, 'Request details', 'customer_request_details', load.customer_request_details),
-    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', load.commercial_requirements),
-    textField(scope, 'Depot', 'depot', load.depot),
-    textField(scope, 'Controller', 'controller', load.controller),
-    textField(scope, 'Loadcon sent to the transporter', 'loadcon_sent_to_transporter_at', localInputValue(load.loadcon_sent_to_transporter_at), undefined, 'datetime-local'),
-    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', localInputValue(load.loadcon_sent_to_customer_at), undefined, 'datetime-local'),
+  // THE VALUE OF THE LOAD - only a DRAFT may be given a value and only a
+  // DRAFT may change it.
+  const mayEditValue = canEditLoadValue(context.role, load.status);
+
+  const children: HTMLElement[] = [];
+
+  if (mayEditValue) {
+    // The value is the PLAIN DECIMAL of the load, and a load that has no
+    // value yet may be given one here.
+    const valueField = textField(
+      scope,
+      'Load value (ZAR)',
+      'load_value_zar',
+      draft?.loadValue ?? loadValueText(load.load_value_zar),
+    );
+
+    // THE TYPING OF THE READER - the flag of the value is set when the reader
+    // types in the field and by NOTHING else.  The value that the form is
+    // painted with is not a value that the reader typed: a paint of the same
+    // user reads the load again and builds the field with the value that the
+    // load has NOW.
+    valueField.querySelector('input')?.addEventListener('input', () => {
+      context.onValueTyped();
+    });
+
+    children.push(valueField);
+  }
+
+  children.push(
+    textField(scope, 'Customer reference', 'customer_reference', draft?.customerReference ?? load.customer_reference),
+    textAreaField(scope, 'Request details', 'customer_request_details', draft?.customerRequestDetails ?? load.customer_request_details),
+    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', draft?.commercialRequirements ?? load.commercial_requirements),
+    textField(scope, 'Depot', 'depot', draft?.depot ?? load.depot),
+    textField(scope, 'Controller', 'controller', draft?.controller ?? load.controller),
+    textField(scope, 'Loadcon sent to the transporter', 'loadcon_sent_to_transporter_at', draft?.loadconSentToTransporterAt ?? localInputValue(load.loadcon_sent_to_transporter_at), undefined, 'datetime-local'),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', draft?.loadconSentToCustomerAt ?? localInputValue(load.loadcon_sent_to_customer_at), undefined, 'datetime-local'),
   );
+
+  const fields = el('div', { class: 'form-grid' }, ...children);
 
   // THE HINT OF THE TEXT - once in the form.
   fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
@@ -249,21 +339,43 @@ function loadEditForm(context: LoadDetailContext): HTMLElement {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
 
-    context.onSaveFields(
-      {
-        customerReference: valueOf(form, 'customer_reference'),
-        customerRequestDetails: valueOf(form, 'customer_request_details'),
-        commercialRequirements: valueOf(form, 'commercial_requirements'),
-        depot: valueOf(form, 'depot'),
-        controller: valueOf(form, 'controller'),
-        loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
-        loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
-      },
-      save,
-    );
+    const values: LoadFieldsValues = {
+      customerReference: valueOf(form, 'customer_reference'),
+      customerRequestDetails: valueOf(form, 'customer_request_details'),
+      commercialRequirements: valueOf(form, 'commercial_requirements'),
+      depot: valueOf(form, 'depot'),
+      controller: valueOf(form, 'controller'),
+      loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
+      loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
+    };
+
+    // THE VALUE OF THE LOAD - the form carries it for a DRAFT only, and the
+    // body carries it ONLY when the reader changed it.  A form without the
+    // field sends no value at all.
+    if (mayEditValue) values.loadValue = valueOf(form, 'load_value_zar');
+
+    context.onSaveFields(values, save);
   });
 
   return form;
+}
+
+/**
+ * The text of the value of the load for the field of the edit.
+ *
+ * The column is read as load_value_zar::text, so the value of the database
+ * arrives as the TEXT of its decimal - and it goes into the field as it is,
+ * so that the reader may change the digits that the database sent.  A value
+ * that arrives as a number is turned into its own text first (the way
+ * formatZar does) and it is NEVER read as a number of JavaScript.
+ *
+ * @param value the value of the load
+ * @returns the text of the field - an empty text when there is no value
+ */
+export function loadValueText(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return '';
+
+  return String(value);
 }
 
 /**

@@ -24,6 +24,12 @@
 //   decimal ('1e3') is NOT a value and NOT a blank: the form of the create
 //   refuses it in front of the reader and NOTHING is written - the rule is in
 //   src/decimal.ts.
+//
+//   The value may be given LATER: the form of the edit of a DRAFT carries the
+//   field of the value and the body of that edit carries the value ONLY when
+//   the reader changed it, so the edit of another field may never revert a
+//   newer value.  A write that carries the value matches the DRAFT rows
+//   only - the value of a load that is not a draft any more may not change.
 // ---------------------------------------------------------------------------
 
 import { supabase } from './supabase';
@@ -471,7 +477,30 @@ export function legEditPayload(values: {
 }
 
 /**
- * The body of the UPDATE of the seven fields of BE-1 of a load.
+ * The body of the UPDATE of the fields of BE-1 of a load - AND of the value of
+ * the load, when the reader changed it.
+ *
+ * THE VALUE MAY BE GIVEN LATER
+ *   A load may be given its value after it was made, so the body of the edit
+ *   carries the value WITH the fields: a blank goes as NULL, a plain decimal
+ *   goes as the STRING that was typed - never as a number of JavaScript and
+ *   never rounded - and a text that is NOT a plain decimal is NEITHER a value
+ *   NOR a blank.  The body is NOT built for it and the screen refuses it in
+ *   front of the reader (see handleSaveFields in src/main.ts), so the value of
+ *   a load is NEVER lost in silence.
+ *
+ * THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
+ *   The decision belongs to the SCREEN and not only to this helper: the value
+ *   is in the body ONLY when the reader typed in the field of the value (see
+ *   handleSaveFields in src/main.ts).  An edit of ANOTHER field may therefore
+ *   never revert a value that was saved in the meantime by another tab - the
+ *   value of that tab stays out of the body and the money of the load stays as
+ *   it is.
+ *
+ * A BODY WITHOUT A VALUE
+ *   A body that carries no value at all is the body of the fields of BE-1 and
+ *   nothing else - the value is only in the body when the form of the edit
+ *   sent it.
  *
  * @param values the values of the form
  * @returns the body
@@ -484,6 +513,7 @@ export function loadFieldsPayload(values: {
   controller: string | null;
   loadconSentToTransporterAt: string | null;
   loadconSentToCustomerAt: string | null;
+  loadValue?: string | null;
   originalLoadconSentToTransporterAt?: string | null;
   originalLoadconSentToCustomerAt?: string | null;
 }): Row {
@@ -494,6 +524,25 @@ export function loadFieldsPayload(values: {
     depot: values.depot,
     controller: values.controller,
   };
+
+  // THE VALUE OF THE LOAD - it goes with the fields of BE-1 ONLY when the
+  // reader typed in the field of the value: the screen sends it only then,
+  // and a body without it may never revert the value that another tab saved
+  // in the meantime.
+  if (values.loadValue !== undefined) {
+    const parsedValue = parseLoadValue(values.loadValue);
+
+    // A value that is not a plain decimal is NOT a value and it is NOT a
+    // blank: the body of the update is not built for it.  The edit of the
+    // screen refuses it BEFORE it gets here, so this is the belt to the
+    // braces of that refusal - and it is loud, because a lost value is a
+    // gone value.
+    if (parsedValue.kind === 'invalid') {
+      throw new Error('the value of the load is not a plain decimal - it is not written');
+    }
+
+    payload.load_value_zar = parsedValue.kind === 'blank' ? null : parsedValue.value;
+  }
 
   const toTransporter = timestampPayload(
     values.loadconSentToTransporterAt,
@@ -825,16 +874,37 @@ export async function activateLoad(loadId: string): Promise<WriteResult> {
 }
 
 /**
- * The UPDATE of the seven fields of BE-1 of a load.
+ * The UPDATE of the fields of BE-1 of a load - and of the value of the load.
+ *
+ * THE VALUE OF A DRAFT ONLY
+ *   A body that carries the value of the load matches the DRAFT rows only:
+ *   the value of a load may be changed while the load is a draft and never
+ *   after that.  A load that was activated in another session is not the
+ *   draft of this session any more, and the write that carries the value
+ *   changes NO row - the interface says then exactly "No change was saved."
+ *   and the money of the load stays as it is.
+ *
+ *   A body without the value - the body of the fields of BE-1 and of nothing
+ *   else - matches the id of the load alone: the edit of another field of a
+ *   load that is open still works.
  *
  * @param loadId  the id of the load
  * @param payload the body
  * @returns the answer of the write
  */
 export async function updateLoadFields(loadId: string, payload: Row): Promise<WriteResult> {
-  return write(() =>
-    supabase.from('loads').update(payload).eq('id', loadId).select('id, loadcon, status').maybeSingle(),
-  );
+  // THE VALUE GOES OUT - the body carries the key of the value, and then the
+  // write may touch a DRAFT row only.  A clear of the value is a null and not
+  // an absence, so the KEY is what counts and not the value of the key.
+  const carriesValue = Object.prototype.hasOwnProperty.call(payload, 'load_value_zar');
+
+  return write(() => {
+    const query = supabase.from('loads').update(payload).eq('id', loadId);
+
+    return (carriesValue ? query.eq('status', 'draft') : query)
+      .select('id, loadcon, status')
+      .maybeSingle();
+  });
 }
 
 /**

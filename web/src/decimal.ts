@@ -27,11 +27,12 @@
 //     a blank: the screen says so in front of the reader and writes NOTHING.
 //
 //   WHY THE THIRD ANSWER MATTERS
-//   A load with NO value is a DEAD DRAFT: the database refuses it ('GIT:
-//   missing load value') and it may not be given a truck - and the page of
-//   the load has no field of the value afterwards, so a value that was lost
-//   is a value that is GONE.  A value that is lost in silence is worse than a
-//   value that is refused in front of the reader.
+//   A load with NO value may not be activated: the database refuses it ('GIT:
+//   missing load value') and it may not be given a truck.  The value may be
+//   given LATER - the form of the edit of a DRAFT carries the field of the
+//   value - but a value that was lost in silence is a value that is GONE: a
+//   value that is refused in front of the reader is a value that the reader
+//   may type again.
 //
 //   A value that IS a plain decimal goes as it was typed - the decimals of
 //   the database are the business of the database, and a value with more

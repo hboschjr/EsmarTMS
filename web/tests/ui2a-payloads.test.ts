@@ -352,7 +352,7 @@ describe('legEditPayload - the body of the UPDATE of an existing leg', () => {
 });
 
 describe('loadFieldsPayload - the body of the UPDATE of the fields of BE-1', () => {
-  it('carries the seven columns of BE-1 and nothing else', () => {
+  it('carries the seven columns of BE-1 and nothing else when the form carries no value', () => {
     const payload = loadFieldsPayload({
       customerReference: 'E2E-REF-001',
       customerRequestDetails: 'E2E test request details',
@@ -471,6 +471,126 @@ describe('loadFieldsPayload - the body of the UPDATE of the fields of BE-1', () 
 
     expect(Object.keys(payload)).not.toContain('loadcon_sent_to_transporter_at');
     expect(Object.keys(payload)).not.toContain('loadcon_sent_to_customer_at');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE VALUE OF THE LOAD IN THE BODY OF THE UPDATE OF THE FIELDS.
+//
+// WHY A BODY OF THE UPDATE MAY CARRY THE VALUE OF THE LOAD
+//   A DRAFT load may be given its value LATER: the form of the edit of a
+//   draft load carries the field of the value, and what is typed there goes
+//   to the database with the SAME rule as the create - a blank goes as NULL,
+//   a plain decimal goes as the STRING that was typed and a text that is not
+//   a plain decimal is REFUSED and NOTHING is written.
+//
+//   The value of a load that is NOT a draft may not change: the form of the
+//   edit of such a load carries no field of the value at all, so the body of
+//   that edit carries no value either.  That is the scope that was agreed -
+//   the change of the value of an open load touches the GIT cover and stays
+//   out of this PR.
+//
+// WHY AN EDIT THAT CHANGES ONLY THE REFERENCE MAY NOT CARRY THE VALUE
+//   Two tabs of the same load are two screens of the same record.  The tab A
+//   saves a new value and the tab B - whose screen still shows the OLD value
+//   - saves only the reference.  If the body of the tab B carried the value
+//   that the reader of that tab did NOT change, it would silently REVERT the
+//   money of the tab A, and nobody would see it happen.  So a reference-only
+//   edit must leave the value out: the value goes with the body ONLY when
+//   the reader changed it.
+//
+//   The decision of whether the form carried a value belongs to the SCREEN
+//   and not only to this helper - the helper builds what it is given - so the
+//   two tabs are proved by the mocked test of the two tabs.
+//
+// THE BACKSTOP OF THE RULE
+//   The rule of src/decimal.ts is the rule of the screen: the form refuses a
+//   value that is not a plain decimal BEFORE the body is built.  The body
+//   builder is the belt to the braces of that refusal - a value that is not a
+//   plain decimal is NEITHER a value NOR a blank, so the body is NOT built and
+//   a lost value is a gone value.
+//
+// THE SIGNATURE OF THE HELPER
+//   The signature of loadFieldsPayload carries the loadValue: the form of the
+//   edit may carry the value and the body carries it with the fields.  The
+//   helper below is the real one and it is called with the real type - no
+//   cast and no shadow of the helper: the contract of the value is GREEN.
+// ---------------------------------------------------------------------------
+
+/** The values of the form of the edit - with the value of the load. */
+type LoadFieldsValuesWithValue = Parameters<typeof loadFieldsPayload>[0];
+
+/** The values of the form of the edit - the same ones in every test. */
+const FIELDS_OF_BE_1: LoadFieldsValuesWithValue = {
+  customerReference: 'E2E-REF-001',
+  customerRequestDetails: 'E2E test request details',
+  commercialRequirements: 'E2E test commercial requirements',
+  depot: 'E2E Test Depot',
+  controller: 'E2E Test Controller',
+  loadconSentToTransporterAt: '',
+  loadconSentToCustomerAt: '',
+};
+
+describe('loadFieldsPayload - the value of the load in the body of the UPDATE', () => {
+  it('sends NULL when the value is blank', () => {
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '' });
+
+    expect(payload.load_value_zar).toBeNull();
+  });
+
+  it('sends NULL when the value is only spaces', () => {
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '   ' });
+
+    expect(payload.load_value_zar).toBeNull();
+  });
+
+  it('keeps the value as the STRING that was typed - never a number', () => {
+    const typed = '50000.00';
+
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: typed });
+
+    expect(typeof payload.load_value_zar).toBe('string');
+    expect(payload.load_value_zar).toBe(typed);
+  });
+
+  it('keeps the decimals of the value that a double would lose', () => {
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '1.005' });
+
+    expect(payload.load_value_zar).toBe('1.005');
+  });
+
+  it('does NOT refuse a negative value - the refusal of a negative is the work of the database', () => {
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: '-1.5' });
+
+    // THE DATABASE HAS THE CHECK - the interface makes no rule of its own
+    // about the sign of an amount and it never refuses one in front of the
+    // reader.
+    expect(payload.load_value_zar).toBe('-1.5');
+  });
+
+  it('refuses a value that is not a plain decimal and builds NO body', () => {
+    // '1e3' is 1000 for JavaScript and 1000.00 for Postgres - neither of
+    // them was typed.  'R400 000.00' and '1,000.50' are the money of a
+    // reader and not a decimal of a database.
+    for (const typed of ['1e3', 'R400 000.00', '1,000.50']) {
+      expect(
+        () => loadFieldsPayload({ ...FIELDS_OF_BE_1, loadValue: typed }),
+        typed,
+      ).toThrow();
+    }
+  });
+
+  it('leaves the value out when the form did not carry one at all', () => {
+    // THE SEVEN COLUMNS OF BE-1 STAY SEVEN - a body without a value is the
+    // body of the fields of BE-1 and nothing else.
+    //
+    // THIS IS THE BODY OF A REFERENCE-ONLY EDIT: the form did not carry a
+    // value, so the value may NOT go out - otherwise a second tab that saved
+    // a newer value of the load would be reverted in silence by an edit that
+    // changed only the reference.
+    const payload = loadFieldsPayload({ ...FIELDS_OF_BE_1 });
+
+    expect(Object.keys(payload)).not.toContain('load_value_zar');
   });
 });
 

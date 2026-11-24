@@ -143,6 +143,30 @@ export function canEditLoadFields(
 }
 
 /**
+ * Whether the role of the caller may change the VALUE of the load.
+ *
+ * THE VALUE OF A DRAFT ONLY
+ *   A draft may be given its value - and a load that is NOT a draft may not
+ *   change its value: the change of the value of an open load touches the
+ *   GIT cover (the cover of every leg is checked again when the value of the
+ *   load changes) and that stays out of this PR.
+ *
+ *   The value of such a load is still shown on the page - read only, as the
+ *   fact "Value (ZAR)" - and the form of the edit of it carries NO field of
+ *   the value at all.
+ *
+ * @param role       the role
+ * @param loadStatus the status of the load
+ * @returns true when the role may change the value of the load
+ */
+export function canEditLoadValue(
+  role: string | null | undefined,
+  loadStatus: string | null | undefined,
+): boolean {
+  return WRITE_ROLES.includes(normalise(role)) && normalise(loadStatus) === 'draft';
+}
+
+/**
  * Whether the role of the caller may edit the addresses and the driver of the
  * leg.  BOTH parents must be open.
  *

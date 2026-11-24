@@ -137,6 +137,17 @@ export interface LoadDetailContext {
   onBack: () => void;
   onEdit: () => void;
   onCancelEdit: () => void;
+  /**
+   * Called when the reader TYPES in the field of the value of the load.
+   *
+   * THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
+   *   The value that the form is PAINTED with is never a value that the
+   *   reader typed: a paint of the same user reads the load again and builds
+   *   the field with the value that the load has NOW.  So the flag of the
+   *   value is set by the EVENT of the typing and by nothing else - and the
+   *   field of the value of a load that is NOT a draft does not exist at all.
+   */
+  onValueTyped: () => void;
   onAddLeg: () => void;
   onCancelAddLeg: () => void;
   onActivate: (loadId: string, button: HTMLButtonElement) => void;
@@ -251,6 +262,11 @@ function refusalOf(scope: string, message: ActionMessage | null): HTMLElement | 
  *   are the defaults of it, so that the reader does not type all of it a
  *   second time (Dennis S9).
  *
+ * THE TYPING OF THE READER
+ *   The field of the value tells the app that the reader typed in it - and
+ *   the value of the load goes out ONLY when he did.  A value that the form
+ *   was PAINTED with is not a value that the reader typed.
+ *
  * @param context what the detail needs
  * @returns the form
  */
@@ -274,14 +290,23 @@ function loadEditForm(context: LoadDetailContext): HTMLElement {
   if (mayEditValue) {
     // The value is the PLAIN DECIMAL of the load, and a load that has no
     // value yet may be given one here.
-    children.push(
-      textField(
-        scope,
-        'Load value (ZAR)',
-        'load_value_zar',
-        draft?.loadValue ?? loadValueText(load.load_value_zar),
-      ),
+    const valueField = textField(
+      scope,
+      'Load value (ZAR)',
+      'load_value_zar',
+      draft?.loadValue ?? loadValueText(load.load_value_zar),
     );
+
+    // THE TYPING OF THE READER - the flag of the value is set when the reader
+    // types in the field and by NOTHING else.  The value that the form is
+    // painted with is not a value that the reader typed: a paint of the same
+    // user reads the load again and builds the field with the value that the
+    // load has NOW.
+    valueField.querySelector('input')?.addEventListener('input', () => {
+      context.onValueTyped();
+    });
+
+    children.push(valueField);
   }
 
   children.push(

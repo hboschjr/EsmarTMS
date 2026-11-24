@@ -71,7 +71,7 @@ import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import { canClose, routeFor, type Profile } from './roles';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
-import { renderLoadDetail, loadValueText, type ActionMessage, type LegValues, type LoadFieldsValues, type MilestoneValues, type PickLists } from './views/load-detail';
+import { renderLoadDetail, type ActionMessage, type LegValues, type LoadFieldsValues, type MilestoneValues, type PickLists } from './views/load-detail';
 import { renderLoads, type LoadValues } from './views/loads';
 import { renderLogin, clearPasswordField } from './views/login';
 import { renderNoAccess } from './views/no-access';
@@ -201,19 +201,23 @@ interface EditDraft {
 let editDraft: EditDraft | null = null;
 
 /**
- * The value of the load as the form of the edit was OPENED with.
+ * Whether the READER typed in the field of the value of the form of the edit.
  *
- * THE VALUE GOES OUT ONLY WHEN THE READER CHANGED IT
+ * THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
  *   Two tabs of the same load are two screens of the same record: the tab A
  *   saves a new value and the tab B - whose screen still shows the old one -
  *   saves only the reference.  The value of the tab B may NOT go out with it:
  *   it would revert the money of the tab A in silence, and nobody would see
  *   it happen.
  *
- *   So the value that the form was opened with is kept here - it is the value
- *   of the load as THIS tab has it and not a read of the server.
+ *   The flag is set by the EVENT of the typing and by nothing else: the value
+ *   that the form is PAINTED with is never a value that the reader typed.  A
+ *   paint of the same user reads the load again and builds the field with the
+ *   value that the load has NOW - and that value may be a value that the
+ *   reader never saw and never typed.  So the baseline of the change is not
+ *   the value that the form was opened with: it is the TYPING of the reader.
  */
-let editOpenedValue = '';
+let editValueTyped = false;
 
 /** The transporters of the form of a new leg. */
 let transportersOfTheForm: TransporterRow[] = [];
@@ -334,8 +338,10 @@ let resetLink: ResetLinkState = 'none';
  * there.
  *
  * @param node the page
+ * @returns true when the page on the screen was REPLACED - false when the
+ *          page that was already there was left alone
  */
-function paint(node: HTMLElement): void {
+function paint(node: HTMLElement): boolean {
   // The page on the screen and the page that is about to be painted are the
   // SAME page - the user may be typing in it: the page stays as it is.
   //
@@ -349,10 +355,12 @@ function paint(node: HTMLElement): void {
   // same HTML, a page that is not painted again keeps the OLD buttons, and
   // the button of the row then closes a load that is not the load of that
   // row any more (KM1).
-  if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return;
+  if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return false;
 
   clear(app);
   app.appendChild(node);
+
+  return true;
 }
 
 /**
@@ -917,16 +925,14 @@ function handleEdit(): void {
   editing = !editing;
   actionMessage = null;
 
-  if (editing) {
-    // THE VALUE THAT THE FORM IS OPENED WITH - the value of the load as THIS
-    // tab has it.  The value goes out with the body ONLY when the reader
-    // changed it, so the value that he was shown is the value that the
-    // comparison is made against.
-    editOpenedValue = loadValueText(loadOfTheScreen?.load_value_zar);
-  } else {
+  // THE FLAG OF THE VALUE - the form is opened with the value that the load
+  // has and the reader typed NOTHING in it yet.  The form that is closed
+  // takes the flag with it.
+  editValueTyped = false;
+
+  if (!editing) {
     // THE DRAFT OF THE FORM - it is thrown away with the form.
     editDraft = null;
-    editOpenedValue = '';
   }
 
   void render();
@@ -939,46 +945,20 @@ function handleCancelEdit(): void {
   editing = false;
   editingMilestone = null;
   editDraft = null;
-  editOpenedValue = '';
+  editValueTyped = false;
   actionMessage = null;
 
   void render();
 }
 
 /**
- * Whether the value that was typed is a CHANGE of the value that the form was
- * opened with.
- *
- * THE RULE
- *   The value of the load goes out with the body ONLY when the reader changed
- *   it.  A blank and a blank are the same - a load that had no value and a
- *   form that was left blank are NOT a change - and a blank where the load
- *   had a value IS a change: the value goes as NULL.
- *
- *   The two texts are compared as TEXTS: no amount is read as a number of
- *   JavaScript here and nothing is rounded.
- *
- * @param typed  the text that was typed
- * @param opened the text that the form was opened with
- * @returns true when the value changed
- */
-function loadValueChanged(typed: string, opened: string): boolean {
-  const after = typed.trim();
-  const before = opened.trim();
-
-  if (after === '' && before === '') return false;
-
-  return after !== before;
-}
-
-/**
  * Saves the fields of BE-1 of a load - AND the value of the load, when the
- * reader changed it.
+ * reader typed it.
  *
  * The body carries the seven columns of BE-1 - and the value of the load ONLY
- * when the reader changed it: an edit of another field may never revert a
- * value that was saved in the meantime by another tab (see the rule of the
- * value below).
+ * when the reader typed in the field of the value: an edit of another field
+ * may never revert a value that was saved in the meantime by another tab (see
+ * the rule of the value below).
  *
  * THE VALUE OF THE LOAD
  *   A blank goes as NULL and a plain decimal goes as the STRING that was
@@ -990,14 +970,20 @@ function loadValueChanged(typed: string, opened: string): boolean {
  *   the value of such a load may not change - and then there is nothing to
  *   parse and nothing to send.
  *
- * WHY THE VALUE GOES OUT ONLY WHEN IT CHANGED
+ * WHY THE VALUE GOES OUT ONLY WHEN THE READER TYPED IT
  *   Two tabs of the same load are two screens of the same record: the tab A
  *   saves a new value and the tab B - whose screen still shows the old one -
  *   saves only the reference.  The value of the tab B may NOT go out with it:
  *   it would revert the money of the tab A in silence, and nobody would see
- *   it happen.  So the value is compared with the value that the form was
- *   OPENED with - the value of the load as this tab has it - and it goes out
- *   only when the two are not the same.
+ *   it happen.
+ *
+ *   So the baseline of the value is not the value that the form was OPENED
+ *   with: it is the TYPING of the reader.  The value that the form is PAINTED
+ *   with is never a value that he typed - a paint of the same user reads the
+ *   load again and builds the field with the value that the load has NOW, and
+ *   that value may be a value that the reader never saw.  A save that changed
+ *   only the reference carries NO value at all, and the money of the load may
+ *   NOT be reverted in silence.
  *
  * THE VALUES THAT WERE TYPED ARE KEPT
  *   A refusal may never throw the work of the reader away (Dennis S9): the
@@ -1051,10 +1037,11 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
         return;
       }
 
-      // ONLY A CHANGE GOES OUT - a blank where the load had a value is a
-      // change and it goes as NULL, and a blank where the load had no value
-      // is not a change and nothing goes out at all.
-      if (loadValueChanged(values.loadValue, editOpenedValue)) {
+      // ONLY A VALUE THAT THE READER TYPED GOES OUT - a blank that the
+      // reader typed goes as NULL and a plain decimal goes as the STRING
+      // that he typed.  A value that the form was PAINTED with is not a
+      // value that the reader typed, and nothing goes out at all.
+      if (editValueTyped) {
         loadValue = values.loadValue;
       }
     }
@@ -1088,7 +1075,7 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
     editDraft = null;
-    editOpenedValue = '';
+    editValueTyped = false;
 
     await render();
   } finally {
@@ -1503,7 +1490,12 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
     for (const milestone of milestones) milestonesOfTheScreen.set(milestone.id, milestone);
   }
 
-  paint(
+  // THE DRAFT OF THIS LOAD - the draft of the load A is not the draft of
+  // the load B, and the form of the load B is painted with the fields of
+  // the load B.
+  const draftOfThisLoad = editDraft && editDraft.loadId === load.id ? editDraft.values : null;
+
+  const replaced = paint(
     renderLoadDetail({
       load,
       legs,
@@ -1514,10 +1506,7 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       role: profile?.role ?? null,
       mayClose: canClose(profile?.role),
       editing,
-      // THE DRAFT OF THIS LOAD - the draft of the load A is not the draft of
-      // the load B, and the form of the load B is painted with the fields of
-      // the load B.
-      editDraft: editDraft && editDraft.loadId === load.id ? editDraft.values : null,
+      editDraft: draftOfThisLoad,
       addingLeg,
       addingMilestoneFor,
       editingMilestone,
@@ -1527,6 +1516,11 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       onBack: () => navigate('/loads'),
       onEdit: handleEdit,
       onCancelEdit: handleCancelEdit,
+      onValueTyped: () => {
+        // THE READER TYPED IN THE FIELD OF THE VALUE - the value goes out
+        // with the body of the save, and it goes as the STRING that he typed.
+        editValueTyped = true;
+      },
       onAddLeg: () => {
         void handleAddLegOpen();
       },
@@ -1556,6 +1550,22 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       onPickLists: handlePickLists,
     }),
   );
+
+  // THE FLAG OF THE VALUE - a form that is built again and that carries NO
+  // draft is a CLEAN form: the reader typed NOTHING in the field of the
+  // value, and the value that the form is painted with is NOT a value that
+  // he typed.  A paint of the same user reads the load again and builds the
+  // field with the value that the load has NOW - and that value may not go
+  // out with a save that changed only the reference.
+  //
+  //   A form that was NOT replaced keeps the words of the reader - and the
+  //   flag with them.
+  //
+  //   A form that carries a draft is NOT clean: it is built with the values
+  //   that the reader typed and were refused (Dennis S9), and the flag of the
+  //   value stays with the draft - so a retry sends the value that was typed
+  //   and not nothing at all.
+  if (replaced && draftOfThisLoad === null) editValueTyped = false;
 }
 
 /**
@@ -1717,7 +1727,7 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   //   A token that was REFRESHED of the SAME user is NOT a change of the
   //   user: the form of that reader is his and it stays open - a form that is
   //   closed for nothing is a form that costs the reader his work - and the
-  //   value that the form was opened with stays as it was, so a save that
+  //   flag of the value is not thrown away with the session: a save that
   //   changed only the reference still sends no value at all.
   if (event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' || nextUserId !== authUserId) {
     authGeneration += 1;
@@ -1733,16 +1743,18 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // next session.
     createDraft = null;
     editDraft = null;
-    editOpenedValue = '';
+
+    // THE FLAG OF THE VALUE DIES WITH THE SESSION - the value that the
+    // reader typed belongs to the reader that typed it.
+    editValueTyped = false;
 
     // THE FORMS THEMSELVES DIE WITH THE SESSION - a form belongs to the
     // reader that opened it, and the reader of this tab is another one now.
     //
     //   The form of the edit that is left open is worse than a form on the
-    //   screen: it is built with the value that the load had WHEN THE FORM
-    //   WAS OPENED, and a save that changed only the reference would carry
-    //   that value and REVERT a newer value in silence.  The next reader
-    //   opens the form again and it is opened with the value that HE has.
+    //   screen: it carries the work of the reader that is not there any more
+    //   - the values that were typed - and the next reader opens the form
+    //   again with the values that HE has.
     creating = false;
     editing = false;
     addingLeg = false;
@@ -1819,7 +1831,7 @@ onRouteChange(() => {
   editing = false;
   createDraft = null;
   editDraft = null;
-  editOpenedValue = '';
+  editValueTyped = false;
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;

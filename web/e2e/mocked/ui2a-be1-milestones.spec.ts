@@ -19,6 +19,10 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 //   * a form belongs to the USER that opened it: a session of ANOTHER user
 //     closes the form of the edit and the form of the new load, and a token
 //     that was refreshed of the SAME user does not close them;
+//   * a token that was refreshed of the SAME user paints the form of the
+//     edit again - and the value that the form is painted with is NOT a
+//     value that the reader typed: a save that changed only the reference
+//     carries NO value and reverts NO money;
 //   * an edit that changes only the reference does NOT carry the value of the
 //     load - so a second tab that saves another field may never revert a
 //     newer value;
@@ -743,6 +747,45 @@ test.describe('the value of the load in the form of the edit', () => {
     expect(row?.load_value_zar).toBe('1.005');
   });
 
+  // THE VALUE THAT THE READER TYPES GOES OUT - ALWAYS.
+  //
+  //   The rule of the value is narrow: the value goes out ONLY when the
+  //   reader changed it.  A reader that types a value of his own HAS changed
+  //   it, and the value that goes out is the STRING that he typed - never a
+  //   number of JavaScript and never a rounded amount.
+  test('a value that the READER types goes out as the STRING that was typed', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    // THE FORM IS OPENED WITH THE VALUE OF THE LOAD - 50000.00
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+
+    // THE READER TYPES A VALUE OF HIS OWN
+    await form.locator('input[name="load_value_zar"]').fill('61234.56');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE GOES OUT - the STRING that was typed, byte for byte.
+    expect(typeof body.load_value_zar).toBe('string');
+    expect(body.load_value_zar).toBe('61234.56');
+  });
+
   test('a blank on the form of the edit sends NULL', async ({ context, page }) => {
     const state = freshState();
 
@@ -818,6 +861,74 @@ test.describe('the value of the load in the form of the edit', () => {
       await expect(form.locator('input[name="load_value_zar"]')).toHaveValue(typed);
     });
   }
+
+  // THE REFUSAL AND THE CORRECTION - DENNIS S9.
+  //
+  //   A refusal keeps the values that were typed (Dennis S9): NOTHING was
+  //   written, the screen stays on the load, the form stays open and the
+  //   fields that were typed are still in it.  The reader may then CORRECT
+  //   the value that was refused and save the load again - and the value
+  //   that he corrected goes out as the STRING that he typed it.
+  test('a refused value that is CORRECTED goes out as the STRING that was typed', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    // THE VALUE THAT IS REFUSED - the exponent of JavaScript is not a decimal
+    // of a database.
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-778');
+    await form.locator('input[name="load_value_zar"]').fill('1e3');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL - the same words as the create of a load
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('Load value: digits and one point only, e.g. 400000.00');
+
+    // A MOMENT - a write that goes out late would still be caught here.
+    await page.waitForTimeout(250);
+
+    // NOTHING WAS WRITTEN
+    expect(patchCallsOf(state, 'loads').length).toBe(0);
+
+    // THE SCREEN STAYS ON THE LOAD AND THE FORM STAYS OPEN
+    await expect(page).toHaveURL(new RegExp(`/loads/${LOAD_DRAFT.id}$`));
+    await expect(form).toBeVisible();
+
+    // AND THE VALUES THAT WERE TYPED ARE STILL IN THE FORM - the reader may
+    // correct the value that was refused and save the load again.
+    await expect(form.locator('input[name="customer_reference"]')).toHaveValue('E2E-REF-778');
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('1e3');
+
+    // THE READER CORRECTS THE VALUE AND SAVES AGAIN
+    await form.locator('input[name="load_value_zar"]').fill('61234.56');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE THAT WAS CORRECTED GOES OUT - the STRING that was typed,
+    // never a number and never rounded.
+    expect(typeof body.load_value_zar).toBe('string');
+    expect(body.load_value_zar).toBe('61234.56');
+
+    // AND THE REFERENCE THAT WAS TYPED BEFORE THE REFUSAL WENT WITH IT
+    expect(body.customer_reference).toBe('E2E-REF-778');
+  });
 
   // TWO TABS OF THE SAME LOAD - THE MONEY OF ONE TAB MAY NOT BE REVERTED BY
   // THE OTHER ONE.
@@ -1307,6 +1418,102 @@ test.describe('the draft of the form belongs to ONE load and ONE user', () => {
     const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
 
     expect(row?.load_value_zar).toBe('50000.00');
+  });
+
+  // A SESSION OF THE SAME USER PAINTS THE FORM AGAIN - AND THE VALUE THAT
+  // THE FORM IS PAINTED WITH IS NOT A VALUE THAT THE READER TYPED.
+  //
+  //   The choice of the file: a session of ANOTHER user, a Log out and
+  //   PASSWORD_RECOVERY close the forms - a token that was REFRESHED of the
+  //   SAME user does not, and the form of that reader is his: it stays open.
+  //
+  //   But the form is PAINTED again: the load is read again and the field of
+  //   the value is built with the value that the load has NOW.  The baseline
+  //   of the change - the value that the form was OPENED with - stays old, so
+  //   the field that the reader sees is a value that he did NOT type, and the
+  //   comparison of the save reads that value as a CHANGE of the reader.
+  //
+  //   The save that changed only the reference may carry NO value at all, and
+  //   the money of the load may NOT go back to the value that the form was
+  //   painted with.
+  test('a session of the SAME user does NOT carry the value that the reader did NOT type', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD - THE DRAFT (E2E-MOCK-0003) with the value 50000.00
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await expect(form).toBeVisible();
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+
+    await listenForSessions(page);
+
+    // ELSEWHERE - the value of the load is newer: the row of THIS state
+    // carries the newer value and the constant LOAD_DRAFT is NOT touched.
+    state.loads = state.loads.map((load) =>
+      load.id === LOAD_DRAFT.id ? { ...load, load_value_zar: '60000.00' } : load,
+    );
+
+    // THE SAME USER - the session of the browser is written again in the
+    // other tab: it is another token of the same reader and nobody logs out
+    // anywhere.
+    await otherTabSignsIn(context, page, USER_ID, USER_EMAIL);
+
+    // THIS TAB HEARS OF THE SESSION
+    await expect.poll(() => heardUsers(page), { timeout: 20_000 }).toContain(USER_ID);
+
+    // at the pace of a human - the form is painted again in the meanwhile,
+    // with the value that the load has now
+    await page.waitForTimeout(2000);
+
+    // THE FORM IS STILL OPEN - the form belongs to the user that opened it
+    // and that user is the same one.
+    await expect(form).toBeVisible();
+
+    // ELSEWHERE AGAIN - the value of the load is newer still: 70000.00
+    state.loads = state.loads.map((load) =>
+      load.id === LOAD_DRAFT.id ? { ...load, load_value_zar: '70000.00' } : load,
+    );
+
+    // ONLY THE REFERENCE CHANGES
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-OF-THE-SAME-USER');
+
+    // THE REFERENCE THAT WAS TYPED IS STILL THERE - the paint of the session
+    // happened already and it did not throw the work of the reader away.
+    await expect(form.locator('input[name="customer_reference"]')).toHaveValue(
+      'E2E-REF-OF-THE-SAME-USER',
+    );
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE OF THE LOAD IS NOT IN THE BODY - the reader changed only the
+    // reference, so the value may not go out: the value that the form was
+    // painted with is NOT a value that the reader typed, and the money of the
+    // load may not be reverted in silence.
+    expect(Object.keys(body)).not.toContain('load_value_zar');
+
+    expect(body.customer_reference).toBe('E2E-REF-OF-THE-SAME-USER');
+
+    // AND THE MONEY OF THE LOAD IS STILL THERE - the value of 70000.00 was
+    // not reverted to the value that the form was painted with.
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('70000.00');
   });
 });
 

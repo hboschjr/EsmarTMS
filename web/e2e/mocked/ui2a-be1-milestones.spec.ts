@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE FIELDS OF BE-1 AND THE TIMELINE OF A LEG - UI-2A.
@@ -16,9 +16,15 @@ import { expect, test, type Page } from '@playwright/test';
 //   * a DRAFT that was refused belongs to ONE load and ONE user: the values
 //     that were typed do not walk to another load and they do not survive
 //     the Log out;
+//   * a form belongs to the USER that opened it: a session of ANOTHER user
+//     closes the form of the edit and the form of the new load, and a token
+//     that was refreshed of the SAME user does not close them;
 //   * an edit that changes only the reference does NOT carry the value of the
 //     load - so a second tab that saves another field may never revert a
 //     newer value;
+//   * the value of a load may be changed only while the load is a DRAFT: a
+//     value that is typed for a load that is not a draft any more changes NO
+//     row and the screen says exactly "No change was saved.";
 //   * a field that was edited is still there after the load was read again;
 //   * the screen says "Up to 200 characters" and does NOTHING about the text
 //     that is typed - a text of 201 characters goes as it was typed;
@@ -43,9 +49,15 @@ import {
   LOAD_ONE,
   MILESTONE_ONE,
   patchCallsOf,
+  STORAGE_KEY,
   type MockMilestone,
+  USER_EMAIL,
+  USER_EMAIL_TWO,
+  USER_ID,
+  USER_ID_TWO,
+  writeSession,
 } from './support/supabase-mock';
-import { FORM, loadEditButton, signIn } from './support/ui2a';
+import { createLoadButton, FORM, loadEditButton, signIn } from './support/ui2a';
 
 /**
  * Opens a load of the fake from the list of the loads.
@@ -66,6 +78,107 @@ async function openLoad(page: Page, loadcon: string): Promise<void> {
     .click();
 
   await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}$/);
+}
+
+/**
+ * The probe of the session - what this tab heard of.
+ *
+ * THE CHANNEL OF THE SDK
+ *   The SDK of Supabase tells the other tabs of a browser of a session that
+ *   changed on the channel of the storage of that browser, and the app of
+ *   this tab hears the very same message.  The probe listens on that channel:
+ *   it is the way to prove that this tab heard of the session BEFORE the test
+ *   goes on - a test that waits for a thing that may not happen proves
+ *   nothing.
+ *
+ * @param page the page of the browser
+ */
+async function listenForSessions(page: Page): Promise<void> {
+  await page.evaluate((name) => {
+    const win = window as unknown as { __sessions?: string[] };
+
+    win.__sessions = [];
+
+    const probe = new BroadcastChannel(name);
+
+    probe.addEventListener('message', (event) => {
+      const data = event.data as { session?: { user?: { id?: string } } } | null;
+
+      win.__sessions?.push(data?.session?.user?.id ?? '');
+    });
+  }, STORAGE_KEY);
+}
+
+/**
+ * The users whose sessions this tab heard.
+ *
+ * @param page the page of the browser
+ * @returns the ids of the users
+ */
+async function heardUsers(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const win = window as unknown as { __sessions?: string[] };
+
+    return win.__sessions ?? [];
+  });
+}
+
+/**
+ * Throws the sessions that were heard away - only the sessions that are
+ * heard from here on count.
+ *
+ * @param page the page of the browser
+ */
+async function forgetHeardSessions(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const win = window as unknown as { __sessions?: string[] };
+
+    win.__sessions = [];
+  });
+}
+
+/**
+ * The other tab of the same browser signs in - the session of a browser is
+ * SHARED by its tabs.
+ *
+ * THE WRITE AND THE READ
+ *   The session is written into the storage of the browser and every tab of
+ *   that browser reads that storage.  The SDK of a tab reads the storage when
+ *   it starts and it tells the other tabs of the session that it found - so
+ *   the tab that signs in is read AGAIN and the read is certain and not a
+ *   race: a race is not a test.
+ *
+ * NO LOG OUT ANYWHERE
+ *   The session of the browser changes under the reader of the other tab:
+ *   nobody logged out, the other tab simply signed in as another one.
+ *
+ * @param context the browser
+ * @param page    the page that waits for the session
+ * @param userId  the id of the user of the session
+ * @param email   the e-mail of the user of the session
+ */
+async function otherTabSignsIn(
+  context: BrowserContext,
+  page: Page,
+  userId: string,
+  email: string,
+): Promise<void> {
+  const other = await context.newPage();
+
+  // THE ORIGIN OF THE APP - the storage of the session belongs to the origin
+  // and to nothing else.
+  await other.goto('/loads');
+
+  // THE SESSION OF THE USER - into the storage of the browser, which every
+  // tab of this browser reads.
+  await writeSession(other, 3600, userId, email);
+
+  // ONLY THE SESSIONS FROM HERE ON COUNT
+  await forgetHeardSessions(page);
+
+  // THE TAB READS THE SESSION AGAIN - the SDK of that tab reads the storage
+  // when it starts and it tells the other tabs of the session that it found.
+  await other.reload();
 }
 
 /** A milestone of the fake - the timeline of the leg of the draft load. */
@@ -771,6 +884,77 @@ test.describe('the value of the load in the form of the edit', () => {
 
     expect(row?.load_value_zar).toBe('200.00');
   });
+
+  // THE VALUE OF A LOAD THAT IS NOT A DRAFT ANY MORE.
+  //
+  //   The value of a load may be changed only while the load is a DRAFT.  A
+  //   load that was activated in ANOTHER session is not the draft of THIS
+  //   session any more, and the write that carries the value may match the
+  //   draft only.  A write that matched no row is NOT a success: the screen
+  //   says exactly "No change was saved." and the money of the load is still
+  //   the money of the load.
+  test('a value that is typed for a load that is NOT a draft any more changes NO row', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    // THE VALUE OF THE DRAFT - 50000.00
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+
+    // ELSEWHERE - the load is activated in ANOTHER session: the row of THIS
+    // state is not a draft any more and the constant LOAD_DRAFT is NOT
+    // touched - the other session reads the row of the fake and not the
+    // constant of the test.
+    state.loads = state.loads.map((load) =>
+      load.id === LOAD_DRAFT.id ? { ...load, status: 'active' } : load,
+    );
+
+    // THE PAGE IS NOT RELOADED - the screen still shows the draft and the
+    // form of the edit is still open.
+    await form.locator('input[name="load_value_zar"]').fill('45000.00');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const call = patchCallsOf(state, 'loads')[0];
+
+    // THE WRITE IS THE WRITE OF A DRAFT - the id of the load and the status
+    // of the row are in the address of the call.  The order of the filters
+    // is of no matter, so they are looked for one by one.
+    expect(call.url).toContain('loads?');
+    expect(call.url).toContain(`id=eq.${LOAD_DRAFT.id}`);
+    expect(call.url).toContain('status=eq.draft');
+
+    // THE VALUE GOES OUT - the reader changed it and the body says so.
+    const body = call.body as Record<string, unknown>;
+
+    expect(body.load_value_zar).toBe('45000.00');
+
+    // THE ROW IS NOT A DRAFT ANY MORE - the write changed NO row and the
+    // screen says so in the words of the interface.
+    const alert = page.getByRole('alert');
+
+    await expect(alert).toBeVisible();
+    await expect(alert).toHaveText('No change was saved.');
+
+    // AND THE MONEY OF THE LOAD IS STILL THERE - the value of the load is
+    // '50000.00' and not the '45000.00' that was typed.
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('50000.00');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -936,6 +1120,193 @@ test.describe('the draft of the form belongs to ONE load and ONE user', () => {
 
     expect(referenceOfB).not.toContain('REF-OF-USER-A');
     expect(referenceOfB).toBe('');
+  });
+
+  // A CHANGE OF THE USER CLOSES THE FORMS.
+  //
+  //   The form belongs to the USER that opened it: a session of another user
+  //   is another reader, and the work of the reader that is not there any more
+  //   may not stay on the screen.
+  //
+  //   A form of the edit that is left open is worse than a form on the
+  //   screen: the value of the form is the value that the load had WHEN THE
+  //   FORM WAS OPENED, and a save that changed only the reference carries
+  //   that value - so the money of a load that was given a newer value in
+  //   the meanwhile is REVERTED in silence.
+  test('a change of the user closes the form of the edit', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD - THE DRAFT (E2E-MOCK-0003) with the value 50000.00
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await expect(form).toBeVisible();
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+
+    await listenForSessions(page);
+
+    // THE OTHER USER - the second tab of the same browser signs in as the
+    // other one and nobody logs out anywhere.
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+
+    // THIS TAB HEARS OF THE SESSION OF THE OTHER USER
+    await expect.poll(() => heardUsers(page), { timeout: 20_000 }).toContain(USER_ID_TWO);
+
+    // at the pace of a human
+    await page.waitForTimeout(2000);
+
+    // NO FORM MAY BE LEFT OPEN - the form of the edit belongs to the user
+    // that opened it, and the user of this tab is another one now.  The form
+    // of the new load is not on this page, and it may not be open either.
+    expect.soft(
+      await page.locator(FORM.loadEdit).count(),
+      'the form of the edit survived the change of the user',
+    ).toBe(0);
+
+    expect.soft(
+      await page.locator(FORM.loadCreate).count(),
+      'the form of the new load survived the change of the user',
+    ).toBe(0);
+
+    // THE FORM OF THE EDIT - the reader opens it again: the value that the
+    // form is opened with is the value that THIS tab has.  The form is
+    // opened ONLY when it is gone - the fix closes it and the reader opens
+    // it again, and the source of today leaves it open and the reader saves
+    // in it.
+    if ((await page.locator(FORM.loadEdit).count()) === 0) {
+      await loadEditButton(page).click();
+
+      await expect(form).toBeVisible();
+    }
+
+    // ELSEWHERE - the value of the load is newer: the row of THIS state
+    // carries the newer value and the constant LOAD_DRAFT is NOT touched.
+    state.loads = state.loads.map((load) =>
+      load.id === LOAD_DRAFT.id ? { ...load, load_value_zar: '60000.00' } : load,
+    );
+
+    // ONLY THE REFERENCE CHANGES
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-OF-THE-OTHER-USER');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE OF THE LOAD IS NOT IN THE BODY - the reader changed only the
+    // reference, so the value may not go out: the money of the load may not
+    // be reverted in silence.
+    expect(Object.keys(body)).not.toContain('load_value_zar');
+
+    expect(body.customer_reference).toBe('E2E-REF-OF-THE-OTHER-USER');
+
+    // AND THE MONEY OF THE LOAD IS STILL THERE - the newer value is still the
+    // value of the load.
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('60000.00');
+  });
+
+  // THE FORM OF THE NEW LOAD BELONGS TO THE USER AS WELL - it is on the list
+  // of the loads and it is opened there.
+  test('a change of the user closes the form of the new load', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LIST OF THE LOADS - the form of the new load is open
+    await createLoadButton(page).click();
+
+    await expect(page.locator(FORM.loadCreate)).toBeVisible();
+
+    await listenForSessions(page);
+
+    // THE OTHER USER - the second tab of the same browser signs in as the
+    // other one and nobody logs out anywhere.
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+
+    // THIS TAB HEARS OF THE SESSION OF THE OTHER USER
+    await expect.poll(() => heardUsers(page), { timeout: 20_000 }).toContain(USER_ID_TWO);
+
+    // at the pace of a human
+    await page.waitForTimeout(2000);
+
+    // THE FORM OF THE NEW LOAD IS GONE - it belongs to the user that opened
+    // it and the user of this tab is another one now.
+    expect(await page.locator(FORM.loadCreate).count()).toBe(0);
+  });
+
+  // A TOKEN OF THE SAME USER KEEPS THE FORM.
+  //
+  //   The choice of this file: a session of ANOTHER user, a Log out and
+  //   PASSWORD_RECOVERY close the forms - a token that was REFRESHED of the
+  //   SAME user does not, and the form of that reader is his: it stays open.
+  //   A form that is closed for nothing is a form that costs the reader his
+  //   work.
+  test('a token of the SAME user keeps the form of the edit', async ({ context, page }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LOAD - THE DRAFT (E2E-MOCK-0003) with the value 50000.00
+    await openLoad(page, 'E2E-MOCK-0003');
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await expect(form).toBeVisible();
+    await expect(form.locator('input[name="load_value_zar"]')).toHaveValue('50000.00');
+
+    await listenForSessions(page);
+
+    // THE SAME USER - the session of the browser is written again in the
+    // other tab: it is another token of the same reader and nobody logs out
+    // anywhere.
+    await otherTabSignsIn(context, page, USER_ID, USER_EMAIL);
+
+    // THIS TAB HEARS OF THE SESSION
+    await expect.poll(() => heardUsers(page), { timeout: 20_000 }).toContain(USER_ID);
+
+    // at the pace of a human
+    await page.waitForTimeout(2000);
+
+    // THE FORM IS STILL OPEN - the form belongs to the user that opened it and
+    // that user is the same one.
+    await expect(form).toBeVisible();
+
+    // ONLY THE REFERENCE CHANGES
+    await form.locator('input[name="customer_reference"]').fill('E2E-REF-OF-THE-SAME-USER');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    // THE VALUE OF THE LOAD IS NOT IN THE BODY - the form was opened with the
+    // value 50000.00 and the reader changed only the reference.
+    expect(Object.keys(body)).not.toContain('load_value_zar');
+
+    expect(body.customer_reference).toBe('E2E-REF-OF-THE-SAME-USER');
+
+    // AND THE MONEY OF THE LOAD IS STILL THERE
+    const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+    expect(row?.load_value_zar).toBe('50000.00');
   });
 });
 

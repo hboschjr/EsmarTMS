@@ -61,7 +61,14 @@
 //                                               write was sent (D1, D2) and
 //                                               that no write went out under
 //                                               the session of ANOTHER user
-//                                               (N2b)
+//                                               (N2b) - and a call that
+//                                               carries the filter
+//                                               "status=eq.draft" writes the
+//                                               row ONLY when that row IS a
+//                                               draft: a write that matched
+//                                               no row answers 200 with an
+//                                               empty list and the body is
+//                                               NOT applied (S4)
 //
 // THE SWITCHES - a test may break the fake on purpose:
 //   profileStatus      the answer of the read of app_users (500 = broken)
@@ -1191,6 +1198,19 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     const row = rows.find((candidate) => candidate.id === id);
 
     if (!row) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    // THE FILTER OF THE STATUS - a write that may touch a DRAFT row only
+    // carries "status=eq.draft" in the address of the call, and the fake
+    // keeps that rule: the row is written ONLY when it IS a draft.  A write
+    // that matched no row answers 200 with an empty list and the body is NOT
+    // applied - the row of the fake stays as it is (S4).
+    const statusFilter = url.searchParams.get('status');
+
+    if (statusFilter === 'eq.draft' && row.status !== 'draft') {
       await json(route, 200, []);
 
       return;

@@ -71,7 +71,7 @@ import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import { canClose, routeFor, type Profile } from './roles';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
-import { renderLoadDetail, type ActionMessage, type LegValues, type LoadFieldsValues, type MilestoneValues, type PickLists } from './views/load-detail';
+import { renderLoadDetail, loadValueText, type ActionMessage, type LegValues, type LoadFieldsValues, type MilestoneValues, type PickLists } from './views/load-detail';
 import { renderLoads, type LoadValues } from './views/loads';
 import { renderLogin, clearPasswordField } from './views/login';
 import { renderNoAccess } from './views/no-access';
@@ -170,13 +170,50 @@ let customersOfTheForm: CustomerRow[] = [];
 let createDraft: LoadValues | null = null;
 
 /**
+ * The draft of the form of the edit of a load.
+ *
+ * IT BELONGS TO ONE LOAD
+ *   The values that were typed are the fields of the load that was open, and
+ *   of no other load: the screen gives the form of the load B only the draft
+ *   of the load B.
+ */
+interface EditDraft {
+  /** The id of the load the draft belongs to. */
+  loadId: string;
+  /** The values that were typed and were refused. */
+  values: LoadFieldsValues;
+}
+
+/**
  * The values that were typed in the form of the edit of a load.
  *
  * The same rule as the form of the new load: a refusal keeps the values that
  * were typed, and the draft is thrown away when the edit is saved and when
  * the reader cancels it.
+ *
+ * THE DRAFT BELONGS TO ONE LOAD AND ONE USER
+ *   The draft is the work of the reader: it belongs to the load that was open
+ *   and to the reader that was signed in.  The draft of a refused edit of the
+ *   load A may NOT be the draft of the edit of the load B - the fields of the
+ *   load A are not the fields of the load B - and it may not survive the Log
+ *   out into the sign in of the next reader.
  */
-let editDraft: LoadFieldsValues | null = null;
+let editDraft: EditDraft | null = null;
+
+/**
+ * The value of the load as the form of the edit was OPENED with.
+ *
+ * THE VALUE GOES OUT ONLY WHEN THE READER CHANGED IT
+ *   Two tabs of the same load are two screens of the same record: the tab A
+ *   saves a new value and the tab B - whose screen still shows the old one -
+ *   saves only the reference.  The value of the tab B may NOT go out with it:
+ *   it would revert the money of the tab A in silence, and nobody would see
+ *   it happen.
+ *
+ *   So the value that the form was opened with is kept here - it is the value
+ *   of the load as THIS tab has it and not a read of the server.
+ */
+let editOpenedValue = '';
 
 /** The transporters of the form of a new leg. */
 let transportersOfTheForm: TransporterRow[] = [];
@@ -682,9 +719,9 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     //   screen stays on the form of the new load and it does not open a load
     //   that has no value.
     //
-    //   WHY: a load with NO value is a dead draft - the database refuses it
-    //   ('GIT: missing load value') and it may not be given a truck.  The
-    //   value may be given LATER - the form of the edit of the load carries
+    //   WHY: a load with NO value may not be activated - the database refuses
+    //   it ('GIT: missing load value') and it may not be given a truck.  The
+    //   value may be given LATER - the form of the edit of a DRAFT carries
     //   the field of the value - but a value that was lost in silence is a
     //   value that is GONE.
     const parsedValue = parseLoadValue(values.loadValue);
@@ -880,8 +917,17 @@ function handleEdit(): void {
   editing = !editing;
   actionMessage = null;
 
-  // THE DRAFT OF THE FORM - it is thrown away with the form.
-  if (!editing) editDraft = null;
+  if (editing) {
+    // THE VALUE THAT THE FORM IS OPENED WITH - the value of the load as THIS
+    // tab has it.  The value goes out with the body ONLY when the reader
+    // changed it, so the value that he was shown is the value that the
+    // comparison is made against.
+    editOpenedValue = loadValueText(loadOfTheScreen?.load_value_zar);
+  } else {
+    // THE DRAFT OF THE FORM - it is thrown away with the form.
+    editDraft = null;
+    editOpenedValue = '';
+  }
 
   void render();
 }
@@ -893,18 +939,65 @@ function handleCancelEdit(): void {
   editing = false;
   editingMilestone = null;
   editDraft = null;
+  editOpenedValue = '';
   actionMessage = null;
 
   void render();
 }
 
 /**
- * Saves the fields of BE-1 of a load - AND the value of the load.
+ * Whether the value that was typed is a CHANGE of the value that the form was
+ * opened with.
  *
- * The body carries the seven columns of BE-1 and the value of the load, so
- * that the edit of another field may never lose the value: eight columns go
- * out together.  The text goes as it was typed: the database normalises it or
- * refuses it.
+ * THE RULE
+ *   The value of the load goes out with the body ONLY when the reader changed
+ *   it.  A blank and a blank are the same - a load that had no value and a
+ *   form that was left blank are NOT a change - and a blank where the load
+ *   had a value IS a change: the value goes as NULL.
+ *
+ *   The two texts are compared as TEXTS: no amount is read as a number of
+ *   JavaScript here and nothing is rounded.
+ *
+ * @param typed  the text that was typed
+ * @param opened the text that the form was opened with
+ * @returns true when the value changed
+ */
+function loadValueChanged(typed: string, opened: string): boolean {
+  const after = typed.trim();
+  const before = opened.trim();
+
+  if (after === '' && before === '') return false;
+
+  return after !== before;
+}
+
+/**
+ * Saves the fields of BE-1 of a load - AND the value of the load, when the
+ * reader changed it.
+ *
+ * The body carries the seven columns of BE-1 - and the value of the load ONLY
+ * when the reader changed it: an edit of another field may never revert a
+ * value that was saved in the meantime by another tab (see the rule of the
+ * value below).
+ *
+ * THE VALUE OF THE LOAD
+ *   A blank goes as NULL and a plain decimal goes as the STRING that was
+ *   typed.  A text that is NOT a plain decimal is refused HERE, in front of
+ *   the reader: NOTHING is written, the screen stays on the load and the form
+ *   stays open with the values that were typed.
+ *
+ *   The form of a load that is not a DRAFT carries NO field of the value -
+ *   the value of such a load may not change - and then there is nothing to
+ *   parse and nothing to send.
+ *
+ * WHY THE VALUE GOES OUT ONLY WHEN IT CHANGED
+ *   Two tabs of the same load are two screens of the same record: the tab A
+ *   saves a new value and the tab B - whose screen still shows the old one -
+ *   saves only the reference.  The value of the tab B may NOT go out with it:
+ *   it would revert the money of the tab A in silence, and nobody would see
+ *   it happen.  So the value is compared with the value that the form was
+ *   OPENED with - the value of the load as this tab has it - and it goes out
+ *   only when the two are not the same.
  *
  * THE VALUES THAT WERE TYPED ARE KEPT
  *   A refusal may never throw the work of the reader away (Dennis S9): the
@@ -921,10 +1014,6 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
   button.disabled = true;
   actionMessage = null;
 
-  // THE DRAFT OF THE FORM - it is kept until the edit is saved or the reader
-  // cancels it.
-  editDraft = values;
-
   try {
     const load = loadOfTheScreen;
 
@@ -936,19 +1025,38 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
       return;
     }
 
+    // THE DRAFT OF THE FORM - it is kept until the edit is saved or the reader
+    // cancels it, and it belongs to the load that is on the screen.
+    editDraft = { loadId: load.id, values };
+
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts,
     // the same rule as the create.  A text that is NOT a plain decimal is
     // refused HERE, in front of the reader: NOTHING is written, the screen
     // stays on the load and the form stays open with the values that were
     // typed.
-    const parsedValue = parseLoadValue(values.loadValue);
+    //
+    //   A form without the field of the value - the form of a load that is
+    //   not a DRAFT - carries no value at all: there is nothing to parse and
+    //   nothing to send.
+    let loadValue: string | undefined;
 
-    if (parsedValue.kind === 'invalid') {
-      actionMessage = { scope: 'load-edit', text: LOAD_VALUE_REFUSAL };
+    if (values.loadValue !== undefined) {
+      const parsedValue = parseLoadValue(values.loadValue);
 
-      await render();
+      if (parsedValue.kind === 'invalid') {
+        actionMessage = { scope: 'load-edit', text: LOAD_VALUE_REFUSAL };
 
-      return;
+        await render();
+
+        return;
+      }
+
+      // ONLY A CHANGE GOES OUT - a blank where the load had a value is a
+      // change and it goes as NULL, and a blank where the load had no value
+      // is not a change and nothing goes out at all.
+      if (loadValueChanged(values.loadValue, editOpenedValue)) {
+        loadValue = values.loadValue;
+      }
     }
 
     const payload = loadFieldsPayload({
@@ -959,7 +1067,7 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
       controller: values.controller,
       loadconSentToTransporterAt: values.loadconSentToTransporterAt,
       loadconSentToCustomerAt: values.loadconSentToCustomerAt,
-      loadValue: values.loadValue,
+      loadValue,
       originalLoadconSentToTransporterAt: load.loadcon_sent_to_transporter_at ?? null,
       originalLoadconSentToCustomerAt: load.loadcon_sent_to_customer_at ?? null,
     });
@@ -980,6 +1088,7 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
     editDraft = null;
+    editOpenedValue = '';
 
     await render();
   } finally {
@@ -1405,7 +1514,10 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
       role: profile?.role ?? null,
       mayClose: canClose(profile?.role),
       editing,
-      editDraft,
+      // THE DRAFT OF THIS LOAD - the draft of the load A is not the draft of
+      // the load B, and the form of the load B is painted with the fields of
+      // the load B.
+      editDraft: editDraft && editDraft.loadId === load.id ? editDraft.values : null,
       addingLeg,
       addingMilestoneFor,
       editingMilestone,
@@ -1606,6 +1718,15 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // The pop-ups of the closing die with the session: their YES may not
     // write under the next session and they may not block the sign in.
     closeOpenConfirms();
+
+    // THE DRAFTS OF THE FORMS DIE WITH THE SESSION - the values that were
+    // typed are the work of a reader that is not there any more, and they may
+    // not be the beginning of the form of the next one.  A leftover draft of
+    // the load A or of the reader that has gone may NOT be written under the
+    // next session.
+    createDraft = null;
+    editDraft = null;
+    editOpenedValue = '';
   }
 
   authUserId = nextUserId;
@@ -1667,8 +1788,17 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 onRouteChange(() => {
   // THE FORMS OF UI-2A BELONG TO THE PAGE - a page that is left has no form
   // any more, and nothing is written by leaving it.
+  //
+  //   The drafts go with them: the values that were typed in the form of the
+  //   page that was left are NOT the values of the form of the page that
+  //   comes.  A refusal keeps the values that were typed on the form that was
+  //   refused - and this is a ROUTE that changed, so the form of that page
+  //   is gone and its draft goes with it.
   creating = false;
   editing = false;
+  createDraft = null;
+  editDraft = null;
+  editOpenedValue = '';
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;

@@ -27,9 +27,9 @@
 //     a blank: the screen says so in front of the reader and writes NOTHING.
 //
 //   WHY THE THIRD ANSWER MATTERS
-//   A load with NO value is a DEAD DRAFT: the database refuses it ('GIT:
+//   A load with NO value may not be activated: the database refuses it ('GIT:
 //   missing load value') and it may not be given a truck.  The value may be
-//   given LATER - the form of the edit of a load carries the field of the
+//   given LATER - the form of the edit of a DRAFT carries the field of the
 //   value - but a value that was lost in silence is a value that is GONE: a
 //   value that is refused in front of the reader is a value that the reader
 //   may type again.

@@ -476,7 +476,7 @@ export function legEditPayload(values: {
 
 /**
  * The body of the UPDATE of the fields of BE-1 of a load - AND of the value of
- * the load.
+ * the load, when the reader changed it.
  *
  * THE VALUE MAY BE GIVEN LATER
  *   A load may be given its value after it was made, so the body of the edit
@@ -487,8 +487,12 @@ export function legEditPayload(values: {
  *   front of the reader (see handleSaveFields in src/main.ts), so the value of
  *   a load is NEVER lost in silence.
  *
- *   The value goes with the fields so that the edit of ANOTHER field may never
- *   lose the value of the load: the eight columns go out together.
+ * THE VALUE GOES OUT ONLY WHEN IT CHANGED
+ *   The decision belongs to the SCREEN and not only to this helper: the value
+ *   is in the body ONLY when the reader changed it (see handleSaveFields in
+ *   src/main.ts).  An edit of ANOTHER field may therefore never revert a
+ *   value that was saved in the meantime by another tab - the value of that
+ *   tab stays out of the body and the money of the load stays as it is.
  *
  * A BODY WITHOUT A VALUE
  *   A body that carries no value at all is the body of the fields of BE-1 and
@@ -518,8 +522,9 @@ export function loadFieldsPayload(values: {
     controller: values.controller,
   };
 
-  // THE VALUE OF THE LOAD - it goes with the fields of BE-1, so that the edit
-  // of another field may never lose the value of the load.
+  // THE VALUE OF THE LOAD - it goes with the fields of BE-1 ONLY when the
+  // reader changed it: the screen sends it only then, and a body without it
+  // may never revert the value that another tab saved in the meantime.
   if (values.loadValue !== undefined) {
     const parsedValue = parseLoadValue(values.loadValue);
 

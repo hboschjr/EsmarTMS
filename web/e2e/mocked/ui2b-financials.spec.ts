@@ -638,28 +638,30 @@ test.describe('the money of a leg', () => {
     // THE ROW IS THERE - IT IS THE ROW OF THE READER ITSELF
     await expect(moneySection(page, 3)).toContainText(LOCKED);
 
+    // THE ATTEMPT REACHES THE GUARD OF THE DATABASE
+    //   The interface does NOT hide the control and it does not decide the
+    //   question by itself: the attempt of operations goes to the database and
+    //   private.leg_financials_guard() refuses it.  A hiding of the control
+    //   would be a guard of the BROWSER, and the guard of the data is the
+    //   database - so the request goes out and the refusal comes back in the
+    //   words of the database.
     const edit = moneySection(page, 3).getByRole('button', { name: /^edit$/i });
 
-    if ((await edit.count()) > 0) {
-      // THE INTERFACE OFFERS THE CHANGE - THE GUARD OF THE DATABASE REFUSES IT
-      await edit.click();
+    await expect(edit).toHaveCount(1);
 
-      const form = moneyForm(page, 3, 'edit');
+    await edit.click();
 
-      await form.locator('input[name="transporter_cost"]').fill('26000.00');
+    const form = moneyForm(page, 3, 'edit');
 
-      await form.getByRole('button', { name: /^save$/i }).click();
+    await form.locator('input[name="transporter_cost"]').fill('26000.00');
 
-      await expectRefusal(page, LOCKED_REFUSAL);
+    await form.getByRole('button', { name: /^save$/i }).click();
 
-      expect(patchCallsOf(state, 'leg_financials')).toHaveLength(1);
-      expect(financialOf(state, LEG_MONEY_LOCKED)?.transporter_cost).toBe('25000.00');
-    } else {
-      // OR THE INTERFACE HIDES THE CONTROL - THEN THE ROW IS READ ONLY FOR
-      // OPERATIONS AND THE SERVER IS NEVER ASKED
-      await expect(edit).toHaveCount(0);
-      expect(patchCallsOf(state, 'leg_financials')).toHaveLength(0);
-    }
+    await expectRefusal(page, LOCKED_REFUSAL);
+
+    // THE REQUEST WENT OUT AND THE ROW DID NOT MOVE
+    expect(patchCallsOf(state, 'leg_financials')).toHaveLength(1);
+    expect(financialOf(state, LEG_MONEY_LOCKED)?.transporter_cost).toBe('25000.00');
   });
 
   test('a write that changed NO row says exactly "No change was saved."', async ({

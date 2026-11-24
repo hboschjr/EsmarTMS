@@ -36,6 +36,29 @@ const CLOSING_ROLES = ['operations', 'management'];
 const WRITE_ROLES = ['operations', 'management'];
 
 /**
+ * The roles that SEE the money of the legs - finance and management read every
+ * row and operations reads the rows that it entered itself.  The RLS of the
+ * database is the real guard; these predicates only decide what the interface
+ * asks for and what it shows.
+ */
+const FINANCIAL_SEEN_ROLES = ['finance', 'management', 'operations'];
+
+/**
+ * The roles that WRITE the money of the legs - finance, management and
+ * operations.  What a write may change is the work of the database: operations
+ * writes only its own rows and a row that finance has locked is refused by the
+ * guard of the database, in front of the reader and in the words of the
+ * database.
+ */
+const FINANCIAL_WRITE_ROLES = ['finance', 'management', 'operations'];
+
+/**
+ * The roles that LOCK the money of the legs - finance and management only.
+ * The lock belongs to the office that owns the money.
+ */
+const FINANCIAL_LOCK_ROLES = ['finance', 'management'];
+
+/**
  * The role of a row, in lower case.
  *
  * @param role the role
@@ -200,4 +223,55 @@ export function canWriteMilestone(
   legStatus: string | null | undefined,
 ): boolean {
   return canEditLeg(role, loadStatus, legStatus);
+}
+
+/**
+ * Whether the role of the caller SEES the money of the legs.
+ *
+ * THE MATRIX OF THE READ
+ *   finance and management read EVERY row of the money and operations reads
+ *   the rows that it entered itself.  Administration reads NOTHING - and the
+ *   interface asks for NOTHING, so that the browser of an administrator never
+ *   carries a penny of Esmar that it may not read.
+ *
+ * @param role the role
+ * @returns true when the role sees the money
+ */
+export function canSeeFinancials(role: string | null | undefined): boolean {
+  return FINANCIAL_SEEN_ROLES.includes(normalise(role));
+}
+
+/**
+ * Whether the role of the caller WRITES the money of the legs.
+ *
+ * THE MATRIX OF THE WRITE
+ *   finance, management and operations write the money.  WHO may change WHAT
+ *   is the work of the database: operations changes its own rows and a row
+ *   that finance has locked is refused by private.leg_financials_guard().
+ *
+ *   The interface does not hide the button of a locked row from finance and
+ *   from management - a lock is not a read-only row for the office that owns
+ *   it - and it does not hide it from operations either: the attempt of
+ *   operations reaches the guard of the database and the refusal of the
+ *   database reaches the reader in the words of the database.
+ *
+ * @param role the role
+ * @returns true when the role writes the money
+ */
+export function canWriteFinancials(role: string | null | undefined): boolean {
+  return FINANCIAL_WRITE_ROLES.includes(normalise(role));
+}
+
+/**
+ * Whether the role of the caller LOCKS the money of the legs.
+ *
+ * THE LOCK BELONGS TO THE OFFICE OF THE MONEY
+ *   finance and management lock and unlock.  Operations never does - and the
+ *   interface shows it no button of the lock at all.
+ *
+ * @param role the role
+ * @returns true when the role locks the money
+ */
+export function canLockFinancials(role: string | null | undefined): boolean {
+  return FINANCIAL_LOCK_ROLES.includes(normalise(role));
 }

@@ -1712,6 +1712,13 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   // tick of the clock may be clicked in the meantime.
   const nextUserId = nextSession?.user.id ?? null;
 
+  // A CHANGE OF THE USER IS A CHANGE OF THE READER - the branch below runs on
+  // a Log out, on a reset of the password and on a session of ANOTHER user.
+  //   A token that was REFRESHED of the SAME user is NOT a change of the
+  //   user: the form of that reader is his and it stays open - a form that is
+  //   closed for nothing is a form that costs the reader his work - and the
+  //   value that the form was opened with stays as it was, so a save that
+  //   changed only the reference still sends no value at all.
   if (event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' || nextUserId !== authUserId) {
     authGeneration += 1;
 
@@ -1727,6 +1734,20 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     createDraft = null;
     editDraft = null;
     editOpenedValue = '';
+
+    // THE FORMS THEMSELVES DIE WITH THE SESSION - a form belongs to the
+    // reader that opened it, and the reader of this tab is another one now.
+    //
+    //   The form of the edit that is left open is worse than a form on the
+    //   screen: it is built with the value that the load had WHEN THE FORM
+    //   WAS OPENED, and a save that changed only the reference would carry
+    //   that value and REVERT a newer value in silence.  The next reader
+    //   opens the form again and it is opened with the value that HE has.
+    creating = false;
+    editing = false;
+    addingLeg = false;
+    addingMilestoneFor = null;
+    editingMilestone = null;
   }
 
   authUserId = nextUserId;

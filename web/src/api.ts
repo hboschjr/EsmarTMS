@@ -25,9 +25,11 @@
 //   refuses it in front of the reader and NOTHING is written - the rule is in
 //   src/decimal.ts.
 //
-//   The value may be given LATER: the form of the edit of a load carries the
-//   field of the value and the body of that edit carries the value WITH the
-//   fields of BE-1, so that the edit of another field may never lose it.
+//   The value may be given LATER: the form of the edit of a DRAFT carries the
+//   field of the value and the body of that edit carries the value ONLY when
+//   the reader changed it, so the edit of another field may never revert a
+//   newer value.  A write that carries the value matches the DRAFT rows
+//   only - the value of a load that is not a draft any more may not change.
 // ---------------------------------------------------------------------------
 
 import { supabase } from './supabase';
@@ -872,14 +874,35 @@ export async function activateLoad(loadId: string): Promise<WriteResult> {
 /**
  * The UPDATE of the fields of BE-1 of a load - and of the value of the load.
  *
+ * THE VALUE OF A DRAFT ONLY
+ *   A body that carries the value of the load matches the DRAFT rows only:
+ *   the value of a load may be changed while the load is a draft and never
+ *   after that.  A load that was activated in another session is not the
+ *   draft of this session any more, and the write that carries the value
+ *   changes NO row - the interface says then exactly "No change was saved."
+ *   and the money of the load stays as it is.
+ *
+ *   A body without the value - the body of the fields of BE-1 and of nothing
+ *   else - matches the id of the load alone: the edit of another field of a
+ *   load that is open still works.
+ *
  * @param loadId  the id of the load
  * @param payload the body
  * @returns the answer of the write
  */
 export async function updateLoadFields(loadId: string, payload: Row): Promise<WriteResult> {
-  return write(() =>
-    supabase.from('loads').update(payload).eq('id', loadId).select('id, loadcon, status').maybeSingle(),
-  );
+  // THE VALUE GOES OUT - the body carries the key of the value, and then the
+  // write may touch a DRAFT row only.  A clear of the value is a null and not
+  // an absence, so the KEY is what counts and not the value of the key.
+  const carriesValue = Object.prototype.hasOwnProperty.call(payload, 'load_value_zar');
+
+  return write(() => {
+    const query = supabase.from('loads').update(payload).eq('id', loadId);
+
+    return (carriesValue ? query.eq('status', 'draft') : query)
+      .select('id, loadcon, status')
+      .maybeSingle();
+  });
 }
 
 /**

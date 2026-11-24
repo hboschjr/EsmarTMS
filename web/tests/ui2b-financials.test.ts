@@ -212,6 +212,71 @@ describe('the currencies of the money', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// THE DAY OF THE RATE - UI-2B.
+//
+//   The day of the rate is a DAY and not a text: the column of the database
+//   carries a date and the browser may not send it a word.  A day that is not
+//   a day - "31/12/2030", "2030/01/01", "2030-13-01", "not a day" - is
+//   REFUSED by the helpers of the money, in front of the reader, and NOTHING
+//   goes out: the money of a leg is never written with a day that the
+//   database did not ask for.
+//
+//   The blank of the day is NOT a bad day: a money of ZAR only may leave the
+//   rate, the day and the source out of the body.
+// ---------------------------------------------------------------------------
+
+describe('the day of the rate', () => {
+  it('refuses a day that is not a day - the INSERT of a row of money writes NOTHING', () => {
+    for (const day of ['31/12/2030', '2030/01/01', '2030-13-01', 'not a day', 'the first of January']) {
+      expect(() =>
+        insertBody({
+          legId: LEG_ID,
+          customerRateShare: '20000.00',
+          customerCurrency: 'USD',
+          transporterCost: '15000.00',
+          costCurrency: 'ZAR',
+          usdZarRate: '18.25',
+          rateDate: day,
+        }),
+      ).toThrow(/date|day/i);
+    }
+  });
+
+  it('refuses a day that is not a day - the UPDATE of a row of money writes NOTHING', () => {
+    for (const day of ['31/12/2030', '2030/01/01', '2030-13-01', 'not a day', 'the first of January']) {
+      expect(() => updateBody({ rateDate: day })).toThrow(/date|day/i);
+    }
+  });
+
+  it('takes a day that is a day', () => {
+    const body = insertBody({
+      legId: LEG_ID,
+      customerRateShare: '20000.00',
+      customerCurrency: 'USD',
+      transporterCost: '15000.00',
+      costCurrency: 'ZAR',
+      usdZarRate: '18.25',
+      rateDate: '2030-01-01',
+    });
+
+    expect(body.rate_date).toBe('2030-01-01');
+  });
+
+  it('leaves the day out when it is blank - a money of ZAR only needs no day', () => {
+    const body = insertBody({
+      legId: LEG_ID,
+      customerRateShare: '20000.00',
+      customerCurrency: 'ZAR',
+      transporterCost: '15000.00',
+      costCurrency: 'ZAR',
+      rateDate: '',
+    });
+
+    expect(Object.keys(body)).not.toContain('rate_date');
+  });
+});
+
 describe('the body of the INSERT of a row of money', () => {
   it('carries the leg and the fields of the business and nothing else', () => {
     const body = insertBody({

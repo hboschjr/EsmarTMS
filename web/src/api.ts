@@ -1166,21 +1166,36 @@ function isCalendarDay(text: string): boolean {
 }
 
 /**
+ * The refusal of a day of the rate that is not a day of the calendar.
+ *
+ * The words are the words of the calendar and they are the SAME words for the
+ * day that is not a day and for the day that the control of the browser has
+ * as the bad input.
+ */
+export const RATE_DATE_REFUSAL = 'Rate date: a day of the calendar, e.g. 2030-01-01.';
+
+/**
  * The day of the rate - a DAY of the calendar and not a text.
  *
+ * THE DAY THAT GOES OUT IS THE DAY THAT WAS VALIDATED
+ *   The day is validated as the TRIMMED text and the trimmed text is what
+ *   goes out: a day that carries the spaces around it is the same day of the
+ *   calendar, and the write may not carry the spaces of the screen.
+ *
  * @param value the text that was typed
- * @returns the text that was typed
+ * @returns the text of the day, without the spaces around it
  * @throws when the text is not a day of the calendar
  */
 function financialDay(value: string | null | undefined): string {
   const text = textOfValue(value);
 
   if (!isCalendarDay(text)) {
-    throw new Error('Rate date: a day of the calendar, e.g. 2030-01-01.');
+    throw new Error(RATE_DATE_REFUSAL);
   }
 
-  // THE STRING THAT WAS TYPED - and never a day of a number of JavaScript.
-  return value as string;
+  // THE STRING OF THE DAY THAT WAS VALIDATED - and never a day of a number
+  // of JavaScript.
+  return text;
 }
 
 /**

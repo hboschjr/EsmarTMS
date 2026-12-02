@@ -63,9 +63,10 @@
 #                          new rule of the no-negatives;
 #   * tms_upgrade_abort  - the EXPECTED ABORT (M-U3 to M-U8): the state of the
 #                          world BEFORE the clean-up, with the legacy override
-#                          of the case; it is built once and it is REUSED by
-#                          the six cases (every case rolls the failed
-#                          migration back);
+#                          of the case; EVERY case builds it AGAIN - the case
+#                          runs in a subshell and the flag of the database that
+#                          was built does not leave it - so every case starts
+#                          from the same state of the world;
 #   * tms_upgrade_fresh  - the FRESH INSTALL (BE1-U4): the same stubs and the
 #                          same migrations as the clean upgrade and no legacy
 #                          row at all.
@@ -1996,7 +1997,7 @@ else
 fi
 
 # 49 - the check of the snapshot is NOT VALID: the legacy leg with the
-# negative cover breaks it and the migration may NOT change a row
+# negative cover breaks it and the check stays NOT VALID
 c1_neg_validated="$(query "select convalidated from pg_constraint
                              where conrelid = 'public.legs'::regclass
                                and conname = 'legs_git_snapshot_cover_limit_zar_check';")"
@@ -2256,7 +2257,9 @@ fi
 #   case.  The harness builds it, runs the migration of the clean-up on it
 #   and reports what happened.
 #
-#   IT IS NOT IMPLEMENTED YET: every abort case is red until it is.
+#   THE HARNESS IS BUILT AND THE SIX CASES ARE GREEN: the harness of the
+#   abort cases is below and every case of M-U3 to M-U8 runs on a database
+#   of its own.
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -2264,9 +2267,15 @@ fi
 #
 #   The abort cases need a database of their own: the state of the world
 #   BEFORE the migration of the clean-up, with a legacy override that carries
-#   the amount of the case.  The database is built ONCE and it is reused by
-#   the six cases - the migration of a case rolls back, so the database is
-#   the same before every case.
+#   the amount of the case.
+#
+#   EVERY CASE GETS A FRESH ABORT DATABASE
+#     The case runs in a command substitution - a SUBSHELL - and the flag of
+#     the database that was built does not leave that subshell.  So every one
+#     of the six cases builds the database of the abort cases AGAIN and every
+#     one of them starts from the same state of the world.  The database is
+#     dropped and built again by the case, and it is dropped at the end of
+#     the script.
 #
 #   THE CASE PROVES FOUR FACTS
 #     * the migration EXITS NONZERO;
@@ -2424,6 +2433,13 @@ alter table public.git_overrides enable trigger git_overrides_trg_granted;
 # abort_case <column> <amount> <constraint> - the verdict of one abort case:
 # 'ok' when the migration aborted the way it has to, the reason of the
 # failure otherwise.
+#
+# EVERY CASE BUILDS THE DATABASE OF THE ABORT CASES AGAIN
+#   The case is called in a command substitution - a SUBSHELL - and the flag
+#   of the database that was built does not leave that subshell.  The flag is
+#   therefore never '1' here and the database of the case is built again by
+#   every one of the six cases.  That is what the case needs: every case
+#   starts from the same state of the world.
 abort_case() {
   local column="$1" amount="$2" constraint="$3"
   local out status error_text

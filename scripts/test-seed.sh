@@ -27,6 +27,14 @@
 #    10. applies web/e2e/seed.sql a SECOND time and checks that NOTHING
 #        doubled
 #
+#   SCENARIO 3 - the fixtures that AGE
+#    11. drops and creates the database again, stubs and migrations again
+#    12. applies web/e2e/seed.sql and then AGES the fixtures of the two GIT
+#        scenarios the way the server leaves them when the days pass
+#    13. applies web/e2e/seed.sql a SECOND time and checks that the dates of
+#        the scenarios hold relative to TODAY, that the refusals of the GIT
+#        are the ones that the scenarios promise and that no row went away
+#
 # WHY THE SECOND SCENARIO
 #   The seed of the browser tests runs on the build database, and that
 #   database already holds the rows of the OLD seed: the old seed was not
@@ -73,7 +81,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=29
+planned=40
 passed=0
 failed=0
 number=0
@@ -104,6 +112,28 @@ check_number() {
 # the number of the rows of a query
 count_of() {
   "${PSQL[@]}" -At -d "$PGDATABASE" -c "$1" | tr -d '[:space:]'
+}
+
+# the truth of a question about the database - 't' or 'f'
+is_of() {
+  count_of "select case when ($1) then 't' else 'f' end"
+}
+
+# the refusal of an activation - the message that the database gives
+#
+# The activation of a load that the database refuses changes NOTHING: the
+# statement is rolled back and the load stays a draft.  The message of the
+# refusal is the first line of the error of PostgreSQL, without its
+# 'ERROR:  ' prefix.
+refusal_of() {
+  local notes="$1"
+  local err
+  err="$(mktemp)"
+  "${PSQL[@]}" -d "$PGDATABASE" \
+    -c "update public.loads set status = 'active' where notes = '$notes'" \
+    >/dev/null 2>"$err"
+  head -1 "$err" | sed 's/^ERROR:  //'
+  rm -f "$err"
 }
 
 # build_database - a fresh database with the stubs and with the migrations
@@ -335,6 +365,191 @@ check_number "the second apply did not double the trucks" "4" \
 
 check_number "the second apply did not double the customer" "1" \
   "$(count_of "select count(*) from public.customers where name = 'E2E Test Customer'")"
+
+# ===========================================================================
+# SCENARIO 3 - the fixtures that AGE
+#
+# THE PROBLEM
+#   The seed created the truck E2E-SOON-01 ONCE, with the expiry
+#   current_date + 5, and the top-up only REUSED it by its registration
+#   afterwards.  Five days later the expiry of the truck is in the past and
+#   the scenario 'E2E ui2a git-delivery' refuses the activation with
+#   'GIT: policy expired' - and the browser test that waits for
+#   'GIT: expires before delivery' fails.  The same bomb waits on the truck
+#   E2E-EXPIRED-01 and on the day of its leg.
+#
+# WHAT THE SEED HAS TO DO
+#   The dates of the scenarios of the GIT hold relative to TODAY: the seed
+#   refreshes them on every top-up.  The seed never deletes a row and it
+#   never touches a row that is not its own.
+#
+# HOW THE FIXTURES ARE AGED
+#   The way the server leaves them when the days pass: the expiry of the
+#   truck is in the past and the day of the leg is near.  The trucks are
+#   taken off their legs for the aging, because the guard of the vehicle
+#   refuses a policy that is written as EXPIRED while a leg is still on the
+#   truck ('GIT: policy expired'), and they are put back under a grant of
+#   the seed - the guard of the leg refuses the truck of an expired policy
+#   without a grant.
+# ===========================================================================
+
+build_database
+
+echo
+echo "-- applying web/e2e/seed.sql (the first time)"
+apply_seed "the first apply on a fresh database"
+
+echo
+echo "-- ageing the fixtures of the GIT scenarios (the way the days pass)"
+
+"${PSQL[@]}" -d "$PGDATABASE" <<'AGE_THE_FIXTURES'
+begin;
+
+-- THE TRUCKS OFF THEIR LEGS: the guard of the vehicle refuses a policy that
+-- is written as expired while a leg is still on the truck
+update public.legs
+   set vehicle_id = null
+ where load_id in (select id
+                     from public.loads
+                    where notes in ('E2E ui2a git-delivery', 'E2E ui2a git-expired')
+                      and status = 'draft')
+   and vehicle_id is not null;
+
+-- THE EXPIRY OF E2E-SOON-01 IS IN THE PAST: the server wrote it five days
+-- ago and never wrote it again
+update public.transporter_vehicles
+   set git_expiry = current_date - 4
+ where registration = 'E2E-SOON-01';
+
+-- THE DAYS OF THE LEGS ARE NEAR
+update public.legs g
+   set delivery_date = current_date + 1
+  from public.loads l
+ where l.id = g.load_id
+   and l.notes = 'E2E ui2a git-delivery';
+
+update public.legs g
+   set delivery_date = current_date - 1
+  from public.loads l
+ where l.id = g.load_id
+   and l.notes = 'E2E ui2a git-expired';
+
+-- THE TRUCKS BACK ON THEIR LEGS, under a grant of the seed
+do $$
+declare
+  v_load  uuid;
+  v_leg   uuid;
+  v_truck uuid;
+  v_grant uuid;
+begin
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a git-delivery'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  select g.id into v_leg
+    from public.legs g
+   where g.load_id = v_load
+   order by g.seq
+   limit 1;
+
+  select v.id into v_truck
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-SOON-01';
+
+  insert into public.git_overrides (leg_id, reason, granted_vehicle_id)
+  values (v_leg, 'E2E seed: a synthetic management grant for the browser tests',
+          v_truck)
+  returning id into v_grant;
+
+  update public.legs set vehicle_id = v_truck where id = v_leg;
+
+  delete from public.git_overrides where id = v_grant;
+
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui2a git-expired'
+     and l.status = 'draft'
+   order by l.created_at desc
+   limit 1;
+
+  select g.id into v_leg
+    from public.legs g
+   where g.load_id = v_load
+   order by g.seq
+   limit 1;
+
+  select v.id into v_truck
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-EXPIRED-01';
+
+  insert into public.git_overrides (leg_id, reason, granted_vehicle_id)
+  values (v_leg, 'E2E seed: a synthetic management grant for the browser tests',
+          v_truck)
+  returning id into v_grant;
+
+  update public.legs set vehicle_id = v_truck where id = v_leg;
+
+  delete from public.git_overrides where id = v_grant;
+end
+$$;
+
+commit;
+AGE_THE_FIXTURES
+
+# the number of the rows before the second apply: the seed may ADD rows and
+# it may never take one away
+loads_before="$(count_of "select count(*) from public.loads")"
+legs_before="$(count_of "select count(*) from public.legs")"
+vehicles_before="$(count_of "select count(*) from public.transporter_vehicles")"
+milestones_before="$(count_of "select count(*) from public.leg_milestones")"
+
+echo
+echo "-- applying web/e2e/seed.sql (the second time - the seed must top up and REFRESH the dates)"
+seed_status=0
+apply_seed "the second apply after the days have passed" || seed_status=$?
+
+echo
+echo "-- the checks after the second apply"
+
+check_number "the seed applies again after the days have passed" "0" \
+  "$seed_status"
+
+check_number "the expiry of E2E-SOON-01 is not in the past" "t" \
+  "$(is_of "exists (select 1 from public.transporter_vehicles v where v.registration = 'E2E-SOON-01' and v.git_expiry >= current_date)")"
+
+check_number "the expiry of E2E-SOON-01 is before the day of the leg of 'E2E ui2a git-delivery'" "t" \
+  "$(is_of "exists (select 1 from public.transporter_vehicles v join public.legs g on g.vehicle_id = v.id join public.loads l on l.id = g.load_id where v.registration = 'E2E-SOON-01' and l.notes = 'E2E ui2a git-delivery' and v.git_expiry < g.delivery_date)")"
+
+check_number "the expiry of E2E-EXPIRED-01 is in the past" "t" \
+  "$(is_of "exists (select 1 from public.transporter_vehicles v where v.registration = 'E2E-EXPIRED-01' and v.git_expiry < current_date)")"
+
+check_number "the day of the leg of 'E2E ui2a git-expired' is in the future" "t" \
+  "$(is_of "exists (select 1 from public.legs g join public.loads l on l.id = g.load_id where l.notes = 'E2E ui2a git-expired' and g.delivery_date > current_date)")"
+
+check_number "the seed did not take a load away" "1" \
+  "$(count_of "select case when (select count(*) from public.loads) >= $loads_before then 1 else 0 end")"
+
+check_number "the seed did not take a leg away" "1" \
+  "$(count_of "select case when (select count(*) from public.legs) >= $legs_before then 1 else 0 end")"
+
+check_number "the seed did not take a truck away" "1" \
+  "$(count_of "select case when (select count(*) from public.transporter_vehicles) >= $vehicles_before then 1 else 0 end")"
+
+check_number "the seed did not take a milestone away" "1" \
+  "$(count_of "select case when (select count(*) from public.leg_milestones) >= $milestones_before then 1 else 0 end")"
+
+# THE REFUSALS OF THE SCENARIOS: the promise of the browser tests
+#   web/e2e/ui2a.spec.ts waits for these two messages, unchanged
+check_number "the activation of 'E2E ui2a git-delivery' is refused with 'GIT: expires before delivery'" \
+  "GIT: expires before delivery" \
+  "$(refusal_of 'E2E ui2a git-delivery')"
+
+check_number "the activation of 'E2E ui2a git-expired' is refused with 'GIT: policy expired'" \
+  "GIT: policy expired" \
+  "$(refusal_of 'E2E ui2a git-expired')"
 
 # --- 6. the database goes away ----------------------------------------------
 echo

@@ -275,6 +275,111 @@ describe('the day of the rate', () => {
 
     expect(Object.keys(body)).not.toContain('rate_date');
   });
+
+  // ---------------------------------------------------------------------------
+  // THE BOUNDARIES OF THE CALENDAR (B3)
+  //
+  //   The day of the rate is a day of the CALENDAR and not a text: the day of
+  //   a month that has no thirtieth, the day zero of a month and the month
+  //   thirteen are refused - and the twenty-ninth of February is a day only
+  //   in a LEAP year (the year of the calendar, never the year of JavaScript).
+  //
+  //   The cases are TABLE driven: every case is one line of the table and the
+  //   INSERT and the UPDATE are checked with the same table.
+  // ---------------------------------------------------------------------------
+  const NOT_A_DAY = [
+    '2030-02-29', // 2030 is NOT a leap year
+    '1900-02-29', // 1900 is NOT a leap year (the century is not a leap year)
+    '2030-04-31', // April has thirty days
+    '2030-01-00', // the day zero does not exist
+    '2030-13-01', // the month thirteen does not exist
+  ];
+
+  const A_DAY = [
+    '2028-02-29', // 2028 IS a leap year
+    '2000-02-29', // 2000 IS a leap year (the century is a leap year)
+    '2030-01-31', // January has thirty-one days
+    '2030-02-28', // February has twenty-eight days
+    '2030-04-30', // April has thirty days
+    '2030-12-31', // December has thirty-one days
+  ];
+
+  it('refuses every day that is not a day of the calendar - the INSERT writes NOTHING', () => {
+    for (const day of NOT_A_DAY) {
+      expect(() =>
+        insertBody({
+          legId: LEG_ID,
+          customerRateShare: '20000.00',
+          customerCurrency: 'USD',
+          transporterCost: '15000.00',
+          costCurrency: 'ZAR',
+          usdZarRate: '18.25',
+          rateDate: day,
+        }),
+        `the INSERT has to refuse the day ${day}`,
+      ).toThrow(/date|day/i);
+    }
+  });
+
+  it('refuses every day that is not a day of the calendar - the UPDATE writes NOTHING', () => {
+    for (const day of NOT_A_DAY) {
+      expect(
+        () => updateBody({ rateDate: day }),
+        `the UPDATE has to refuse the day ${day}`,
+      ).toThrow(/date|day/i);
+    }
+  });
+
+  it('takes every day that is a day of the calendar - the INSERT carries it', () => {
+    for (const day of A_DAY) {
+      const body = insertBody({
+        legId: LEG_ID,
+        customerRateShare: '20000.00',
+        customerCurrency: 'USD',
+        transporterCost: '15000.00',
+        costCurrency: 'ZAR',
+        usdZarRate: '18.25',
+        rateDate: day,
+      });
+
+      expect(body.rate_date, `the INSERT has to carry the day ${day}`).toBe(day);
+    }
+  });
+
+  it('takes every day that is a day of the calendar - the UPDATE carries it', () => {
+    for (const day of A_DAY) {
+      const body = updateBody({ rateDate: day });
+
+      expect(body.rate_date, `the UPDATE has to carry the day ${day}`).toBe(day);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // THE DAY THAT WAS TYPED WITH SPACES AROUND IT (B6)
+  //
+  //   The day is validated as the TRIMMED text - and the day that goes out
+  //   has to be the TRIMMED text as well: the spaces around the day are not
+  //   part of the day of the calendar and the database would refuse them.
+  // ---------------------------------------------------------------------------
+  it('takes the day of the rate without the spaces around it - the INSERT carries it', () => {
+    const body = insertBody({
+      legId: LEG_ID,
+      customerRateShare: '20000.00',
+      customerCurrency: 'USD',
+      transporterCost: '15000.00',
+      costCurrency: 'ZAR',
+      usdZarRate: '18.25',
+      rateDate: ' 2030-01-01 ',
+    });
+
+    expect(body.rate_date).toBe('2030-01-01');
+  });
+
+  it('takes the day of the rate without the spaces around it - the UPDATE carries it', () => {
+    const body = updateBody({ rateDate: ' 2030-01-01 ' });
+
+    expect(body.rate_date).toBe('2030-01-01');
+  });
 });
 
 describe('the body of the INSERT of a row of money', () => {

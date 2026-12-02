@@ -40,6 +40,10 @@
 # (a0000000-...-0003) is not used by this script.  Only the FIXTURE and the
 # CLEANUP run as postgres.
 #
+# THE USERS ARE THE USERS OF THIS SCRIPT: the fixture creates them (see the
+# ROOT CAUSE in the fixture below) - the script does not need another file to
+# have run before it.
+#
 # THE FIXTURES: every id is FRESH on every run (gen_random_uuid()) and every
 # id carries the prefix of THIS script (3a000000 / 3b000000 / f9000000 /
 # b9000000) - the script never touches a row of another test.  Every race
@@ -156,9 +160,10 @@ done
 
 # ---------------------------------------------------------------------------
 # THE FIXTURE (as postgres - the only other thing that runs as postgres is
-# the cleanup at the end): a transporter, EIGHT trucks with a real GIT policy
-# (GIT-RACE-1 and GIT-RACE-2 - the policy number holds letters and digits,
-# so it stays a policy number) and EIGHT loads of 400 000 with one leg each.
+# the cleanup at the end): THE THREE USERS OF THE RACES, a transporter, EIGHT
+# trucks with a real GIT policy (GIT-RACE-1 and GIT-RACE-2 - the policy number
+# holds letters and digits, so it stays a policy number) and EIGHT loads of
+# 400 000 with one leg each.
 #
 #   the truck of race 1 (VEH_1)      - its cover is cut by the administration
 #   the truck of race 2 (VEH_2)      - the raise stands on it
@@ -174,8 +179,33 @@ done
 # 600 000 stands on the 700 000 - so a LONE raise passes, and only a race
 # against the cut of the cover or against the swap of the truck can refuse
 # it.
+#
+# THE USERS OF THE RACES (THE ROOT CAUSE OF THE PR13 FAILURE): the script
+# uses the FIXED ids ADMIN_UID (0002), OPS_UID (0003) and MGMT_UID (0004),
+# but it never created them - it relied on the rows that tests/concurrency.sh
+# had LEFT BEHIND in the database.  Since the S3 change (df195ab) the users of
+# concurrency.sh are FRESH on every run, so those three users were GONE: every
+# session of a race ran as a user WITHOUT an app_users row, the RLS filtered
+# every write of a race away (0 rows) and the write was "accepted" and
+# changed NOTHING (planned=33 passed=17 failed=16).  The script therefore
+# creates its OWN users - it may be run on a database that never saw
+# concurrency.sh.  The users are created idempotently and the rows are left
+# behind: they are the users of this script and not a row of another test.
 # ---------------------------------------------------------------------------
 "${PSQL[@]}" -c "
+  -- THE USERS OF THE RACES (the ROOT CAUSE is in the comment above)
+  insert into auth.users (id, email) values
+    ('${ADMIN_UID}', 'race-r7-admin@test.local'),
+    ('${OPS_UID}',   'race-r7-ops@test.local'),
+    ('${MGMT_UID}',  'race-r7-mgmt@test.local')
+  on conflict (id) do nothing;
+
+  insert into public.app_users (user_id, role, active)
+  values ('${ADMIN_UID}', 'administration', true),
+         ('${OPS_UID}',   'operations',     true),
+         ('${MGMT_UID}',  'management',     true)
+  on conflict (user_id) do update set role = excluded.role, active = true;
+
   insert into public.customers (id, name, sage_code, sage_name)
   values ('${CUSTOMER_ID}', 'Test Customer A', 'CUST-001', 'Test Customer A')
   on conflict (id) do nothing;
@@ -256,12 +286,14 @@ fixture_rows="$(query "
                          '${LOAD_SA}', '${LOAD_SB}', '${LOAD_SC}', '${LOAD_SS}'))
        + (select count(*) from public.legs
             where id in ('${LEG_1A}', '${LEG_1B}', '${LEG_2A}', '${LEG_2B}',
-                         '${LEG_SA}', '${LEG_SB}', '${LEG_SC}', '${LEG_SS}'));")"
-if [ "$fixture_rows" = "28" ]; then
-  result_ok "the fixture of the races is in place (1 transporter, 11 trucks, 8 loads, 8 legs)"
+                         '${LEG_SA}', '${LEG_SB}', '${LEG_SC}', '${LEG_SS}'))
+       + (select count(*) from public.app_users
+            where user_id in ('${ADMIN_UID}', '${OPS_UID}', '${MGMT_UID}'));")"
+if [ "$fixture_rows" = "31" ]; then
+  result_ok "the fixture of the races is in place (1 transporter, 11 trucks, 8 loads, 8 legs, 3 users)"
 else
-  result_not_ok "the fixture of the races is in place (1 transporter, 11 trucks, 8 loads, 8 legs)" \
-    "only ${fixture_rows:-0} of the 28 rows are there"
+  result_not_ok "the fixture of the races is in place (1 transporter, 11 trucks, 8 loads, 8 legs, 3 users)" \
+    "only ${fixture_rows:-0} of the 31 rows are there"
 fi
 
 # ---------------------------------------------------------------------------

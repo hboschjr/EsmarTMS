@@ -7,9 +7,11 @@ GIT hard block and a plain-SQL test suite that proves the rules.
 **PR3 (the onboarding records) is built**, the **clean-up PR 1** (the
 advisor of the database, the money of Herman and the words of the interface)
 is built with it, **BE-1** (the operational load fields, the leg addresses,
-the drivers and the milestones) is built with that and the **clean-up PR 2**
-(the retry of the deadlock of the milestone) is built with that: the suite
-has **1645 tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1166**
+the drivers and the milestones) is built with that, the **clean-up PR 2**
+(the retry of the deadlock of the milestone) is built with that and the
+**clean-up PR 3** (the lock of the first attempt of the guard is not a close)
+is built with that: the suite
+has **1648 tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1166**
 tests of the files 13 to 30 (the onboarding records, the Storage objects, the
 delivered lock, the carried-over fixes, the review rounds 1 to 8 of Dennis -
 the must-fixes, the small should-fixes, the closure races, the decisions of
@@ -18,17 +20,18 @@ the indexes, the policies, the audit of the delivered legs and the money), the
 **107** tests of the file 31 (BE-1: the seven new columns of the loads, the
 three new columns of the legs, the table of the milestones, the normalisation
 of the text, the access matrix, the locks of the milestones and the rules of
-the milestones), the **13** tests of the concurrency test and the **62** tests
+the milestones), the **16** tests of the concurrency test and the **62** tests
 of the upgrade test.  (A number of a MERGED file is history: the header of
 the migration of BE-1 names the "98 assertions" of the file 31 - that was the
 count of the TESTS-FIRST commit of BE-1, the commit that declared the rules
-before the migration existed; the file carries 107 assertions today.)  The migrations are **29** in all: the **nine** of PR1
+before the migration existed; the file carries 107 assertions today.)  The migrations are **30** in all: the **nine** of PR1
 and PR2, the **17** of PR3 (the records, the rules, the Storage objects, the
 delivered lock, the review round 1, the cancelled lock, the blank payment
 schedule, the review round 2 and the review rounds 3 to 8), the **one** of the
 clean-up PR 1 (`20261123100000_cleanup1.sql`), the **one** of BE-1
-(`20261123110000_be1.sql`) and the **one** of the clean-up PR 2
-(`20261123120000_cleanup2.sql`).
+(`20261123110000_be1.sql`), the **one** of the clean-up PR 2
+(`20261123120000_cleanup2.sql`) and the **one** of the clean-up PR 3
+(`20261202090000_cleanup3.sql`).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.
@@ -66,12 +69,31 @@ the transaction of the milestone, so a second wait would be a second deadlock
 and the milestone side would lose it again - so the retry asks for the lock
 of the parent without waiting: if the parent is free it is judged by its
 status (the ordinary rules of the guard), and if it is not free another
-transaction is closing it, the milestone is not written under it and the
-caller gets the ORDINARY refusal of the closed parent.  A second deadlock
+transaction holds it, the milestone is not written under it and the caller
+gets the ORDINARY refusal of the locked parent.  A second deadlock
 propagates.  The order of the milestone path stays DELIBERATE: a BEFORE
 trigger of an UPDATE of a leg already holds the row of the leg, so that path
 can never take the load first.  Making the two orders the same would mean a
 rewrite of the lock of the leg, and the lock of the leg is not a part of BE-1.
+
+**THE LOCK OF THE FIRST ATTEMPT IS NOT A CLOSE (the clean-up PR 3)**: the
+clean-up PR 2 translated the error of the lock (the SQLSTATE `55P03`) into
+the refusal of a close on BOTH attempts - and that translation is true for the
+SECOND attempt only: the parent is then known to be held by another
+transaction.  On the FIRST attempt the wait may end with the `lock_timeout`
+of the caller, and that is NOT a close: the parent is only LOCKED (an
+ordinary edit of a draft load, for example).  The office saw a refusal that
+named a close that was never happening, and the raw error of the lock was
+swallowed.  The clean-up PR 3 (`20261202090000_cleanup3.sql`) replaces the
+guard with ONE change: on the first attempt the error of the lock is
+re-raised UNCHANGED (the caller of the milestone sees the SQLSTATE `55P03`)
+and on the second attempt the milestone gets the NEUTRAL refusal of the
+locked parent - `refused: the load % is locked and may not carry a
+milestone`.  The wording is neutral on purpose: the parent is locked, and the
+transaction that holds it is not necessarily closing it.  Nothing else of the
+guard changes - the retry, the order of the locks, the rules of the parents,
+`SECURITY DEFINER`, the empty search path and the privilege of the function
+stay as they are.
 
 **The decisions of Herman of 22 Nov 12:56 SAST (the round 1 of PR3)**:
 * a CANCELLED load is finished history, exactly like a delivered one: it is
@@ -173,7 +195,7 @@ assertions were RED against the head 911a9c3:
 | --- | --- |
 | `supabase/local/00_supabase_stub.sql` | LOCAL ONLY imitation of Supabase (`anon` / `authenticated` / `service_role`, schema `auth`, `auth.users`, `auth.uid()`, `auth.jwt()`). Never deployed. |
 | `supabase/local/01_storage_stub.sql` | LOCAL ONLY imitation of the Supabase Storage (schema `storage`, `storage.buckets`, `storage.objects`, `storage.foldername()`, `storage.filename()`). Never deployed, and NEVER a migration - the storage schema belongs to the platform. |
-| `supabase/migrations/*.sql` | the real migrations, applied in filename order. They never touch the `auth` schema, so they stay valid on real Supabase.  The last one is `20261123110000_be1.sql` (BE-1: the seven new columns of the loads, the three new columns of the legs, the table of the milestones and the rules of the driver). |
+| `supabase/migrations/*.sql` | the real migrations, applied in filename order. They never touch the `auth` schema, so they stay valid on real Supabase.  The last one is `20261202090000_cleanup3.sql` (the clean-up PR 3: the lock of the FIRST attempt of the guard of the milestones is not a close - the error of the lock is re-raised on the first attempt and the second attempt refuses in the neutral words of the LOCKED parent).  The one before it is `20261123110000_be1.sql` (BE-1: the seven new columns of the loads, the three new columns of the legs, the table of the milestones and the rules of the driver). |
 | `tests/helpers.sql` | the `tap` helper toolkit (`tap.ok`, `tap.is_count`, `tap.throws`, `tap.lives`, `tap.login`, ...). |
 | `tests/seed.sql` | shared seed data (made-up users, customers, transporters, vehicles, loads, legs, leg financials). |
 | `tests/NN_*.sql` | the test files, one per area, each with `-- plan: N` in the first line. |
@@ -188,7 +210,7 @@ assertions were RED against the head 911a9c3:
 | `tests/18_pr3_delivered_lock.sql` | the P3-06 assertions: the delivered lock (D7). |
 | `tests/19_pr3_carried_over.sql` | the P3-C01 and P3-C03 assertions: the carried-over fixes of the reviews of Dennis. |
 | `tests/20_pr3_review_r1.sql` | the P3R1 assertions: the review round 1 of Dennis (the nine must-fixes and the should-fixes S1, S2, S3 and S5). |
-| `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then the migrations of PR3 - in its own FIVE scratch databases (the legacy upgrade, the staged upgrade of the round 5, the clean upgrade, the reusable expected-abort database and the fresh install). |
+| `tests/upgrade.sh` | the UPGRADE test: the nine PR1/PR2 migrations, the seed and a load that was delivered before PR3, and only then every migration that is not one of the nine - in its own FIVE scratch databases (the legacy upgrade, the staged upgrade of the round 5, the clean upgrade, the expected-abort database - which EVERY abort case builds again, because the case runs in a subshell - and the fresh install). |
 | `tests/26_pr3_review_r6.sql` | the P3R6 assertions: the review round 6 of Dennis (the one final GIT invariant of the delivered legs). |
 | `tests/27_pr3_review_r7.sql` | the P3R7 assertions: the review round 7 of Dennis (M1 - the load after a renewal and on the legacy rows, M2 - the blank policy of a grant, S1 - the grant with no day) and the decision of Max about the CANCELLED legs. |
 | `tests/29_cleanup1.sql` | the RED tests of the clean-up PR 1 (the `CL2-*`, `CL3-*`, `CL4-*`, `CL6-*` and `CL7-*` assertions). |
@@ -198,7 +220,7 @@ assertions were RED against the head 911a9c3:
 | `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
-| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/` or `scripts/`.  There is NO secret in it and it never touches a Supabase project. |
+| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/`, `scripts/`, `web/e2e/seed.sql` or `.github/workflows/db.yml`.  It runs the THREE suites: `scripts/test.sh`, `tests/race_r7.sh` (the races of the review round 7) and `scripts/test-seed.sh` (the seed of the suite).  There is NO secret in it and it never touches a Supabase project. |
 
 ## Running the tests
 
@@ -211,13 +233,20 @@ trust authentication. Override with `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`
 (default database `tms_test`).
 
 **THE CI OF THE DATABASE**: `.github/workflows/db.yml` runs the very same
-`scripts/test.sh` on a pull request that touches `supabase/`, `tests/` or
-`scripts/`.  It runs against a `postgres:17` service container of the runner
+`scripts/test.sh` on a pull request that touches `supabase/`, `tests/`,
+`scripts/`, `web/e2e/seed.sql` or `.github/workflows/db.yml`.  It runs against a `postgres:17` service container of the runner
 with `POSTGRES_HOST_AUTH_METHOD: trust` and it passes `PGHOST`, `PGPORT` and
 `PGUSER` to the runner, so that the script does not fall back to its default
 of `/tmp:54329`.  There is no secret in it: the database of the test is a
 throwaway container of the runner and it holds nothing but the fixtures of the
 tests.
+
+**THE THREE SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
+plain-SQL suite), then the two suites that `scripts/test.sh` does NOT run:
+`tests/race_r7.sh` (the races of the review round 7) and
+`scripts/test-seed.sh` (the seed of the suite).  Both of them use the
+database of the runner and the env of the job, and neither of them joins the
+total of the suite: the runner counts its own assertions only.
 
 The runner drops and recreates `tms_test`, applies the local Supabase stubs
 (`supabase/local/00_supabase_stub.sql` and, since PR3,

@@ -253,12 +253,19 @@ export interface LoadDetailContext {
    *   is painted, so that a paint of the same screen may never throw the work
    *   of the reader away - and so that the field that the reader typed in is
    *   the field that goes out with the write.
+   *
+   * THE DAY OF THE RATE THAT IS PARTIAL
+   *   The control of the day is a control of the browser: a text that is not a
+   *   day is the "bad input" of the control and its value is ''.  The flag of
+   *   the bad input comes with the typing of the day - it is kept with the
+   *   draft of the form, because a painted control has no bad input any more.
    */
   onFinancialTyped: (
     kind: 'add' | 'edit',
     legId: string,
     field: string,
     values: FinancialFormValues,
+    dayBadInput?: boolean,
   ) => void;
   onPickLists: (transporterId: string) => Promise<PickLists>;
 }
@@ -813,6 +820,35 @@ function financialValuesOfForm(form: HTMLFormElement): FinancialFormValues {
 }
 
 /**
+ * Whether the control of the day of the rate is NOT a day.
+ *
+ * THE CONTROL OF THE BROWSER
+ *   The control of the day is a control of the BROWSER: a day that the reader
+ *   typed and that is not a day is not taken by the control, the value of the
+ *   control becomes '' and the control says that it has the "bad input".
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   The bad input is the ONLY word of the control that tells a PARTIAL day
+ *   from a day that the reader CLEARED ON PURPOSE: a day that is written into
+ *   the control (fill()) is never the bad input - the control throws the text
+ *   away, its value becomes '' and it says NOTHING - and a control that was
+ *   cleared on purpose (fill('')) is the very same empty control with NO bad
+ *   input at all.  Only the keyboard - a day that is a day and then one part
+ *   of it backspaced away - makes the control carry the bad input.
+ *
+ *   So the day is refused when the control says that it has the bad input and
+ *   ONLY then: an empty day that the reader cleared on purpose is not a day
+ *   that is refused, it is a clear that the contract of the money allows - the
+ *   rate and the day of a row of ZAR only may be NULL.
+ *
+ * @param control the control of the day
+ * @returns true when the control does not carry a day of the calendar
+ */
+function dayIsNotADay(control: HTMLInputElement | HTMLSelectElement): boolean {
+  return control.validity.badInput;
+}
+
+/**
  * Builds the form of the money of a leg - the form of a NEW row of money and
  * the form of the edit of the row that is there.
  *
@@ -884,13 +920,25 @@ function financialForm(
   //   The controls are looked for in the form and not in the grid of the
   //   fields: the form is the one that carries the values of the form, and
   //   the values that are read at the typing are the values of the FORM.
+  //
+  //   THE DAY OF THE RATE IS A CONTROL OF THE BROWSER
+  //     A text that is not a day makes the control "bad input" and its value
+  //     becomes ''.  The flag of the bad input is reported with the typing of
+  //     the day - and it is the flag of the CONTROL of the browser, so the
+  //     browser may never be asked to read a day.
   for (const name of FINANCIAL_FIELDS) {
-    const control = form.elements.namedItem(name) as HTMLElement | null;
+    const control = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null;
 
     if (!control) continue;
 
     const report = (): void => {
-      context.onFinancialTyped(kind, leg.id, name, financialValuesOfForm(form));
+      context.onFinancialTyped(
+        kind,
+        leg.id,
+        name,
+        financialValuesOfForm(form),
+        name === 'rate_date' ? dayIsNotADay(control) : false,
+      );
     };
 
     control.addEventListener('input', report);

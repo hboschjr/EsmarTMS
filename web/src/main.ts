@@ -81,7 +81,7 @@ import type {
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose } from './confirm';
-import { parseLoadValue } from './decimal';
+import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
@@ -256,6 +256,47 @@ interface LockedLegDraft {
 
 /** The draft of the form of the edit of a closed leg. */
 let lockedLegDraft: LockedLegDraft | null = null;
+
+/**
+ * Throws the forms of UI-3 away - NOTHING is written.
+ *
+ * THE FORMS DIE WITH THE READER AND WITH THE PAGE
+ *   The grant of the GIT, the edit of a closed load and the edit of a closed
+ *   leg belong to the READER that opened them and to the PAGE that they were
+ *   opened on: the work of a reader that is not there any more may never be
+ *   written under the next reader, and the form of the load A may never walk
+ *   to the load B.
+ *
+ *   The drafts go with the forms: the values that were typed and the fields
+ *   that were touched are the work of that reader and of that page.
+ *
+ *   The refusal of UI-3 goes with them too - it is the refusal of a write that
+ *   the reader that is gone made.
+ */
+function clearUi3Forms(): void {
+  granting = false;
+  overrideDraft = null;
+  editingClosedLoad = false;
+  lockedLoadDraft = null;
+  editingClosedLeg = null;
+  lockedLegDraft = null;
+
+  // THE REFUSAL OF UI-3 - it is the refusal of the reader that is gone.
+  if (actionMessage !== null && isUi3Scope(actionMessage.scope)) actionMessage = null;
+}
+
+/**
+ * Whether a scope of a message belongs to UI-3 - the grant of the GIT and the
+ * edits of the closed rows.
+ *
+ * @param scope the scope of the message
+ * @returns true when the scope belongs to UI-3
+ */
+function isUi3Scope(scope: string): boolean {
+  return (
+    scope === 'git-override' || scope === 'load-locked-edit' || scope.startsWith('leg-locked-edit:')
+  );
+}
 
 /**
  * THE TRUCKS OF THE TRANSPORTERS OF THE LEGS - by the id of the transporter.
@@ -1962,6 +2003,31 @@ async function handlePickLists(transporterId: string): Promise<PickLists> {
 const REASON_REFUSAL = 'The reason needs ten visible characters and a letter or a digit.';
 
 /**
+ * The words of a grant that names no truck.
+ *
+ * THE GRANT IS EXPLICIT
+ *   The truck, the value and the day of the grant are the three things that
+ *   management approves: a grant that names none of them is a blanket and a
+ *   blanket adds nothing.
+ */
+const GRANT_TRUCK_REFUSAL = 'The truck of the grant is required - choose the truck that is granted.';
+
+/** The words of a grant that names no value. */
+const GRANT_VALUE_REQUIRED = 'The value of the grant is required - type the value that is granted.';
+
+/**
+ * The words of a grant whose value is not a decimal of a database.
+ *
+ * THE EXPONENT AND THE THOUSANDS ARE NOT DECIMALS
+ *   '1e3' is 1000 for JavaScript and '12,5' is twelve and a half for the
+ *   reader of the screen - and neither of them is the text that was typed.
+ */
+const GRANT_VALUE_REFUSAL = 'The value of the grant: digits and one point only, e.g. 750000.00';
+
+/** The words of a grant that names no day. */
+const GRANT_DAY_REFUSAL = 'The delivery date of the grant is required - choose the day that is granted.';
+
+/**
  * Reads the trucks of the transporters of the legs.
  *
  * THE TRUCK OF A GRANT AND OF A CLOSED LEG
@@ -1993,8 +2059,14 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
  * THE TRUCKS ARE READ FIRST
  *   The truck of the grant is the truck of the transporter of the leg: the
  *   list is read before the form is painted.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent: the form
+ *   of the grant may not open while another write waits for the server.
  */
 async function handleGrantOpen(): Promise<void> {
+  if (writing) return;
+
   actionMessage = null;
 
   try {
@@ -2016,8 +2088,14 @@ async function handleGrantOpen(): Promise<void> {
 
 /**
  * Throws the form of a grant away - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in it
+ *   - and the answer of the server has to land in THAT form.
  */
 function handleCancelGrant(): void {
+  if (writing) return;
+
   granting = false;
   overrideDraft = null;
   actionMessage = null;
@@ -2061,6 +2139,49 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
     // is no grant at all.
     if (values.legId === '') {
       actionMessage = { scope: 'git-override', text: 'Choose the leg that the grant is for.' };
+
+      await render();
+
+      return;
+    }
+
+    // THE TRUCK OF THE GRANT - the grant approves a truck and a grant that
+    // names none approves no truck at all: NOTHING is written.
+    if (values.grantedVehicleId === '') {
+      actionMessage = { scope: 'git-override', text: GRANT_TRUCK_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE VALUE OF THE GRANT - the grant approves a value and a grant that
+    // names none approves no value at all: NOTHING is written.
+    if (values.grantedValueZar.trim() === '') {
+      actionMessage = { scope: 'git-override', text: GRANT_VALUE_REQUIRED };
+
+      await render();
+
+      return;
+    }
+
+    // THE VALUE IS A DECIMAL OF A DATABASE
+    //   The exponent ('1e3') and the thousands ('12,5') are not decimals and
+    //   they are refused here, in front of the reader: NOTHING is written.
+    //   The value that is a plain decimal goes out as the STRING that was
+    //   typed - the rounding of the money is the work of the database.
+    if (!isPlainUnsignedDecimal(values.grantedValueZar)) {
+      actionMessage = { scope: 'git-override', text: GRANT_VALUE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE DAY OF THE GRANT - the grant approves a day and a grant that names
+    // none approves no day at all: NOTHING is written.
+    if (values.grantedDeliveryDate.trim() === '') {
+      actionMessage = { scope: 'git-override', text: GRANT_DAY_REFUSAL };
 
       await render();
 
@@ -2116,8 +2237,21 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
  * THE DRAFT IS BORN WITH THE FORM
  *   The fields that the reader TYPED in are kept in the draft, and the draft
  *   is the same set of fields at every paint of the form.
+ *
+ * A SECOND CLICK KEEPS THE WORK OF THE READER
+ *   The form of the load is already open and the work of the reader is his:
+ *   the draft and the fields that were touched stay as they are.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent.
  */
 function handleEditClosedLoad(): void {
+  if (writing) return;
+
+  // THE FORM IS ALREADY OPEN - the work of the reader is his and it stays:
+  // the draft and the fields that were touched are NOT thrown away.
+  if (editingClosedLoad) return;
+
   actionMessage = null;
 
   const load = loadOfTheScreen;
@@ -2135,8 +2269,14 @@ function handleEditClosedLoad(): void {
 
 /**
  * Throws the form of the edit of a closed load away - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in it
+ *   - and the answer of the server has to land in THAT form.
  */
 function handleCancelClosedLoad(): void {
+  if (writing) return;
+
   editingClosedLoad = false;
   lockedLoadDraft = null;
   actionMessage = null;
@@ -2204,6 +2344,17 @@ async function handleSaveClosedLoad(
     // THE DRAFT OF THE FORM - it is kept until the edit is saved or the
     // reader cancels it.
     lockedLoadDraft = { loadId: load.id, values, touched: new Set(touched) };
+
+    // NO CHANGE - NO WRITE
+    //   The check comes BEFORE the reason: a save that changed nothing has no
+    //   reason to give, and the screen says exactly "No change was saved.".
+    if (touched.size === 0) {
+      actionMessage = { scope: 'load-locked-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
 
     // THE REASON - the rule of the server, refused here in front of the
     // reader: NOTHING is written.
@@ -2294,9 +2445,22 @@ async function handleSaveClosedLoad(
 /**
  * Opens the form of the edit of a closed leg.
  *
+ * A SECOND CLICK KEEPS THE WORK OF THE READER
+ *   The form of the leg is already open and the work of the reader is his:
+ *   the draft and the fields that were touched stay as they are.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent.
+ *
  * @param legId the id of the leg
  */
 async function handleEditClosedLeg(legId: string): Promise<void> {
+  if (writing) return;
+
+  // THE FORM IS ALREADY OPEN - the work of the reader is his and it stays:
+  // the draft and the fields that were touched are NOT thrown away.
+  if (editingClosedLeg === legId) return;
+
   actionMessage = null;
 
   try {
@@ -2327,8 +2491,14 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 
 /**
  * Throws the form of the edit of a closed leg away - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in it
+ *   - and the answer of the server has to land in THAT form.
  */
 function handleCancelClosedLeg(): void {
+  if (writing) return;
+
   editingClosedLeg = null;
   lockedLegDraft = null;
   actionMessage = null;
@@ -2383,6 +2553,17 @@ async function handleSaveClosedLeg(
       values,
       touched: new Set(touched),
     };
+
+    // NO CHANGE - NO WRITE
+    //   The check comes BEFORE the reason: a save that changed nothing has no
+    //   reason to give, and the screen says exactly "No change was saved.".
+    if (touched.size === 0) {
+      actionMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
 
     // THE REASON - the rule of the server, refused here in front of the
     // reader: NOTHING is written.
@@ -3104,6 +3285,13 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     addingFinancialFor = null;
     editingFinancialFor = null;
     clearFinancialDrafts();
+
+    // THE FORMS OF UI-3 DIE WITH THE SESSION - the grant of the GIT and the
+    // edits of the closed rows are the work of the reader that opened them,
+    // and the reader of this tab is another one now.  The draft of the grant
+    // and the draft of the closed rows go with them: the work of a reader
+    // that is not there any more may never be written under the next one.
+    clearUi3Forms();
   }
 
   authUserId = nextUserId;
@@ -3187,6 +3375,13 @@ onRouteChange(() => {
   addingFinancialFor = null;
   editingFinancialFor = null;
   clearFinancialDrafts();
+
+  // THE FORMS OF UI-3 BELONG TO THE PAGE - the grant of the GIT and the edits
+  // of the closed rows are opened on ONE load: the form of the load A may
+  // never walk to the load B, and the draft of the load A is not the draft of
+  // the load B.
+  clearUi3Forms();
+
   actionMessage = null;
 
   void render();

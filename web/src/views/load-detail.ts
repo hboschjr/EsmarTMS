@@ -1907,13 +1907,20 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
 
   // THE FORM OF THE GRANT - it is opened by the button that grants and it
   // closes when the reader cancels it or when the grant is saved.
-  if (context.granting) load.appendChild(overrideForm(context));
+  //
+  //   THE FLAG ALONE PAINTS NOTHING - a form belongs to the role that may
+  //   open it: the flag of a form of another reader may not paint a form for
+  //   this one.
+  if (context.granting && canCreateOverride(context.role)) load.appendChild(overrideForm(context));
 
   // THE FIELDS OF BE-1 -------------------------------------------------------
 
   const be1 = el('section', { class: 'card' }, el('h2', {}, 'The fields of BE-1'));
 
-  if (context.editingClosedLoad) {
+  //   THE FLAG ALONE PAINTS NOTHING - the edit of a closed load belongs to
+  //   management and to a closed row: the role and the status are read again
+  //   before the form is painted.
+  if (context.editingClosedLoad && canEditClosedLoad(context.role, context.load.status)) {
     be1.appendChild(lockedLoadEditForm(context));
   } else if (mayEditFields && context.editing) {
     be1.appendChild(loadEditForm(context));
@@ -2155,7 +2162,12 @@ function legBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
     block.appendChild(el('div', { class: 'actions' }, edit));
   }
 
-  if (context.editingClosedLeg === leg.id) {
+  // THE EDIT OF A CLOSED LEG - management edits it with a fresh reason.
+  //
+  //   THE FLAG ALONE PAINTS NOTHING - the form belongs to the role that may
+  //   open it and to the leg that may be edited: the role and the status are
+  //   read again before the form is painted.
+  if (context.editingClosedLeg === leg.id && canEditClosedLeg(context.role, leg.status)) {
     block.appendChild(lockedLegEditForm(context, leg));
   }
 

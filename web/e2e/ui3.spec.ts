@@ -1,0 +1,367 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// ---------------------------------------------------------------------------
+// The end-to-end tests of UI-3.
+//
+// THEY RUN AGAINST THE PREVIEW, NOT IN CI: they need a real Supabase Auth (the
+// build project of Supabase, synthetic data only) and the preview of the
+// interface.  Tommy runs them by hand against the preview with the
+// credentials of the environment.
+//
+// THE ENVIRONMENT - the ONLY variables that are read:
+//   E2E_BASE_URL                            the address of the preview
+//   E2E_<ROLE>_EMAIL / E2E_<ROLE>_PASSWORD   the test user of a role
+//   with ROLE in OPERATIONS, MANAGEMENT, FINANCE, ADMINISTRATION
+//   E2E_SUPABASE_URL                        the address of the project - PUBLIC
+//   E2E_SUPABASE_ANON_KEY                   the public key of the project
+//
+// A test whose variables are missing SKIPS itself.  No credential is ever
+// printed and no credential is ever written to a file.
+//
+// THE CONTRACT OF THE INTERFACE - the same contract as the mocked tests:
+//   * the button that grants says "Grant GIT override" and its form is
+//     form[data-form="git-override"];
+//   * the button that edits a closed row says "Edit with reason" and its forms
+//     are form[data-form="load-locked-edit"] and
+//     form[data-form="leg-locked-edit"];
+//   * every form is sent with the button that says "Save";
+//   * the refusal of the database is shown in a box with the role "alert";
+//   * a form of the grant carries the leg, the reason, the truck, the value
+//     and the day.
+//
+// THE SEED
+//   The rows of the tests are the rows of web/e2e/seed.sql:
+//   * 'E2E ui3 over-cover' - an ACTIVE ML with TWO legs on the dedicated truck
+//     'E2E-UI3-01', whose cover is below the value of the load.  The delivery
+//     of the load is refused with 'GIT: load value exceeds cover' until
+//     MANAGEMENT grants BOTH legs - the grant of ONE leg carries nothing.
+//   * 'E2E ui3 closed' - a CANCELLED LC whose leg is cancelled with it and
+//     carries the snapshot of the GIT of its truck.
+//
+// THE TESTS ARE REPEATABLE
+//   They never delete anything: the grant of a leg is a new row every time and
+//   the edit of a closed row is a new audit row every time.  The scenario of
+//   the over-cover ML is consumed by its delivery - the seed makes a NEW load
+//   for the scenario on the next run.
+// ---------------------------------------------------------------------------
+
+const ROLES = ['OPERATIONS', 'MANAGEMENT', 'FINANCE', 'ADMINISTRATION'] as const;
+type Role = (typeof ROLES)[number];
+
+/** The notes of the loads of the tests. */
+const NOTES = {
+  overCover: 'E2E ui3 over-cover',
+  closed: 'E2E ui3 closed',
+} as const;
+
+/** The refusal of the GIT that the database really produces. */
+const GIT_COVER = 'GIT: load value exceeds cover';
+
+/**
+ * The credentials of a role.
+ *
+ * @param role the role
+ * @returns the credentials - empty when they are not in the environment
+ */
+function credentials(role: Role): { email: string; password: string } {
+  return {
+    email: process.env[`E2E_${role}_EMAIL`] ?? '',
+    password: process.env[`E2E_${role}_PASSWORD`] ?? '',
+  };
+}
+
+/** Skips the test when the credentials of the role are not in the environment. */
+function skipWithout(role: Role): void {
+  const { email, password } = credentials(role);
+
+  test.skip(!email || !password, `E2E_${role}_EMAIL and E2E_${role}_PASSWORD are not set`);
+}
+
+/** Skips the test when the address of the preview is not in the environment. */
+function skipWithoutPreview(): void {
+  test.skip(!process.env.E2E_BASE_URL, 'E2E_BASE_URL is not set');
+}
+
+/** Skips the test when the address of the project is not in the environment. */
+function skipWithoutProject(): void {
+  test.skip(
+    !process.env.E2E_SUPABASE_URL || !process.env.E2E_SUPABASE_ANON_KEY,
+    'E2E_SUPABASE_URL and E2E_SUPABASE_ANON_KEY are not set',
+  );
+}
+
+/**
+ * Signs a test user in.
+ *
+ * @param page the page of the browser
+ * @param role the role
+ */
+async function login(page: Page, role: Role): Promise<void> {
+  const { email, password } = credentials(role);
+
+  await page.goto('/login');
+  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole('button', { name: /sign in|log in/i }).click();
+
+  await expect(page).toHaveURL(/\/loads/);
+}
+
+/**
+ * Opens the load that carries the notes.
+ *
+ * @param page  the page of the browser
+ * @param notes the notes of the load
+ */
+async function openLoad(page: Page, notes: string): Promise<void> {
+  await page.goto('/loads');
+
+  const row = page.getByRole('row', { name: new RegExp(notes) }).first();
+
+  await expect(row).toBeVisible();
+  await row.click();
+
+  await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}/);
+}
+
+/**
+ * Grants the GIT of ONE leg of the load of the page.
+ *
+ * @param page the page of the browser
+ * @param seq  the sequence of the leg
+ */
+async function grantLeg(page: Page, seq: number): Promise<void> {
+  const leg = page
+    .locator('section.leg-block')
+    .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) });
+
+  await leg.getByRole('button', { name: /^grant git override$/i }).click();
+
+  const form = page.locator('form[data-form="git-override"]');
+
+  await expect(form).toBeVisible();
+
+  await form.locator('select[name="leg_id"]').selectOption(await legIdOf(page, seq));
+  await form.locator('[name="reason"]').fill('E2E ui3 the customer confirmed the value');
+  await form.locator('input[name="granted_value_zar"]').fill('50000.00');
+  await form
+    .locator('input[name="granted_delivery_date"]')
+    .fill(await deliveryDateOf(page, seq));
+
+  await form.getByRole('button', { name: /^save$/i }).click();
+
+  // THE SAVE MUST FINISH FIRST - the form must be closed before the next step
+  await expect(page.locator('form[data-form="git-override"]')).toHaveCount(0);
+}
+
+/**
+ * The id of a leg of the load of the page - it is in the id of the row of the
+ * form of the grant.
+ *
+ * @param page the page of the browser
+ * @param seq  the sequence of the leg
+ * @returns the id of the leg
+ */
+async function legIdOf(page: Page, seq: number): Promise<string> {
+  const leg = page
+    .locator('section.leg-block')
+    .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) });
+
+  const option = await leg
+    .locator('xpath=preceding::select[@name="leg_id"]//option')
+    .nth(seq - 1)
+    .getAttribute('value');
+
+  return option ?? '';
+}
+
+/**
+ * The day of a leg of the load of the page - it is in the row of the facts of
+ * the leg.
+ *
+ * @param page the page of the browser
+ * @param seq  the sequence of the leg
+ * @returns the day of the leg
+ */
+async function deliveryDateOf(page: Page, seq: number): Promise<string> {
+  const leg = page
+    .locator('section.leg-block')
+    .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) });
+
+  const text = await leg.getByText(/^\d{4}-\d{2}-\d{2}$/).first().textContent();
+
+  return (text ?? '').trim();
+}
+
+test.describe('the grants of the GIT - UI-3', () => {
+  test('management grants a leg and the delivery of the load is still refused', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.overCover);
+
+    // THE DELIVERY IS REFUSED - the value of the load is over the cover of the
+    // truck and the refusal of the database is shown UNCHANGED
+    await page.getByRole('button', { name: /^deliver$/i }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+
+    await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
+
+    // THE GRANT OF THE FIRST LEG - IT IS NOT ENOUGH: every leg of the load is
+    // judged on its own
+    await grantLeg(page, 1);
+
+    await page.getByRole('button', { name: /^deliver$/i }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+
+    await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
+
+    // THE GRANT OF THE SECOND LEG - AND NOW THE DELIVERY GOES THROUGH
+    await grantLeg(page, 2);
+
+    await page.getByRole('button', { name: /^deliver$/i }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText(/^delivered$/i).first()).toBeVisible();
+  });
+
+  test('the history of the grants is on the screen of the leg', async ({ page }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.overCover);
+
+    // THE REASON OF THE GRANT OF THE SEED IS ON THE SCREEN
+    await expect(page.getByText('E2E seed: a synthetic management grant for the browser tests')).toBeVisible();
+  });
+
+  test('the roles that only read do NOT see the button that grants', async ({ page }) => {
+    skipWithoutPreview();
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await openLoad(page, NOTES.overCover);
+
+    await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
+  });
+});
+
+test.describe('the edit of a closed row - UI-3', () => {
+  test('management edits a closed load with a reason and the change persists', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.closed);
+
+    await page.getByRole('button', { name: /^edit with reason$/i }).first().click();
+
+    const form = page.locator('form[data-form="load-locked-edit"]');
+
+    await expect(form).toBeVisible();
+
+    const depot = `E2E Test UI3 Depot ${Date.now()}`;
+
+    await form.locator('input[name="depot"]').fill(depot);
+    await form
+      .locator('[name="edit_reason"]')
+      .fill('E2E ui3 the customer confirmed the depot of the second day');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form).toHaveCount(0);
+
+    // THE CHANGE IS THERE AFTER THE PAGE WAS READ AGAIN
+    await page.reload();
+
+    await expect(page.getByText(depot)).toBeVisible();
+  });
+
+  test('the roles that only read do NOT see the button that edits a closed row', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await openLoad(page, NOTES.closed);
+
+    await expect(page.getByRole('button', { name: /^edit with reason$/i })).toHaveCount(0);
+  });
+
+  test('management reads its own audit row of the edit in its own session', async ({ page }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+    skipWithoutProject();
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.closed);
+
+    await page.getByRole('button', { name: /^edit with reason$/i }).first().click();
+
+    const form = page.locator('form[data-form="load-locked-edit"]');
+
+    const controller = `E2E Test UI3 Controller ${Date.now()}`;
+
+    await form.locator('input[name="controller"]').fill(controller);
+    await form
+      .locator('[name="edit_reason"]')
+      .fill('E2E ui3 the customer confirmed the controller of the second day');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form).toHaveCount(0);
+
+    // THE SESSION OF MANAGEMENT READS THE AUDIT TRAIL - the RLS of the
+    // database lets MANAGEMENT read it and nobody else.  The query runs in the
+    // browser with the session of the user: the token never leaves it.
+    const rows = await page.evaluate(
+      async ({ url, anonKey }) => {
+        const key = Object.keys(window.localStorage).find(
+          (name) => name.startsWith('sb-') && name.endsWith('-auth-token'),
+        );
+
+        if (!key) return { error: 'there is no session in the browser' };
+
+        const stored = window.localStorage.getItem(key);
+
+        if (!stored) return { error: 'there is no session in the browser' };
+
+        const session = JSON.parse(stored) as { access_token?: string };
+        const token = session.access_token;
+
+        if (!token) return { error: 'there is no token in the session' };
+
+        const response = await fetch(`${url}/rest/v1/audit_log?select=action,actor_role,record_id,new_data&order=id.desc&limit=5`, {
+          headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+        });
+
+        if (!response.ok) return { error: `the audit trail answered ${response.status}` };
+
+        return { rows: (await response.json()) as unknown[] };
+      },
+      {
+        url: process.env.E2E_SUPABASE_URL as string,
+        anonKey: process.env.E2E_SUPABASE_ANON_KEY as string,
+      },
+    );
+
+    expect(rows).not.toHaveProperty('error');
+
+    // THE ROW OF THE EDIT - the action, the role and the reason
+    const found = (rows as { rows: { action: string; actor_role: string; new_data: unknown }[] })
+      .rows;
+
+    expect(found.length).toBeGreaterThan(0);
+    expect(found[0].action).toBe('delivered_edit');
+    expect(found[0].actor_role).toBe('management');
+    expect(JSON.stringify(found[0].new_data)).toContain(
+      'the customer confirmed the controller of the second day',
+    );
+  });
+});

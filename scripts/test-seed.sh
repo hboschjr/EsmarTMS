@@ -81,7 +81,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=40
+planned=52
 passed=0
 failed=0
 number=0
@@ -131,6 +131,23 @@ refusal_of() {
   err="$(mktemp)"
   "${PSQL[@]}" -d "$PGDATABASE" \
     -c "update public.loads set status = 'active' where notes = '$notes'" \
+    >/dev/null 2>"$err"
+  head -1 "$err" | sed 's/^ERROR:  //'
+  rm -f "$err"
+}
+
+# the refusal of a DELIVERY - the message that the database gives
+#
+# The delivery of a load that the database refuses changes NOTHING: the
+# statement is rolled back and the load stays active.  The message of the
+# refusal is the first line of the error of PostgreSQL, without its
+# 'ERROR:  ' prefix.
+delivery_refusal_of() {
+  local notes="$1"
+  local err
+  err="$(mktemp)"
+  "${PSQL[@]}" -d "$PGDATABASE" \
+    -c "update public.loads set status = 'delivered' where notes = '$notes'" \
     >/dev/null 2>"$err"
   head -1 "$err" | sed 's/^ERROR:  //'
   rm -f "$err"
@@ -236,6 +253,48 @@ for notes in "${SCENARIOS[@]}"; do
     "$(count_of "select count(*) from public.loads l where l.notes = '$notes' and l.status = 'active' and exists (select 1 from public.legs g where g.load_id = l.id) and not exists (select 1 from public.legs g where g.load_id = l.id and g.status <> 'active')")"
 done
 
+# --- the fixtures of UI-3 ----------------------------------------------------
+#
+# THE SCENARIO OF THE OVER-COVER ML
+#   An ACTIVE ML with TWO legs on the dedicated truck 'E2E-UI3-01', whose
+#   cover (1000.00) is below the value of the load (50000.00).  The delivery of
+#   the load is refused with 'GIT: load value exceeds cover' - and the grant of
+#   ONE leg does not carry the load.
+#
+# THE SCENARIO OF THE CLOSED LC
+#   A CANCELLED LC whose leg is cancelled with it and carries the snapshot of
+#   the GIT of its truck - the row that MANAGEMENT edits with a reason.
+echo
+echo "-- the checks of the fixtures of UI-3"
+
+check_number "there is exactly one active load 'E2E ui3 over-cover'" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover' and status = 'active'")"
+
+check_number "'E2E ui3 over-cover' has exactly two legs and they are all active" "1" \
+  "$(count_of "select count(*) from public.loads l where l.notes = 'E2E ui3 over-cover' and l.status = 'active' and (select count(*) from public.legs g where g.load_id = l.id and g.status = 'active') = 2")"
+
+check_number "the legs of 'E2E ui3 over-cover' are on the dedicated truck 'E2E-UI3-01'" "2" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id join public.transporter_vehicles v on v.id = g.vehicle_id where l.notes = 'E2E ui3 over-cover' and v.registration = 'E2E-UI3-01'")"
+
+check_number "the cover of 'E2E-UI3-01' is below the value of 'E2E ui3 over-cover'" "t" \
+  "$(is_of "exists (select 1 from public.transporter_vehicles v join public.legs g on g.vehicle_id = v.id join public.loads l on l.id = g.load_id where v.registration = 'E2E-UI3-01' and l.notes = 'E2E ui3 over-cover' and v.git_cover_limit_zar < l.load_value_zar)")"
+
+check_number "the delivery of 'E2E ui3 over-cover' is refused with 'GIT: load value exceeds cover'" \
+  "GIT: load value exceeds cover" \
+  "$(delivery_refusal_of 'E2E ui3 over-cover')"
+
+check_number "the first leg of 'E2E ui3 over-cover' carries the grant of the seed and the second one does not" "t" \
+  "$(is_of "exists (select 1 from public.legs g join public.loads l on l.id = g.load_id join public.git_overrides o on o.leg_id = g.id where l.notes = 'E2E ui3 over-cover' and g.seq = 1) and not exists (select 1 from public.legs g join public.loads l on l.id = g.load_id join public.git_overrides o on o.leg_id = g.id where l.notes = 'E2E ui3 over-cover' and g.seq = 2)")"
+
+check_number "there is exactly one cancelled load 'E2E ui3 closed'" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed' and status = 'cancelled'")"
+
+check_number "the leg of 'E2E ui3 closed' is cancelled and carries the snapshot of its truck" "1" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id where l.notes = 'E2E ui3 closed' and g.status = 'cancelled' and g.git_snapshot_policy_number is not null and g.git_snapshot_cover_limit_zar is not null and g.git_snapshot_expiry is not null")"
+
+check_number "the load 'E2E ui3 closed' carries the fields of BE-1" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed' and customer_reference is not null and customer_request_details is not null and commercial_requirements is not null and depot is not null and controller is not null")"
+
 # --- a delivered load and the third apply --------------------------------
 echo
 echo "-- marking one 'E2E deliver' load delivered"
@@ -251,6 +310,15 @@ echo "-- the checks after the third apply"
 
 check_number "there is again exactly one ACTIVE 'E2E deliver' load" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E deliver' and status = 'active'")"
+
+check_number "there is again exactly one ACTIVE 'E2E ui3 over-cover' load" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover' and status = 'active'")"
+
+check_number "there is again exactly one 'E2E ui3 closed' load" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed'")"
+
+check_number "the seed did not take the grant of the first leg of 'E2E ui3 over-cover' away" "1" \
+  "$(count_of "select count(*) from public.git_overrides o join public.legs g on g.id = o.leg_id join public.loads l on l.id = g.load_id where l.notes = 'E2E ui3 over-cover' and g.seq = 1")"
 
 # ===========================================================================
 # SCENARIO 2 - a database that ALREADY holds the rows of the OLD seed

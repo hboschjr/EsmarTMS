@@ -291,6 +291,41 @@ export interface MockFinancial {
   locked_by: string | null;
 }
 
+/**
+ * A grant of the GIT - the shape of public.git_overrides.
+ *
+ * THE SERVER OWNS THE SNAPSHOT AND THE VOIDING
+ *   The policy, the cover and the expiry that the server took at the moment of
+ *   the grant, the maker, the moment and the fields of the voiding belong to
+ *   the server: the client names the leg, the reason, the truck, the value and
+ *   the day - and nothing else.
+ */
+export interface MockOverride {
+  id: string;
+  leg_id: string;
+  reason: string;
+  /** The truck that the grant approves. */
+  granted_vehicle_id: string | null;
+  /** The value that the grant approves - as TEXT. */
+  granted_value_zar: string | null;
+  /** The day that the grant approves. */
+  granted_delivery_date: string | null;
+  /** The policy of the truck at the moment of the grant - the server stamps it. */
+  granted_policy_number: string | null;
+  /** The cover of the truck at the moment of the grant - the server stamps it. */
+  granted_cover_limit_zar: string | null;
+  /** The expiry of the policy at the moment of the grant - the server stamps it. */
+  granted_policy_expiry: string | null;
+  /** The moment of the voiding - the server stamps it. */
+  voided_at: string | null;
+  /** The why of the voiding - the server stamps it. */
+  voided_reason: string | null;
+  /** The user that granted - the server stamps it. */
+  created_by: string | null;
+  /** The moment of the grant - the server stamps it. */
+  created_at: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // THE COLUMNS THAT A WRITE MAY CHANGE
 // ---------------------------------------------------------------------------
@@ -450,6 +485,8 @@ export interface MockState {
   milestones: MockMilestone[];
   /** The money of the legs - the rows of public.leg_financials. */
   financials: MockFinancial[];
+  /** The grants of the GIT - the rows of public.git_overrides. */
+  overrides: MockOverride[];
   /**
    * The reads of the money - the address of every read of the table of the
    * money.  A test may prove that NO request for the money was sent at all.
@@ -515,6 +552,12 @@ export interface MockState {
   postRefusal: string | null;
   /** When it is true, the POST answers 200 with [] - a write of no row. */
   postChangesNoRow: boolean;
+  /**
+   * When it is true, the switch of the MANAGEMENT is OFF - a closed row may
+   * not be changed at all, not even by management, and the refusal carries
+   * the words of the database.
+   */
+  managementSwitchOff: boolean;
   /**
    * The reads that are broken - the table and the status of the answer.
    * A read that is broken is an ERROR and never an empty list.
@@ -617,6 +660,9 @@ export const INSERTED_LEG_ID = 'bbbbbbbb-0000-4000-8000-000000000001';
 
 /** The id of the milestone that the fake makes of an insert. */
 export const INSERTED_MILESTONE_ID = 'cccccccc-0000-4000-8000-000000000001';
+
+/** The id of the grant of the GIT that the fake makes of an insert. */
+export const INSERTED_OVERRIDE_ID = 'dddddddd-0000-4000-8000-000000000001';
 
 /** The truck of the leg. */
 export const VEHICLE_ONE: MockVehicle = {
@@ -895,6 +941,7 @@ export function freshState(): MockState {
     drivers: [{ ...DRIVER_ONE }, { ...DRIVER_TWO }, { ...DRIVER_THREE }],
     milestones: [{ ...MILESTONE_ONE }],
     financials: [],
+    overrides: [],
     financialReads: [],
     profileStatus: 200,
     patchChangesNoRow: false,
@@ -912,6 +959,7 @@ export function freshState(): MockState {
     insertCalls: [],
     postRefusal: null,
     postChangesNoRow: false,
+    managementSwitchOff: false,
     readFailures: {},
     refreshCalls: [],
     pkceCalls: [],
@@ -1377,6 +1425,19 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
+    // THE GRANT OF THE GIT - the server stamps the snapshot of the policy,
+    // the maker and the moment, and it refuses a client that names them.
+    if (table === 'git_overrides') {
+      await insertOverride(
+        route,
+        state,
+        body,
+        subOf(request.headers()['authorization'] ?? null),
+      );
+
+      return;
+    }
+
     await json(route, 201, [insertedRow(table, body, state)]);
 
     return;
@@ -1486,6 +1547,62 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       await json(route, 200, []);
 
       return;
+    }
+
+    // THE LOCK OF A CLOSED ROW - a delivered or a cancelled row may be
+    // changed by MANAGEMENT only, with the switch on and with a fresh reason.
+    // The words of the refusals are the words of the database.
+    if (row.status === 'delivered' || row.status === 'cancelled') {
+      const what = table === 'loads' ? 'load' : 'leg';
+      const role = roleOfCaller(state, subOf(request.headers()['authorization'] ?? null));
+
+      // A closed row may never be reopened - not even by management.
+      if (payload.status !== undefined && payload.status !== row.status) {
+        await json(route, 409, {
+          code: 'P0001',
+          message: `the ${what} ${row.id} is ${row.status} and may not be reopened`,
+          details: null,
+          hint: null,
+        });
+
+        return;
+      }
+
+      // Only management may change a closed row.
+      if (role !== 'management') {
+        await json(route, 409, {
+          code: 'P0001',
+          message: `the ${what} ${row.id} is ${row.status} and may not be changed by ${role}`,
+          details: null,
+          hint: null,
+        });
+
+        return;
+      }
+
+      // The switch of the management is off - the row is closed for ever.
+      if (state.managementSwitchOff) {
+        await json(route, 409, {
+          code: 'P0001',
+          message: `the ${what} ${row.id} is ${row.status} and management may not change it (the switch is off)`,
+          details: null,
+          hint: null,
+        });
+
+        return;
+      }
+
+      // The reason is write only and it is needed for EVERY change.
+      if (!visibleReasonOf(textOf(payload.edit_reason))) {
+        await json(route, 409, {
+          code: 'P0001',
+          message: `the edit of the ${what} ${row.id} needs a reason`,
+          details: null,
+          hint: null,
+        });
+
+        return;
+      }
     }
 
     // THE FIELDS THAT WERE WRITTEN ARE APPLIED - the closing of a record
@@ -1657,6 +1774,28 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     return;
   }
 
+  if (table === 'git_overrides') {
+    // THE RLS OF THE DATABASE - the four office roles read the history and
+    // the roles that get no interface read NOTHING at all.
+    const role = roleOfCaller(state, subOf(request.headers()['authorization'] ?? null));
+
+    if (!OFFICE_ROLES.includes(role)) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    const wanted = idsOf(url.searchParams.get('leg_id'));
+
+    const rows = state.overrides.filter(
+      (row) => wanted.length === 0 || wanted.includes(row.leg_id),
+    );
+
+    await json(route, 200, rows);
+
+    return;
+  }
+
   await json(route, 200, []);
 }
 
@@ -1741,7 +1880,202 @@ function insertedRow(table: string, body: unknown, state: MockState): Record<str
 }
 
 /**
- * The ids that the filter of the money carries - "eq.<id>" and "in.(<a>,<b>)".
+ * The roles that read the office data - the four office roles.
+ */
+const OFFICE_ROLES = ['finance', 'administration', 'operations', 'management'];
+
+/**
+ * The characters that the server strips of a reason - the whitespace of every
+ * kind and the characters that are invisible and no whitespace at all.
+ *
+ * THE LIST OF THE SERVER, EXACTLY
+ *   supabase/migrations/20261122100400_pr3_review_r1.sql:73-92
+ */
+const INVISIBLE_CHARACTERS =
+  /[\s\u00a0\u0085\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff\u2060\u180e\u200c\u200d\u00ad]/g;
+
+/**
+ * The visible characters of a text - the whitespace and the invisible
+ * characters are gone.
+ *
+ * @param text the text
+ * @returns the visible characters
+ */
+function visibleTextOf(text: string | null): string {
+  return (text ?? '').replace(INVISIBLE_CHARACTERS, '');
+}
+
+/**
+ * The rule of the reason of the server - ten visible characters and a letter
+ * or a digit.
+ *
+ * @param text the text
+ * @returns true when the text is a reason
+ */
+function visibleReasonOf(text: string | null): boolean {
+  const visible = visibleTextOf(text);
+
+  return [...visible].length >= 10 && /[\p{L}\p{N}]/u.test(visible);
+}
+
+/**
+ * The INSERT of a grant of the GIT.
+ *
+ * THE SERVER OWNS THE SNAPSHOT AND THE VOIDING
+ *   The policy, the cover, the expiry, the maker, the moment and the fields of
+ *   the voiding belong to the server - a client that names them is refused
+ *   with the words of the database.
+ *
+ * THE REASON OF THE GRANT
+ *   The rule of the server: ten visible characters and a letter or a digit.
+ *
+ * THE ROW OF THE FAKE
+ *   The grant is a row of the state of the fake: a read after the write is
+ *   honest and the history of the leg carries the grant that was made.
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ * @param body  the body of the insert
+ * @param sub   the id of the user whose session wrote
+ */
+async function insertOverride(
+  route: Route,
+  state: MockState,
+  body: unknown,
+  sub: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+
+  // THE SERVER OWNS THE SNAPSHOT AND THE VOIDING - the client may not name
+  // them, not even with an empty value.
+  for (const key of [
+    'id',
+    'created_by',
+    'created_at',
+    'granted_policy_number',
+    'granted_cover_limit_zar',
+    'granted_policy_expiry',
+    'voided_at',
+    'voided_reason',
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(payload, key)) continue;
+
+    await json(route, 409, {
+      code: 'P0001',
+      message: 'refused: the granted values of the override belong to the server',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE REASON - the two checks of the server.
+  const reason = textOf(payload.reason) ?? '';
+
+  if ([...visibleTextOf(reason)].length < 10) {
+    await json(route, 409, {
+      code: '23514',
+      message: 'new row for relation "git_overrides" violates check constraint "git_overrides_reason_length_check"',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  if (!/[\p{L}\p{N}]/u.test(visibleTextOf(reason))) {
+    await json(route, 409, {
+      code: '23514',
+      message: 'new row for relation "git_overrides" violates check constraint "git_overrides_reason_alnum_check"',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  const leg = state.legs.find((candidate) => candidate.id === payload.leg_id);
+
+  if (!leg) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: 'refused: the leg of the grant is unknown',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  const vehicleId = (textOf(payload.granted_vehicle_id) ?? leg.vehicle_id) as string | null;
+  const vehicle = state.vehicles.find((candidate) => candidate.id === vehicleId);
+
+  if (!vehicle) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: 'refused: the truck of the grant is unknown',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  if (leg.transporter_id && vehicle.transporter_id !== leg.transporter_id) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: 'refused: the truck of the grant belongs to another transporter',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  const load = state.loads.find((candidate) => candidate.id === leg.load_id);
+
+  const row: MockOverride = {
+    id: INSERTED_OVERRIDE_ID,
+    leg_id: leg.id,
+    reason,
+    granted_vehicle_id: vehicle.id,
+    // THE MONEY IS TEXT - the value that was typed, never a number.
+    granted_value_zar:
+      textOf(payload.granted_value_zar) ??
+      (load?.load_value_zar === null || load?.load_value_zar === undefined
+        ? null
+        : textOf(load.load_value_zar)),
+    granted_delivery_date: textOf(payload.granted_delivery_date) ?? leg.delivery_date,
+    // THE SERVER STAMPS THE SNAPSHOT OF THE POLICY
+    granted_policy_number: 'E2E-POL-UI3',
+    granted_cover_limit_zar: '100000.00',
+    granted_policy_expiry: '2031-01-01',
+    // A grant is never born voided.
+    voided_at: null,
+    voided_reason: null,
+    created_by: sub,
+    created_at: '2026-12-02T08:00:00.000Z',
+  };
+
+  state.overrides = [...state.overrides, row];
+
+  await json(route, 201, [row]);
+}
+
+/**
+ * The grants of a leg - the rows of the state of the fake.
+ *
+ * @param state the state of the fake
+ * @param legId the id of the leg
+ * @returns the grants of the leg
+ */
+export function overridesOf(state: MockState, legId: string): MockOverride[] {
+  return state.overrides.filter((row) => row.leg_id === legId);
+}
+
+/**
+ * The ids of the calls of the money of the legs - "eq.<id>" and "in.(<a>,<b>)".
  *
  * @param filter the value of the filter of the query
  * @returns the ids

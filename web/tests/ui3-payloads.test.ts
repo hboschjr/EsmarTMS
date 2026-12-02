@@ -196,10 +196,10 @@ describe('lockedLoadEditPayload - the body of the UPDATE of a closed load', () =
     });
 
     expect(Object.keys(payload ?? {}).sort()).toEqual([
+      'commercial_requirements',
       'controller',
       'customer_reference',
       'customer_request_details',
-      'commercial_requirements',
       'depot',
       'edit_reason',
       'load_value_zar',

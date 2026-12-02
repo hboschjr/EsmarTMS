@@ -33,15 +33,28 @@ import { formatMoney, formatZar } from '../format';
 import {
   canActivateLoad,
   canAddLeg,
+  canCreateOverride,
+  canEditClosedLeg,
+  canEditClosedLoad,
   canEditLeg,
   canEditLoadFields,
   canEditLoadValue,
   canLockFinancials,
+  canReadOverrideHistory,
   canSeeFinancials,
   canWriteFinancials,
   canWriteMilestone,
 } from '../roles';
-import type { DriverRow, FinancialRow, LegRow, LoadRow, MilestoneRow, TransporterRow, VehicleRow } from '../api';
+import type {
+  DriverRow,
+  FinancialRow,
+  LegRow,
+  LoadRow,
+  MilestoneRow,
+  OverrideRow,
+  TransporterRow,
+  VehicleRow,
+} from '../api';
 import { FINANCIAL_CURRENCIES, MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
 import {
@@ -91,6 +104,59 @@ export interface LegValues {
   loadingAddress: string | null;
   offloadingAddress: string | null;
   driverId: string | null;
+}
+
+/**
+ * The values of the form of a grant.
+ *
+ * THE THREE FIELDS OF THE GRANT
+ *   The truck, the value and the day are named by the reader: they are the
+ *   state that the grant says that the load has.  The value is the STRING
+ *   that was typed and it is never a number of JavaScript.
+ */
+export interface OverrideValues {
+  /** The leg that the grant is for - management chooses it. */
+  legId: string;
+  /** The why of the grant - the words of the reader. */
+  reason: string;
+  /** The truck that the grant names. */
+  grantedVehicleId: string;
+  /** The value that the grant names - the STRING that was typed. */
+  grantedValueZar: string;
+  /** The day that the grant names. */
+  grantedDeliveryDate: string;
+}
+
+/**
+ * The values of the form of the edit of a CLOSED load.
+ *
+ * THE REASON IS FRESH
+ *   The reason is a field of the form like every other field, and it starts
+ *   empty: the server stores the reason of the last edit as NULL.
+ */
+export interface LockedLoadValues {
+  customerReference: string;
+  customerRequestDetails: string;
+  commercialRequirements: string;
+  depot: string;
+  controller: string;
+  loadconSentToTransporterAt: string;
+  loadconSentToCustomerAt: string;
+  /** The value of the load - the STRING that was typed. */
+  loadValue: string;
+  /** The why of the edit - the words of the reader. */
+  editReason: string;
+}
+
+/** The values of the form of the edit of a CLOSED leg. */
+export interface LockedLegValues {
+  loadingAddress: string;
+  offloadingAddress: string;
+  driverId: string;
+  vehicleId: string;
+  deliveryDate: string;
+  /** The why of the edit - the words of the reader. */
+  editReason: string;
 }
 
 /** The values of the form of a milestone. */
@@ -153,6 +219,22 @@ export interface LoadDetailContext {
   financials: Map<string, FinancialRow | null>;
   /** The drivers of the transporters of the legs - by the id of the driver. */
   drivers: Map<string, DriverRow>;
+  /**
+   * THE HISTORY OF THE GRANTS - by the id of the leg.
+   *
+   * A leg that has no grant is a null in the map and NOT an empty list - and a
+   * leg that has no grant shows NOTHING at all: the word of an override may
+   * not be on the screen of a leg without a grant.
+   */
+  overrides: Map<string, OverrideRow[]>;
+  /**
+   * THE TRUCKS OF THE TRANSPORTERS OF THE LEGS - by the id of the transporter.
+   *
+   * The trucks of the form of a grant and of the edit of a closed leg are the
+   * trucks of the transporter of the leg - they are read when the form is
+   * opened.
+   */
+  vehicles: Map<string, VehicleRow[]>;
   /** The transporters of the pick-list. */
   transporters: TransporterRow[];
   /** The registration of the truck of a leg - when it could be read. */
@@ -203,6 +285,30 @@ export interface LoadDetailContext {
   financialAddTouched: ReadonlySet<string>;
   /** The fields of the form of the edit of the money that the reader TYPED in. */
   financialEditTouched: ReadonlySet<string>;
+  /** Whether the form of a grant is open. */
+  granting: boolean;
+  /**
+   * The values that were typed in the form of a grant - they are the defaults
+   * of the form after a refusal, because a refusal may never throw the work
+   * of the reader away (Dennis S9).
+   */
+  overrideDraft: OverrideValues | null;
+  /** Whether the form of the edit of a closed load is open. */
+  editingClosedLoad: boolean;
+  /**
+   * The values that were typed in the form of the edit of a closed load - and
+   * the fields that the reader TYPED in, because only those go out with the
+   * write.
+   */
+  lockedLoadDraft: { values: LockedLoadValues | null; touched: ReadonlySet<string> } | null;
+  /** The fields of the form of the edit of a closed load that the reader TYPED in. */
+  lockedLoadTouched: ReadonlySet<string>;
+  /** The leg whose form of the edit of a closed leg is open. */
+  editingClosedLeg: string | null;
+  /** The values that were typed in the form of the edit of a closed leg. */
+  lockedLegDraft: { values: LockedLegValues | null; touched: ReadonlySet<string> } | null;
+  /** The fields of the form of the edit of a closed leg that the reader TYPED in. */
+  lockedLegTouched: ReadonlySet<string>;
   /** The refusal of the last action - and the place where it belongs. */
   message: ActionMessage | null;
   errors: Map<string, string>;
@@ -268,6 +374,44 @@ export interface LoadDetailContext {
     dayBadInput?: boolean,
   ) => void;
   onPickLists: (transporterId: string) => Promise<PickLists>;
+  /** Opens the form of a grant. */
+  onGrantOpen: () => void;
+  /** Throws the form of a grant away - NOTHING is written. */
+  onCancelGrant: () => void;
+  /** Saves a grant. */
+  onSaveOverride: (values: OverrideValues, button: HTMLButtonElement) => void;
+  /** Opens the form of the edit of a closed load. */
+  onEditClosedLoad: () => void;
+  /** Throws the form of the edit of a closed load away. */
+  onCancelClosedLoad: () => void;
+  /** Saves the edit of a closed load. */
+  onSaveClosedLoad: (
+    values: LockedLoadValues,
+    touched: ReadonlySet<string>,
+    button: HTMLButtonElement,
+  ) => void;
+  /** Opens the form of the edit of a closed leg. */
+  onEditClosedLeg: (legId: string) => void;
+  /** Throws the form of the edit of a closed leg away. */
+  onCancelClosedLeg: () => void;
+  /** Saves the edit of a closed leg. */
+  onSaveClosedLeg: (
+    legId: string,
+    values: LockedLegValues,
+    touched: ReadonlySet<string>,
+    button: HTMLButtonElement,
+  ) => void;
+  /**
+   * Called when the reader TYPES in a field of the form of the edit of a closed
+   * load - the draft follows the typing and the fields that were typed in are
+   * the fields that go out with the write.
+   */
+  onLockedLoadTyped: (field: string, values: LockedLoadValues) => void;
+  /**
+   * Called when the reader TYPES in a field of the form of the edit of a
+   * closed leg.
+   */
+  onLockedLegTyped: (legId: string, field: string, values: LockedLegValues) => void;
 }
 
 /** The words of the six types of a milestone. */
@@ -348,6 +492,33 @@ function refusalOf(scope: string, message: ActionMessage | null): HTMLElement | 
   if (!message || message.scope !== scope) return null;
 
   return alertBox(message.text);
+}
+
+/**
+ * Fills a pick-list with options - and chooses the one that is named.
+ *
+ * THE OPTIONS OF THE BROWSER
+ *   A pick-list that is filled again keeps the choice that it had, when that
+ *   choice is still one of the options.
+ *
+ * @param control the control of the pick-list
+ * @param options the options of the list
+ * @param value   the option that is chosen
+ */
+function replaceOptions(control: HTMLSelectElement | null, options: Option[], value: string): void {
+  if (!control) return;
+
+  const chosen = options.some((option) => option.value === value) ? value : '';
+
+  control.replaceChildren();
+
+  for (const option of options) {
+    const node = el('option', { value: option.value }, option.label);
+
+    if (option.value === chosen) node.setAttribute('selected', '');
+
+    control.appendChild(node);
+  }
 }
 
 /**
@@ -654,6 +825,536 @@ function legEditForm(context: LoadDetailContext, leg: LegRow): HTMLElement {
       },
       save,
     );
+  });
+
+  return form;
+}
+
+// ---------------------------------------------------------------------------
+// THE GRANTS AND THE CLOSED ROWS - UI-3
+// ---------------------------------------------------------------------------
+
+/** The fields of the business of the form of the edit of a closed load. */
+export const LOCKED_LOAD_FIELDS = [
+  'customer_reference',
+  'customer_request_details',
+  'commercial_requirements',
+  'depot',
+  'controller',
+  'loadcon_sent_to_transporter_at',
+  'loadcon_sent_to_customer_at',
+  'load_value_zar',
+];
+
+/** The fields of the business of the form of the edit of a closed leg. */
+export const LOCKED_LEG_FIELDS = [
+  'loading_address',
+  'offloading_address',
+  'driver_id',
+  'vehicle_id',
+  'delivery_date',
+];
+
+/**
+ * Whether a refusal is the refusal of the GIT.
+ *
+ * THE WORDS OF THE SERVER
+ *   The refusals of the GIT begin with "GIT: " - they are the refusals of
+ *   the invariant of the cover.  A refusal that is not a refusal of the GIT
+ *   opens no way to a grant.
+ *
+ * @param message the refusal of the server
+ * @returns true when the refusal is a refusal of the GIT
+ */
+function isGitRefusal(message: string | null | undefined): boolean {
+  if (typeof message !== 'string') return false;
+
+  return message.trim().toUpperCase().startsWith('GIT:');
+}
+
+/**
+ * The refusal of the GIT that the reader may grant against - the refusal of
+ * the load, the refusal of one of its legs or the refusal of the edit of a
+ * closed row.
+ *
+ * A GIT-REFUSED EDIT OPENS THE SAME WAY
+ *   The edit of a closed row that the GIT refuses may be granted against as
+ *   well - and the edit keeps its fields and its reason while the grant is
+ *   made.
+ *
+ * @param context what the detail needs
+ * @returns the refusal, or null when there is none
+ */
+function gitRefusalOf(context: LoadDetailContext): string | null {
+  const ofTheLoad = context.errors.get(context.load.id);
+
+  if (isGitRefusal(ofTheLoad)) return ofTheLoad ?? null;
+
+  for (const leg of context.legs) {
+    const ofTheLeg = context.errors.get(leg.id);
+
+    if (isGitRefusal(ofTheLeg)) return ofTheLeg ?? null;
+  }
+
+  // THE REFUSAL OF THE EDIT OF A CLOSED ROW - the edit of a closed load and
+  // the edit of a closed leg.
+  if (context.message && isGitRefusal(context.message.text)) return context.message.text;
+
+  return null;
+}
+
+/**
+ * The values of the form of the edit of a closed load.
+ *
+ * @param form the form
+ * @returns the values
+ */
+function lockedLoadValuesOf(form: HTMLFormElement): LockedLoadValues {
+  return {
+    customerReference: valueOf(form, 'customer_reference'),
+    customerRequestDetails: valueOf(form, 'customer_request_details'),
+    commercialRequirements: valueOf(form, 'commercial_requirements'),
+    depot: valueOf(form, 'depot'),
+    controller: valueOf(form, 'controller'),
+    loadconSentToTransporterAt: valueOf(form, 'loadcon_sent_to_transporter_at'),
+    loadconSentToCustomerAt: valueOf(form, 'loadcon_sent_to_customer_at'),
+    loadValue: valueOf(form, 'load_value_zar'),
+    editReason: valueOf(form, 'edit_reason'),
+  };
+}
+
+/**
+ * The values of the form of the edit of a closed leg.
+ *
+ * @param form the form
+ * @returns the values
+ */
+function lockedLegValuesOf(form: HTMLFormElement): LockedLegValues {
+  return {
+    loadingAddress: valueOf(form, 'loading_address'),
+    offloadingAddress: valueOf(form, 'offloading_address'),
+    driverId: valueOf(form, 'driver_id'),
+    vehicleId: valueOf(form, 'vehicle_id'),
+    deliveryDate: valueOf(form, 'delivery_date'),
+    editReason: valueOf(form, 'edit_reason'),
+  };
+}
+
+/**
+ * Builds the history of the grants of a leg.
+ *
+ * THE HISTORY IS READ ONLY
+ *   The grants are facts: the reason, the truck, the value and the day that
+ *   were granted, the snapshot of the policy that the server took, the maker,
+ *   the moment and the fields of the voiding.  The screen shows them and it
+ *   NEVER computes a badge of its own: the server is the judge of a grant.
+ *
+ * A LEG WITHOUT A GRANT SHOWS NOTHING
+ *   The block is built only when the leg HAS a grant - the word of an
+ *   override may not be on the screen of a leg without a grant.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @returns the block, or null when the leg has no grant
+ */
+function overrideHistory(context: LoadDetailContext, leg: LegRow): HTMLElement | null {
+  const grants = context.overrides.get(leg.id) ?? [];
+
+  if (grants.length === 0) return null;
+
+  const rows = grants.map((grant) => {
+    const registration = grant.granted_vehicle_id
+      ? context.registrations.get(grant.granted_vehicle_id)
+      : undefined;
+
+    return el(
+      'tr',
+      // The id of the record in the markup - two grants with the same words
+      // have the same text, and only the id tells them apart.
+      { 'data-override-id': grant.id },
+      el('td', { 'data-label': 'Reason' }, text(grant.reason)),
+      el('td', { 'data-label': 'Truck' }, text(registration ?? grant.granted_vehicle_id)),
+      el('td', { 'data-label': 'Value (ZAR)' }, formatZar(grant.granted_value_zar)),
+      el('td', { 'data-label': 'Delivery date' }, text(grant.granted_delivery_date)),
+      el('td', { 'data-label': 'Policy' }, text(grant.granted_policy_number)),
+      el('td', { 'data-label': 'Cover (ZAR)' }, formatZar(grant.granted_cover_limit_zar)),
+      el('td', { 'data-label': 'Policy expiry' }, text(grant.granted_policy_expiry)),
+      el('td', { 'data-label': 'Created at' }, text(grant.created_at)),
+      el('td', { 'data-label': 'Created by' }, text(grant.created_by)),
+      el('td', { 'data-label': 'Voided at' }, text(grant.voided_at)),
+      el('td', { 'data-label': 'Voided reason' }, text(grant.voided_reason)),
+    );
+  });
+
+  const table = el(
+    'table',
+    { class: 'table' },
+    el('caption', { class: 'visually-hidden' }, 'The GIT overrides of the leg'),
+    el(
+      'thead',
+      {},
+      el(
+        'tr',
+        {},
+        el('th', { scope: 'col' }, 'Reason'),
+        el('th', { scope: 'col' }, 'Truck'),
+        el('th', { scope: 'col' }, 'Value (ZAR)'),
+        el('th', { scope: 'col' }, 'Delivery date'),
+        el('th', { scope: 'col' }, 'Policy'),
+        el('th', { scope: 'col' }, 'Cover (ZAR)'),
+        el('th', { scope: 'col' }, 'Policy expiry'),
+        el('th', { scope: 'col' }, 'Created at'),
+        el('th', { scope: 'col' }, 'Created by'),
+        el('th', { scope: 'col' }, 'Voided at'),
+        el('th', { scope: 'col' }, 'Voided reason'),
+      ),
+    ),
+    el('tbody', {}, ...rows),
+  );
+
+  return el('div', { class: 'override-block' }, el('h4', {}, 'The GIT overrides of the leg'), table);
+}
+
+/**
+ * Builds the form of a grant of the GIT.
+ *
+ * THE LEG IS CHOSEN BY MANAGEMENT
+ *   A refusal of the GIT does not name a leg: an ML has more than one leg and
+ *   the grant of one leg never carries the other.  The form carries the legs
+ *   of the load and management chooses the leg that the grant is for.
+ *
+ * THE THREE FIELDS OF THE GRANT
+ *   The truck, the value and the day are filled with the state of the leg that
+ *   is chosen: the truck of the leg, the value of the load and the day of the
+ *   leg.  Management may change them to the state that is meant.
+ *
+ * THE MONEY IS TEXT
+ *   The value of the grant is the PLAIN DECIMAL of the load and it goes as the
+ *   STRING that was typed - never as the money of South Africa and never as a
+ *   number of JavaScript.
+ *
+ * @param context what the detail needs
+ * @returns the form
+ */
+function overrideForm(context: LoadDetailContext): HTMLElement {
+  const scope = 'git-override';
+  const form = el('form', { class: 'form', 'data-form': 'git-override' });
+
+  const draft = context.overrideDraft;
+
+  // THE LEG OF THE GRANT - management chooses it, and a load that has ONE leg
+  // may have it already.  A load that has MORE than one leg is never guessed:
+  // the grant of one leg never carries the other.
+  const legOptions: Option[] = [{ value: '', label: 'Choose the leg' }];
+
+  for (const leg of context.legs) {
+    legOptions.push({ value: leg.id, label: `Leg ${text(leg.seq)}` });
+  }
+
+  const legOfTheDraft = draft?.legId ?? '';
+  const legOfTheForm = legOfTheDraft !== '' ? legOfTheDraft : context.legs.length === 1 ? context.legs[0].id : '';
+
+  const chosenLeg = context.legs.find((leg) => leg.id === legOfTheForm) ?? null;
+
+  // THE TRUCKS OF THE TRANSPORTER OF THE LEG - they were read when the form
+  // was opened.
+  const vehicles = chosenLeg?.transporter_id
+    ? context.vehicles.get(chosenLeg.transporter_id) ?? []
+    : [];
+
+  const legField = selectField(scope, 'Leg', 'leg_id', legOptions, legOfTheForm);
+  const vehicleField = selectField(
+    scope,
+    'Truck',
+    'granted_vehicle_id',
+    vehicleOptions(vehicles),
+    draft?.grantedVehicleId ?? chosenLeg?.vehicle_id ?? '',
+  );
+  const valueField = textField(
+    scope,
+    'Value of the grant (ZAR)',
+    'granted_value_zar',
+    draft?.grantedValueZar ?? '',
+  );
+  const dayField = textField(
+    scope,
+    'Delivery date',
+    'granted_delivery_date',
+    draft?.grantedDeliveryDate ?? '',
+    undefined,
+    'date',
+  );
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    legField,
+    vehicleField,
+    valueField,
+    dayField,
+    textAreaField(scope, 'Reason of the grant', 'reason', draft?.reason ?? ''),
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  // THE REFUSAL THAT BROUGHT THE READER HERE - it is shown beside the button
+  // of the save, and the refusal of the last save takes its place.
+  const refusal = refusalOf(scope, context.message) ?? gitRefusalBox(context);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelGrant());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  const legControl = legField.querySelector('select');
+  const vehicleControl = vehicleField.querySelector('select');
+  const valueControl = valueField.querySelector('input');
+  const dayControl = dayField.querySelector('input');
+
+  /**
+   * Fills the form with the state of the leg that is chosen.
+   *
+   * @param leg the leg - null when there is none
+   */
+  const fillForLeg = (leg: LegRow | null): void => {
+    if (!leg) return;
+
+    const trucks = leg.transporter_id ? context.vehicles.get(leg.transporter_id) ?? [] : [];
+
+    replaceOptions(vehicleControl, vehicleOptions(trucks), leg.vehicle_id ?? '');
+
+    if (valueControl) valueControl.value = loadValueText(context.load.load_value_zar);
+    if (dayControl) dayControl.value = leg.delivery_date ?? '';
+  };
+
+  // THE LEG CHANGES - the truck, the value and the day follow the leg.
+  if (legControl) {
+    legControl.addEventListener('change', () => {
+      const chosen = context.legs.find((leg) => leg.id === legControl.value);
+
+      fillForLeg(chosen ?? null);
+    });
+  }
+
+  // THE FORM OPENS WITH THE STATE OF THE LEG - but a form that was refused
+  // keeps the values that were typed.
+  if (!draft) fillForLeg(chosenLeg);
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveOverride(
+      {
+        legId: valueOf(form, 'leg_id'),
+        reason: valueOf(form, 'reason'),
+        grantedVehicleId: valueOf(form, 'granted_vehicle_id'),
+        grantedValueZar: valueOf(form, 'granted_value_zar'),
+        grantedDeliveryDate: valueOf(form, 'granted_delivery_date'),
+      },
+      save,
+    );
+  });
+
+  return form;
+}
+
+/**
+ * The box of the refusal of the GIT that brought the reader to the grant.
+ *
+ * @param context what the detail needs
+ * @returns the box, or null when there is no refusal of the GIT
+ */
+function gitRefusalBox(context: LoadDetailContext): HTMLElement | null {
+  const refusal = gitRefusalOf(context);
+
+  if (refusal === null) return null;
+
+  return alertBox(refusal);
+}
+
+/**
+ * Builds the form of the edit of a CLOSED load.
+ *
+ * THE FIELDS OF THE EDIT
+ *   The seven fields of BE-1, the value of the load and the reason.  The
+ *   status, the id, the loadcon, the kind, the maker, the moment and the
+ *   snapshot of the GIT belong to the server: they are never in the body.
+ *
+ * THE REASON IS FRESH
+ *   The reason starts empty: the server stores the reason of the last edit as
+ *   NULL and a later edit needs a reason of its own.
+ *
+ * THE TYPING OF THE READER
+ *   Only the fields that the reader TYPED in go out with the write: the edit
+ *   of another field may never revert what another session saved in the
+ *   meantime.
+ *
+ * @param context what the detail needs
+ * @returns the form
+ */
+function lockedLoadEditForm(context: LoadDetailContext): HTMLElement {
+  const scope = 'load-locked-edit';
+  const load = context.load;
+  const draft = context.lockedLoadDraft;
+  const values = draft?.values;
+
+  const form = el('form', { class: 'form', 'data-form': 'load-locked-edit' });
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    textField(scope, 'Customer reference', 'customer_reference', values?.customerReference ?? load.customer_reference),
+    textAreaField(scope, 'Request details', 'customer_request_details', values?.customerRequestDetails ?? load.customer_request_details),
+    textAreaField(scope, 'Commercial requirements', 'commercial_requirements', values?.commercialRequirements ?? load.commercial_requirements),
+    textField(scope, 'Depot', 'depot', values?.depot ?? load.depot),
+    textField(scope, 'Controller', 'controller', values?.controller ?? load.controller),
+    textField(scope, 'Loadcon sent to the transporter', 'loadcon_sent_to_transporter_at', values?.loadconSentToTransporterAt ?? localInputValue(load.loadcon_sent_to_transporter_at), undefined, 'datetime-local'),
+    textField(scope, 'Loadcon sent to the customer', 'loadcon_sent_to_customer_at', values?.loadconSentToCustomerAt ?? localInputValue(load.loadcon_sent_to_customer_at), undefined, 'datetime-local'),
+    textField(scope, 'Load value (ZAR)', 'load_value_zar', values?.loadValue ?? loadValueText(load.load_value_zar)),
+    textAreaField(scope, 'Reason of the edit', 'edit_reason', values?.editReason ?? ''),
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  // THE REFUSAL OF THE EDIT - and the form of the grant carries it while it
+  // is open: there is ONE box of a refusal on the screen.
+  const refusal = context.granting ? null : refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelClosedLoad());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  // THE TYPING OF THE READER - the draft follows the typing, so that a paint
+  // of the same screen may never throw the work of the reader away, and the
+  // fields that were typed in are the fields that go out with the write.
+  for (const name of [...LOCKED_LOAD_FIELDS, 'edit_reason']) {
+    const control = form.elements.namedItem(name) as
+      | HTMLInputElement
+      | HTMLSelectElement
+      | HTMLTextAreaElement
+      | null;
+
+    if (!control) continue;
+
+    const report = (): void => {
+      context.onLockedLoadTyped(name, lockedLoadValuesOf(form));
+    };
+
+    control.addEventListener('input', report);
+    control.addEventListener('change', report);
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveClosedLoad(lockedLoadValuesOf(form), context.lockedLoadTouched, save);
+  });
+
+  return form;
+}
+
+/**
+ * Builds the form of the edit of a CLOSED leg.
+ *
+ * THE FIELDS OF THE EDIT
+ *   The two addresses, the driver, the truck and the day - and the reason.
+ *   The status, the id, the load of the leg, the maker, the moment, the
+ *   sequence, the transporter and the snapshot of the GIT belong to the
+ *   server: they are never in the body.
+ *
+ * @param context what the detail needs
+ * @param leg     the leg
+ * @returns the form
+ */
+function lockedLegEditForm(context: LoadDetailContext, leg: LegRow): HTMLElement {
+  const scope = `leg-locked-edit:${leg.id}`;
+  const draft = context.lockedLegDraft;
+  const values = draft?.values;
+
+  const form = el('form', { class: 'form', 'data-form': 'leg-locked-edit' });
+
+  // THE DRIVERS OF THE TRANSPORTER OF THE LEG - the map of the drivers is
+  // keyed by the id of the DRIVER, so the transporter is not looked up in it.
+  const drivers: DriverRow[] = [];
+
+  if (leg.transporter_id) {
+    for (const driver of context.drivers.values()) {
+      if (driver.transporter_id === leg.transporter_id) drivers.push(driver);
+    }
+  }
+
+  const driverOptionsOfLeg = driverOptions(drivers);
+
+  if (leg.driver_id && !driverOptionsOfLeg.some((option) => option.value === leg.driver_id)) {
+    driverOptionsOfLeg.push({ value: leg.driver_id, label: text(leg.driver_id) });
+  }
+
+  // THE TRUCKS OF THE TRANSPORTER OF THE LEG - they were read when the form
+  // was opened.
+  const vehicles = leg.transporter_id ? context.vehicles.get(leg.transporter_id) ?? [] : [];
+
+  const fields = el(
+    'div',
+    { class: 'form-grid' },
+    textField(scope, 'Loading address', 'loading_address', values?.loadingAddress ?? leg.loading_address),
+    textField(scope, 'Offloading address', 'offloading_address', values?.offloadingAddress ?? leg.offloading_address),
+    selectField(scope, 'Driver', 'driver_id', driverOptionsOfLeg, values?.driverId ?? leg.driver_id ?? ''),
+    selectField(scope, 'Truck', 'vehicle_id', vehicleOptions(vehicles), values?.vehicleId ?? leg.vehicle_id ?? ''),
+    textField(scope, 'Delivery date', 'delivery_date', values?.deliveryDate ?? leg.delivery_date, undefined, 'date'),
+    textAreaField(scope, 'Reason of the edit', 'edit_reason', values?.editReason ?? ''),
+  );
+
+  fields.appendChild(el('p', { class: 'hint' }, 'Up to 200 characters'));
+
+  // THE REFUSAL OF THE EDIT - and the form of the grant carries it while it
+  // is open: there is ONE box of a refusal on the screen.
+  const refusal = context.granting ? null : refusalOf(scope, context.message);
+
+  if (refusal) fields.appendChild(refusal);
+
+  const save = saveButton(scope);
+  const cancel = cancelButton(scope);
+
+  cancel.addEventListener('click', () => context.onCancelClosedLeg());
+
+  form.appendChild(fields);
+  form.appendChild(el('div', { class: 'actions' }, save, cancel));
+
+  // THE TYPING OF THE READER - the draft follows the typing, so that a paint
+  // of the same screen may never throw the work of the reader away, and the
+  // fields that were typed in are the fields that go out with the write.
+  for (const name of [...LOCKED_LEG_FIELDS, 'edit_reason']) {
+    const control = form.elements.namedItem(name) as
+      | HTMLInputElement
+      | HTMLSelectElement
+      | HTMLTextAreaElement
+      | null;
+
+    if (!control) continue;
+
+    const report = (): void => {
+      context.onLockedLegTyped(leg.id, name, lockedLegValuesOf(form));
+    };
+
+    control.addEventListener('input', report);
+    control.addEventListener('change', report);
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    context.onSaveClosedLeg(leg.id, lockedLegValuesOf(form), context.lockedLegTouched, save);
   });
 
   return form;
@@ -1147,10 +1848,37 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     loadActions.appendChild(edit);
   }
 
+  // THE GRANT OF THE GIT - management grants it after a refusal of the GIT.
+  // The grant is for ONE leg and management chooses the leg in the form.
+  if (canCreateOverride(context.role) && gitRefusalOf(context) !== null) {
+    const grant = el('button', { type: 'button', class: 'button button-primary' }, 'Grant GIT override');
+
+    grant.addEventListener('click', () => context.onGrantOpen());
+
+    loadActions.appendChild(grant);
+  }
+
+  // THE EDIT OF A CLOSED LOAD - management edits it with a fresh reason.  The
+  // switch of the server is NOT read, so its off state does not hide the
+  // button: the refusal of the server reaches the reader in its own words.
+  if (canEditClosedLoad(context.role, context.load.status)) {
+    const edit = el('button', { type: 'button', class: 'button' }, 'Edit with reason');
+
+    edit.setAttribute('aria-pressed', context.editingClosedLoad ? 'true' : 'false');
+    edit.addEventListener('click', () => context.onEditClosedLoad());
+
+    loadActions.appendChild(edit);
+  }
+
   const loadStatus = el('dd', { class: 'cell-status' }, text(context.load.status));
   const loadRefusal = context.errors.get(context.load.id);
 
-  if (loadRefusal) loadStatus.appendChild(alertBox(loadRefusal));
+  // THE REFUSAL OF THE GIT IS CARRIED BY THE FORM OF THE GRANT - the form is
+  // where the reader acts on it, and there is ONE box of a refusal on the
+  // screen.
+  if (loadRefusal && !(context.granting && isGitRefusal(loadRefusal))) {
+    loadStatus.appendChild(alertBox(loadRefusal));
+  }
 
   const load = el(
     'section',
@@ -1177,11 +1905,17 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
 
   if (activationRefusal) load.appendChild(activationRefusal);
 
+  // THE FORM OF THE GRANT - it is opened by the button that grants and it
+  // closes when the reader cancels it or when the grant is saved.
+  if (context.granting) load.appendChild(overrideForm(context));
+
   // THE FIELDS OF BE-1 -------------------------------------------------------
 
   const be1 = el('section', { class: 'card' }, el('h2', {}, 'The fields of BE-1'));
 
-  if (mayEditFields && context.editing) {
+  if (context.editingClosedLoad) {
+    be1.appendChild(lockedLoadEditForm(context));
+  } else if (mayEditFields && context.editing) {
     be1.appendChild(loadEditForm(context));
   } else {
     be1.appendChild(
@@ -1212,7 +1946,12 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
     const status = el('td', { class: 'cell-status', 'data-label': 'Status' }, text(leg.status));
     const refusal = context.errors.get(leg.id);
 
-    if (refusal) status.appendChild(alertBox(refusal));
+    // THE REFUSAL OF THE GIT IS CARRIED BY THE FORM OF THE GRANT - the form is
+    // where the reader acts on it, and there is ONE box of a refusal on the
+    // screen.
+    if (refusal && !(context.granting && isGitRefusal(refusal))) {
+      status.appendChild(alertBox(refusal));
+    }
 
     const actions = el('td', { class: 'cell-actions', 'data-label': 'Actions' });
 
@@ -1396,6 +2135,28 @@ function legBlock(context: LoadDetailContext, leg: LegRow): HTMLElement {
   // for the role that may not read the money.
   if (canSeeFinancials(context.role)) {
     block.appendChild(financialBlock(context, leg));
+  }
+
+  // THE HISTORY OF THE GRANTS - the four office roles read it, and a leg
+  // without a grant shows NOTHING of it.
+  if (canReadOverrideHistory(context.role)) {
+    const history = overrideHistory(context, leg);
+
+    if (history) block.appendChild(history);
+  }
+
+  // THE EDIT OF A CLOSED LEG - management edits it with a fresh reason.
+  if (canEditClosedLeg(context.role, leg.status)) {
+    const edit = el('button', { type: 'button', class: 'button button-small' }, 'Edit with reason');
+
+    edit.setAttribute('aria-pressed', context.editingClosedLeg === leg.id ? 'true' : 'false');
+    edit.addEventListener('click', () => context.onEditClosedLeg(leg.id));
+
+    block.appendChild(el('div', { class: 'actions' }, edit));
+  }
+
+  if (context.editingClosedLeg === leg.id) {
+    block.appendChild(lockedLegEditForm(context, leg));
   }
 
   if (context.editing && canEditLeg(context.role, context.load.status, leg.status)) {

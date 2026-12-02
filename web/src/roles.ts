@@ -59,6 +59,19 @@ const FINANCIAL_WRITE_ROLES = ['finance', 'management', 'operations'];
 const FINANCIAL_LOCK_ROLES = ['finance', 'management'];
 
 /**
+ * The roles that READ the history of the GIT overrides - the four office roles.
+ * The grant is read by everybody of the office and it is WRITTEN by management
+ * alone.
+ */
+const OVERRIDE_READ_ROLES = ['finance', 'administration', 'operations', 'management'];
+
+/**
+ * The role that GRANTS a GIT override - management alone.  The grants of the
+ * database are the guard of the data; this list only chooses the button.
+ */
+const OVERRIDE_CREATE_ROLES = ['management'];
+
+/**
  * The role of a row, in lower case.
  *
  * @param role the role
@@ -105,6 +118,20 @@ export function isOpenStatus(status: string | null | undefined): boolean {
   const value = normalise(status);
 
   return value !== 'delivered' && value !== 'cancelled';
+}
+
+/**
+ * Whether a status is closed - a delivered or a cancelled row.  The row of such
+ * a status is locked for the edits of the fields and it may only be edited by
+ * management, with a reason.
+ *
+ * @param status the status
+ * @returns true when the row is closed
+ */
+export function isClosedStatus(status: string | null | undefined): boolean {
+  const value = normalise(status);
+
+  return value === 'delivered' || value === 'cancelled';
 }
 
 /**
@@ -274,4 +301,72 @@ export function canWriteFinancials(role: string | null | undefined): boolean {
  */
 export function canLockFinancials(role: string | null | undefined): boolean {
   return FINANCIAL_LOCK_ROLES.includes(normalise(role));
+}
+
+/**
+ * Whether the role of the caller READS the history of the GIT overrides.
+ *
+ * THE MATRIX OF THE READ
+ *   Finance, administration, operations and management read the history.  The
+ *   history is a fact of the leg and the office reads it like every other
+ *   fact of the leg.  The roles that get no interface read nothing.
+ *
+ * @param role the role
+ * @returns true when the role reads the history
+ */
+export function canReadOverrideHistory(role: string | null | undefined): boolean {
+  return OVERRIDE_READ_ROLES.includes(normalise(role));
+}
+
+/**
+ * Whether the role of the caller MAY GRANT a GIT override.  Management alone
+ * grants - the guard of the data stays in the grants and in the policies of
+ * the database.
+ *
+ * @param role the role
+ * @returns true when the role may grant
+ */
+export function canCreateOverride(role: string | null | undefined): boolean {
+  return OVERRIDE_CREATE_ROLES.includes(normalise(role));
+}
+
+/**
+ * Whether the role of the caller may EDIT a closed load - a delivered or a
+ * cancelled load.  Management alone edits it, with the changed fields and a
+ * fresh reason; the other office roles read it and only read it.
+ *
+ * THE SWITCH OF THE SERVER IS NOT READ
+ *   The switch that the server keeps is never read by the interface, so its
+ *   off state does not hide the button: the refusal of the server reaches the
+ *   reader in the words of the server.
+ *
+ * @param role       the role
+ * @param loadStatus the status of the load
+ * @returns true when the role may edit the closed load
+ */
+export function canEditClosedLoad(
+  role: string | null | undefined,
+  loadStatus: string | null | undefined,
+): boolean {
+  if (!OVERRIDE_CREATE_ROLES.includes(normalise(role))) return false;
+
+  return isClosedStatus(loadStatus);
+}
+
+/**
+ * Whether the role of the caller may EDIT a closed leg - a delivered or a
+ * cancelled leg.  Management alone edits it, with the changed fields and a
+ * fresh reason.
+ *
+ * @param role      the role
+ * @param legStatus the status of the leg
+ * @returns true when the role may edit the closed leg
+ */
+export function canEditClosedLeg(
+  role: string | null | undefined,
+  legStatus: string | null | undefined,
+): boolean {
+  if (!OVERRIDE_CREATE_ROLES.includes(normalise(role))) return false;
+
+  return isClosedStatus(legStatus);
 }

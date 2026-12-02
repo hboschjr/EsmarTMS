@@ -60,6 +60,7 @@ import {
   financialLockPayload,
   financialUnlockPayload,
   financialUpdatePayload,
+  RATE_DATE_REFUSAL,
 } from './api';
 import type {
   CustomerRow,
@@ -287,6 +288,17 @@ interface FinancialDraft {
   legId: string;
   /** The values that were typed - by the name of the field. */
   values: FinancialFormValues;
+  /**
+   * Whether the day of the rate was PARTIAL - the control of the browser could
+   * not make a day of it and its value is ''.
+   *
+   * THE FLAG SURVIVES THE PAINT
+   *   The control of the day is rebuilt by every paint and a rebuilt control
+   *   has no bad input any more - so the flag of the bad input has to be kept
+   *   with the DRAFT of the form.  A paint may never turn a day that was
+   *   refused into a day that was never typed.
+   */
+  rateDateBadInput: boolean;
 }
 
 /** The draft of the form of a new row of money. */
@@ -995,8 +1007,15 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
 
 /**
  * Opens the edit of the fields of BE-1 and of the legs - or closes it.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent: the
+ *   Edit and the Cancel may not close that form, or the refusal of the
+ *   server would land in another place than the one the reader is looking at.
  */
 function handleEdit(): void {
+  if (writing) return;
+
   editing = !editing;
   actionMessage = null;
 
@@ -1015,8 +1034,14 @@ function handleEdit(): void {
 
 /**
  * Closes the edit - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in
+ *   it - and the answer of the server has to land in THAT form.
  */
 function handleCancelEdit(): void {
+  if (writing) return;
+
   editing = false;
   editingMilestone = null;
   editDraft = null;
@@ -1381,9 +1406,17 @@ async function handleSaveMilestoneEdit(
  *   own data already, and the form of the money opens with the click and not
  *   after a read of the server.
  *
+ * WHILE A WRITE IS ON ITS WAY NOTHING OPENS
+ *   A write that is on its way has to land in the form that was sent - and
+ *   only ONE form of the money is open at a time, so a second form may only
+ *   be opened DURING a write.  The opening is therefore inert while a write
+ *   is on its way.
+ *
  * @param legId the id of the leg
  */
 function handleAddFinancialOpen(legId: string): void {
+  if (writing) return;
+
   addingFinancialFor = legId;
   editingFinancialFor = null;
   financialAddDraft = null;
@@ -1397,8 +1430,14 @@ function handleAddFinancialOpen(legId: string): void {
 
 /**
  * Closes the form of a new row of money - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in
+ *   it - and the answer of the server has to land in THAT form.
  */
 function handleCancelFinancialAdd(): void {
+  if (writing) return;
+
   addingFinancialFor = null;
   financialAddDraft = null;
   financialAddTouched.clear();
@@ -1410,9 +1449,30 @@ function handleCancelFinancialAdd(): void {
 /**
  * Opens the form of the edit of the money of a leg.
  *
+ * THE EDIT THAT IS OPENED AGAIN (C1)
+ *   The form of this leg is ALREADY open: the work of the reader may NOT be
+ *   thrown away.  The form of the money is closed and opened again, the draft
+ *   and the fields that the reader touched are cleared - and the screen keeps
+ *   the text that was typed while the draft of it is gone.  The Save then
+ *   sends nothing and the screen says that nothing was saved.
+ *
+ *   So the Edit of a leg whose form is open does NOTHING at all: no clear,
+ *   no paint - and the draft of the reader stays where it is.
+ *
+ * WHILE A WRITE IS ON ITS WAY NOTHING OPENS
+ *   A write that is on its way has to land in the form that was sent - and
+ *   only ONE form of the money is open at a time, so a second form may only
+ *   be opened DURING a write.  The opening is therefore inert while a write
+ *   is on its way.
+ *
  * @param legId the id of the leg
  */
 function handleEditFinancialOpen(legId: string): void {
+  if (writing) return;
+
+  // THE EDIT OF THE SAME LEG AGAIN - the form of this leg is already open.
+  if (editingFinancialFor === legId) return;
+
   editingFinancialFor = legId;
   addingFinancialFor = null;
   financialAddDraft = null;
@@ -1426,8 +1486,14 @@ function handleEditFinancialOpen(legId: string): void {
 
 /**
  * Closes the form of the edit of the money of a leg - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in
+ *   it - and the answer of the server has to land in THAT form.
  */
 function handleCancelFinancialEdit(): void {
+  if (writing) return;
+
   editingFinancialFor = null;
   financialEditDraft = null;
   financialEditTouched.clear();
@@ -1445,25 +1511,43 @@ function handleCancelFinancialEdit(): void {
  *   the reader away (Dennis S9) - and so that a form that is built again
  *   after a refusal carries the values that were typed.
  *
+ * THE DAY OF THE RATE THAT IS PARTIAL
+ *   The control of the day is the control of the BROWSER: a text that is not a
+ *   day is not taken by the control and its value becomes ''.  The flag of the
+ *   bad input is set by the EVENT of the typing and by nothing else, and it
+ *   stays in the draft of the form - so that a paint may never lose it.
+ *   A day that is typed VALIDLY clears the flag.
+ *
  * @param kind   "add" for a new row and "edit" for the row that is there
  * @param legId  the id of the leg
  * @param field  the name of the field that was typed in
  * @param values the values of the form - by the name of the field
+ * @param dayBadInput whether the control of the day carries no day
  */
 function handleFinancialTyped(
   kind: 'add' | 'edit',
   legId: string,
   field: string,
   values: FinancialFormValues,
+  dayBadInput = false,
 ): void {
   const touched = kind === 'add' ? financialAddTouched : financialEditTouched;
 
   touched.add(field);
 
+  // THE FLAG OF THE BAD INPUT OF THE DAY - it is set by the typing of the day
+  // and it is cleared by a day that is a day.  The typing of ANOTHER field
+  // never clears it: the day of the reader is still partial.
+  const before = kind === 'add' ? financialAddDraft : financialEditDraft;
+
+  const rateDateBadInput =
+    field === 'rate_date' ? dayBadInput : (before?.rateDateBadInput ?? false);
+
   const fresh: FinancialDraft = {
     loadId: loadOfTheScreen?.id ?? '',
     legId,
     values,
+    rateDateBadInput,
   };
 
   if (kind === 'add') {
@@ -1553,6 +1637,19 @@ async function handleSaveFinancialAdd(
   actionMessage = null;
 
   try {
+    // THE DAY OF THE RATE THAT IS PARTIAL (B1): the control of the browser
+    // has the bad input and the day is not a day of the calendar.  The day is
+    // refused HERE, in front of the reader, and NOTHING goes out - a write
+    // that carries rate_date NULL clears the day of the row without the
+    // reader ever asking for it.
+    if (financialAddDraft?.legId === legId && financialAddDraft.rateDateBadInput) {
+      actionMessage = { scope: `financial-add:${legId}`, text: RATE_DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     let payload;
 
     try {
@@ -1623,6 +1720,19 @@ async function handleSaveFinancialEdit(
   actionMessage = null;
 
   try {
+    // THE DAY OF THE RATE THAT IS PARTIAL (B1): the control of the browser
+    // has the bad input and the day is not a day of the calendar.  The day is
+    // refused HERE, in front of the reader, and NOTHING goes out - a write
+    // that carries rate_date NULL clears the day of the row without the
+    // reader ever asking for it.
+    if (financialEditDraft?.legId === legId && financialEditDraft.rateDateBadInput) {
+      actionMessage = { scope: `financial-edit:${legId}`, text: RATE_DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     let payload;
 
     try {

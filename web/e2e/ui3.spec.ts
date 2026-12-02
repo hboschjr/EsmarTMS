@@ -194,6 +194,23 @@ async function openLoad(page: Page, notes: string, status: string): Promise<void
 }
 
 /**
+ * The id of the load of the page - it is in the address of the detail.
+ *
+ * THE ID OF THE AUDIT ROW
+ *   The audit row of the edit of a closed row carries the id of the row that
+ *   was edited in `record_id` - and the id of a load is the uuid of its
+ *   address.
+ *
+ * @param page the page of the browser
+ * @returns the id of the load - empty when the address carries none
+ */
+function loadIdOfThePage(page: Page): string {
+  const match = /\/loads\/([0-9a-f-]{36})/.exec(page.url());
+
+  return match?.[1] ?? '';
+}
+
+/**
  * Delivers the load of the page - the button of the card of the load and NOT
  * a button of the list of the loads.
  *
@@ -258,6 +275,37 @@ async function deliveryDateOf(page: Page, seq: number): Promise<string> {
 }
 
 test.describe('the grants of the GIT - UI-3', () => {
+  // THE ORDER OF THE TESTS IS PART OF THE CONTRACT
+  //   The scenario of the over-cover ML is CONSUMED by its delivery: the
+  //   delivery closes the load and the seed makes a NEW one for the next run -
+  //   inside ONE run there is only ONE active load of the notes.
+  //
+  //   THE TEST THAT DELIVERS STAYS LAST: the two tests that only read need
+  //   that active load of the seed - with the grant of the seed on its leg 1 -
+  //   and the delivery of that load leaves nothing for a test that follows.
+  //   A test that only reads may never run after the one that delivers.
+
+  test('the history of the grants is on the screen of the leg', async ({ page }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.overCover, STATUS.overCover);
+
+    // THE REASON OF THE GRANT OF THE SEED IS ON THE SCREEN
+    await expect(page.getByText('E2E seed: a synthetic management grant for the browser tests')).toBeVisible();
+  });
+
+  test('the roles that only read do NOT see the button that grants', async ({ page }) => {
+    skipWithoutPreview();
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await openLoad(page, NOTES.overCover, STATUS.overCover);
+
+    await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
+  });
+
   test('management grants a leg and the delivery of the load is still refused', async ({
     page,
   }) => {
@@ -288,27 +336,6 @@ test.describe('the grants of the GIT - UI-3', () => {
 
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByText(/^delivered$/i).first()).toBeVisible();
-  });
-
-  test('the history of the grants is on the screen of the leg', async ({ page }) => {
-    skipWithoutPreview();
-    skipWithout('MANAGEMENT');
-
-    await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.overCover, STATUS.overCover);
-
-    // THE REASON OF THE GRANT OF THE SEED IS ON THE SCREEN
-    await expect(page.getByText('E2E seed: a synthetic management grant for the browser tests')).toBeVisible();
-  });
-
-  test('the roles that only read do NOT see the button that grants', async ({ page }) => {
-    skipWithoutPreview();
-    skipWithout('OPERATIONS');
-
-    await login(page, 'OPERATIONS');
-    await openLoad(page, NOTES.overCover, STATUS.overCover);
-
-    await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
   });
 });
 
@@ -364,16 +391,24 @@ test.describe('the edit of a closed row - UI-3', () => {
     await login(page, 'MANAGEMENT');
     await openLoad(page, NOTES.closed, STATUS.closed);
 
+    // THE ID OF THE LOAD - it is in the address of the detail page and it is
+    // the record of the audit row of the edit
+    const loadId = loadIdOfThePage(page);
+
+    expect(loadId).not.toBe('');
+
     await loadCard(page).getByRole('button', { name: /^edit with reason$/i }).click();
 
     const form = page.locator('form[data-form="load-locked-edit"]');
 
     const controller = `E2E Test UI3 Controller ${Date.now()}`;
 
+    // THE REASON IS FRESH - it carries the moment of the run: a second run on
+    // the same data can never pass on the row of the first one
+    const reason = `E2E ui3 the customer confirmed the controller of the second day ${Date.now()}`;
+
     await form.locator('input[name="controller"]').fill(controller);
-    await form
-      .locator('[name="edit_reason"]')
-      .fill('E2E ui3 the customer confirmed the controller of the second day');
+    await form.locator('[name="edit_reason"]').fill(reason);
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect(form).toHaveCount(0);
@@ -381,8 +416,17 @@ test.describe('the edit of a closed row - UI-3', () => {
     // THE SESSION OF MANAGEMENT READS THE AUDIT TRAIL - the RLS of the
     // database lets MANAGEMENT read it and nobody else.  The query runs in the
     // browser with the session of the user: the token never leaves it.
+    //
+    // THE QUERY IS PRECISE
+    //   The edit of a closed row writes TWO rows of the audit trail in the
+    //   same transaction: the row of the edit itself ('delivered_edit') and
+    //   the generic row of the update ('UPDATE') - both of them carry the same
+    //   record and the same role.  The newest row of the WHOLE table is
+    //   therefore not the row of this edit - it may even belong to another
+    //   test.  The query names the action of the edit and the record of the
+    //   load that was edited, and it takes the newest of those rows only.
     const rows = await page.evaluate(
-      async ({ url, anonKey }) => {
+      async ({ url, anonKey, recordId }) => {
         const key = Object.keys(window.localStorage).find(
           (name) => name.startsWith('sb-') && name.endsWith('-auth-token'),
         );
@@ -398,7 +442,15 @@ test.describe('the edit of a closed row - UI-3', () => {
 
         if (!token) return { error: 'there is no token in the session' };
 
-        const response = await fetch(`${url}/rest/v1/audit_log?select=action,actor_role,record_id,new_data&order=id.desc&limit=5`, {
+        const query = new URLSearchParams({
+          select: 'action,actor_role,record_id,new_data',
+          action: 'eq.delivered_edit',
+          record_id: `eq.${recordId}`,
+          order: 'id.desc',
+          limit: '1',
+        });
+
+        const response = await fetch(`${url}/rest/v1/audit_log?${query.toString()}`, {
           headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
         });
 
@@ -409,6 +461,7 @@ test.describe('the edit of a closed row - UI-3', () => {
       {
         url: process.env.E2E_SUPABASE_URL as string,
         anonKey: process.env.E2E_SUPABASE_ANON_KEY as string,
+        recordId: loadId,
       },
     );
 
@@ -421,8 +474,6 @@ test.describe('the edit of a closed row - UI-3', () => {
     expect(found.length).toBeGreaterThan(0);
     expect(found[0].action).toBe('delivered_edit');
     expect(found[0].actor_role).toBe('management');
-    expect(JSON.stringify(found[0].new_data)).toContain(
-      'the customer confirmed the controller of the second day',
-    );
+    expect(JSON.stringify(found[0].new_data)).toContain(reason);
   });
 });

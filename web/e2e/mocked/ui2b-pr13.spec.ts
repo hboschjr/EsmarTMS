@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE MONEY OF A LEG - PR13 (the tests of clean-up 3 and of the should-fixes
@@ -8,6 +8,9 @@ import { expect, test, type Page } from '@playwright/test';
 //   * B1 - a rate date that is PARTIAL (the control of the browser has the
 //     badInput and its value is '') is refused by the Save of the money and
 //     NOTHING goes out - and no write ever carries rate_date NULL;
+//   * B1 - a rate date that was CLEARED ON PURPOSE is not a partial day: the
+//     write of a row of ZAR only that carries no rate and no day goes out
+//     with rate_date NULL and usd_zar_rate NULL;
 //   * B2 - while a save is on its way, the Cancel and the opening of another
 //     form are INERT: the form that was sent stays open and the refusal of
 //     the server lands in THAT form;
@@ -25,6 +28,7 @@ import {
   holdWrites,
   insertCallsOf,
   installMock,
+  LEG_MONEY,
   LOAD_MONEY,
   moneyFixtures,
   patchCallsOf,
@@ -120,6 +124,42 @@ async function repaint(page: Page): Promise<void> {
   await expect(form).toHaveCount(0);
 }
 
+/**
+ * Makes the day of the rate a day that is PARTIAL - the way a READER makes
+ * it: a day that is a day is typed and then ONE PART OF IT IS BACKSPACED
+ * AWAY with the keyboard.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is WRITTEN into the control (fill()) is never the bad input of
+ *   the control: the control throws the text away, its value becomes '' and
+ *   it says NOTHING - and a control that was CLEARED ON PURPOSE (fill(''))
+ *   is the very same empty control with NO bad input at all.  Only the
+ *   keyboard makes the control say that it has the bad input - and the bad
+ *   input is the only thing that tells a PARTIAL day from a day that the
+ *   reader cleared on purpose.
+ *
+ * @param page the page of the browser
+ * @param form the form of the money
+ */
+async function partialRateDate(page: Page, form: Locator): Promise<void> {
+  const control = form.locator('input[name="rate_date"]');
+
+  // A DAY THAT IS A DAY ...
+  await control.fill('2030-01-01');
+
+  // ... AND THEN ONE PART OF IT IS BACKSPACED AWAY WITH THE KEYBOARD.
+  await control.click();
+  await page.keyboard.press('Backspace');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+}
+
 test.describe('PR13 - the money of a leg', () => {
   // -------------------------------------------------------------------------
   // B1 - THE DAY OF THE RATE THAT IS PARTIAL.
@@ -130,6 +170,14 @@ test.describe('PR13 - the money of a leg', () => {
   //   and NOTHING may go out - and a write that carries rate_date NULL is the
   //   worst of them: it clears the day of the row without the reader ever
   //   asking for it.
+  //
+  //   THE PARTIAL DAY IS MADE THE WAY A READER MAKES IT
+  //     The reader types a day that is a day and then backspaces ONE PART OF
+  //     IT away with the keyboard - and the control of the browser then says
+  //     that it has the bad input.  A day that is WRITTEN into the control
+  //     (fill()) is never the bad input of the control - and a control that
+  //     was cleared on purpose (fill('')) is the very same empty control with
+  //     NO bad input at all.
   // -------------------------------------------------------------------------
   test('B1: a rate date that is PARTIAL is refused by the Edit of the money and NOTHING is written', async ({
     context,
@@ -148,13 +196,10 @@ test.describe('PR13 - the money of a leg', () => {
 
     await fillMoney(form);
 
-    // A DAY THAT IS A DAY ...
-    await form.locator('input[name="rate_date"]').fill('2030-01-01');
-
-    // ... AND THEN A DAY THAT IS PARTIAL - the control of the browser refuses
-    // the text and its value becomes '' (the bad input of the control).
-    await form.locator('input[name="rate_date"]').fill('2030-01-0');
-    await expect(form.locator('input[name="rate_date"]')).toHaveValue('');
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the control of
+    // the browser refuses the day and its value becomes '' (the bad input of
+    // the control).
+    await partialRateDate(page, form);
 
     // A REPAINT OF THE SCREEN
     await repaint(page);
@@ -192,9 +237,7 @@ test.describe('PR13 - the money of a leg', () => {
 
     await fillMoney(form);
 
-    await form.locator('input[name="rate_date"]').fill('2030-01-01');
-    await form.locator('input[name="rate_date"]').fill('2030-01-0');
-    await expect(form.locator('input[name="rate_date"]')).toHaveValue('');
+    await partialRateDate(page, form);
 
     await repaint(page);
 
@@ -210,6 +253,74 @@ test.describe('PR13 - the money of a leg', () => {
         (call) => (call.body as Record<string, unknown>).rate_date === null,
       ),
     ).toHaveLength(0);
+  });
+
+  // -------------------------------------------------------------------------
+  // B1 - THE DAY OF THE RATE THAT WAS CLEARED ON PURPOSE.
+  //
+  //   The day of the rate is OPTIONAL for a row that is in ZAR only: the
+  //   reader may clear the rate and the day on purpose - and the write then
+  //   carries usd_zar_rate NULL and rate_date NULL.  A day that is PARTIAL is
+  //   not a day at all and it is refused - but a day that was CLEARED is no
+  //   day either, and it is NOT refused: the reader asked for it.
+  //
+  //   THE CLEAR IS NOT A PARTIAL DAY
+  //     The control of the browser is EMPTY after the clear and it does NOT
+  //     carry the bad input - the clear is a clear and not a half-typed day.
+  // -------------------------------------------------------------------------
+  test('B1: the rate and the day that are cleared ON PURPOSE are saved - the write carries NULL', async ({
+    context,
+    page,
+  }) => {
+    const state = stateWithMoney('operations');
+
+    // THE ROW OF ZAR ONLY THAT CARRIES A RATE AND A DAY
+    const row = state.financials.find((financial) => financial.leg_id === LEG_MONEY);
+
+    if (!row) throw new Error('The money of leg 1 is not in the fake.');
+
+    row.usd_zar_rate = '18.25';
+    row.rate_date = '2030-01-01';
+    row.rate_source = 'E2E mocked rate source';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openMoney(page, 1);
+
+    await moneySection(page, 1).getByRole('button', { name: /^edit$/i }).click();
+
+    const form = moneyForm(page, 1, 'edit');
+
+    // THE RATE AND THE DAY ARE THERE
+    await expect(form.locator('input[name="usd_zar_rate"]')).toHaveValue('18.25');
+    await expect(form.locator('input[name="rate_date"]')).toHaveValue('2030-01-01');
+
+    // AND THE READER CLEARS THEM ON PURPOSE - the control of the day is EMPTY
+    // and it carries NO bad input: a clear is not a partial day.
+    await form.locator('input[name="usd_zar_rate"]').fill('');
+    await form.locator('input[name="rate_date"]').fill('');
+
+    await expect(form.locator('input[name="rate_date"]')).toHaveValue('');
+    expect(
+      await form
+        .locator('input[name="rate_date"]')
+        .evaluate((node) => (node as HTMLInputElement).validity.badInput),
+    ).toBe(false);
+
+    // THE SAVE GOES OUT
+    await moneyForm(page, 1, 'edit').getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'leg_financials').length).toBe(1);
+
+    // AND THE WRITE CARRIES THE TWO NULLs
+    const body = patchCallsOf(state, 'leg_financials')[0].body as Record<string, unknown>;
+
+    expect(body.usd_zar_rate).toBeNull();
+    expect(body.rate_date).toBeNull();
+
+    // AND THE DAY OF THE CALENDAR NEVER REFUSED THE SAVE
+    await expect(page.getByRole('alert').filter({ hasText: /day of the calendar/i })).toHaveCount(0);
   });
 
   // -------------------------------------------------------------------------

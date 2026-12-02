@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 13
+# plan: 16
 # ---------------------------------------------------------------------------
 # tests/concurrency.sh
 #
@@ -16,7 +16,7 @@
 # The second test is the concurrent GIT race of the PR1 review (Dennis, must-fix
 # 8) - see the R1-8 section at the bottom of this file.
 #
-# Prints exactly thirteen result lines:
+# Prints exactly sixteen result lines:
 #   ok - concurrent creation issues 100 unique loadcons
 #   not ok - concurrent creation issues 100 unique loadcons (...)
 #   ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT
@@ -43,6 +43,12 @@
 #   not ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state (...)
 #   ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state
 #   not ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state (...)
+#   ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close
+#   not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (...)
+#   ok - CL3-S1: the load that an ordinary edit locked stays draft
+#   not ok - CL3-S1: the load that an ordinary edit locked stays draft (...)
+#   ok - CL3-S1: no milestone was stored under the load that was locked
+#   not ok - CL3-S1: no milestone was stored under the load that was locked (...)
 # ---------------------------------------------------------------------------
 set -u
 
@@ -76,6 +82,40 @@ LOADCON_CUSTOMER_ID="c0000000-0000-4000-8000-${RUN_TAG}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# ---------------------------------------------------------------------------
+# fixture_clash <label> <sql> - THE PRECONDITION OF A RACE
+#
+#   The fixture of a race carries the instant of the run, so it is always
+#   fresh.  This helper PROVES it: the rows of the fixture may NOT exist
+#   before the race runs.  A fixture that is already there would make the
+#   race a VACUOUS race - the setup of the case would silently keep the row
+#   of an earlier run and the assertion would be about the state of that run.
+#
+#   The output is EMPTY when the fixture is fresh and a description of the
+#   clash when it is not (or when the count could not be read at all).
+# ---------------------------------------------------------------------------
+fixture_clash() {
+  local label="$1"
+  local sql="$2"
+  local n
+  n="$("${PSQL[@]}" -c "$sql" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+  case "${n:-}" in
+    '')
+      printf 'the fixture of %s could not be read' "$label"
+      ;;
+    *[!0-9]*)
+      printf 'the fixture of %s could not be read (%s)' "$label" "$n"
+      ;;
+    0)
+      : # the fixture is fresh
+      ;;
+    *)
+      printf 'the fixture of %s is NOT fresh (%s rows are already there) - the race would be VACUOUS' \
+        "$label" "$n"
+      ;;
+  esac
+}
 
 # a customer for the new loads (the runner recreates the database every run)
 "${PSQL[@]}" -c "insert into public.customers (id, name, sage_code, sage_name)
@@ -233,31 +273,43 @@ fi
 # The source inspection of the guard (the old R1-S2c) proved nothing about
 # the behaviour - this race is the proof.
 # ---------------------------------------------------------------------------
-C_TRANSPORTER_ID='d8000000-0000-4000-8000-000000000001'
-C_REQUEST_ID='d8000000-0000-4000-8000-000000000002'
-C_ADMIN_ID='a0000000-0000-4000-8000-000000000002'
-C_MGMT1_ID='a0000000-0000-4000-8000-000000000004'
-C_MGMT2_ID='a0000000-0000-4000-8000-000000000005'
+# THE FIXTURE OF THE RACE IS FRESH ON EVERY RUN (S3)
+#
+#   The request of the race is DECIDED by the race and it may never be
+#   decided twice, so the fixture of the race may NOT be re-armed with the
+#   same ids: the ids of the fixture carry the instant of the run (RUN_TAG)
+#   and so do the mail and the SAGE code of the fixture.  The file may
+#   therefore be run again on the same database and the race is a REAL race
+#   on a fresh ground every time.
+C_TRANSPORTER_ID="d8000000-0000-4000-8000-${RUN_TAG}"
+C_REQUEST_ID="d8000001-0000-4000-8000-${RUN_TAG}"
+C_ADMIN_ID="a0000100-0000-4000-8000-${RUN_TAG}"
+C_MGMT1_ID="a0000101-0000-4000-8000-${RUN_TAG}"
+C_MGMT2_ID="a0000102-0000-4000-8000-${RUN_TAG}"
+
+# THE PRECONDITION OF THE RACE: the rows of the fixture may NOT exist yet
+C_P3C02_CLASH="$(fixture_clash 'P3-C02' "
+  select (select count(*) from public.approval_requests where id = '${C_REQUEST_ID}')
+       + (select count(*) from public.transporters    where id = '${C_TRANSPORTER_ID}')
+       + (select count(*) from auth.users where id in ('${C_ADMIN_ID}','${C_MGMT1_ID}','${C_MGMT2_ID}'))
+       + (select count(*) from public.app_users where user_id in ('${C_ADMIN_ID}','${C_MGMT1_ID}','${C_MGMT2_ID}'));")"
 
 # the users and the transporter of the race (the test files of the suite run
 # in a transaction that is rolled back, so the users of the seed are not there)
 "${PSQL[@]}" -c "
   insert into auth.users (id, email) values
-    ('${C_ADMIN_ID}',  'race-admin@test.local'),
-    ('${C_MGMT1_ID}', 'race-mgmt1@test.local'),
-    ('${C_MGMT2_ID}', 'race-mgmt2@test.local')
-  on conflict (id) do nothing;
+    ('${C_ADMIN_ID}',  'race-admin-${RUN_TAG}@test.local'),
+    ('${C_MGMT1_ID}', 'race-mgmt1-${RUN_TAG}@test.local'),
+    ('${C_MGMT2_ID}', 'race-mgmt2-${RUN_TAG}@test.local');
 
   insert into public.app_users (user_id, role, active)
   values ('${C_ADMIN_ID}',  'administration', true),
          ('${C_MGMT1_ID}', 'management', true),
-         ('${C_MGMT2_ID}', 'management', true)
-  on conflict (user_id) do nothing;
+         ('${C_MGMT2_ID}', 'management', true);
 
   insert into public.transporters (id, name, sage_code, sage_name, status)
-  values ('${C_TRANSPORTER_ID}', 'Test Race Transporter P3', 'TR-RACE-P3',
-          'Test Race Transporter P3', 'draft')
-  on conflict (id) do nothing;" >/dev/null 2>&1
+  values ('${C_TRANSPORTER_ID}', 'Test Race Transporter P3', 'TR-RACE-P3-${RUN_TAG}',
+          'Test Race Transporter P3', 'draft');" >"$work/race_c_setup_users.out" 2>&1
 
 # the request: administration raises it, management user 1 approves it (so the
 # request is approved, unconsumed and decided by somebody else than the
@@ -313,18 +365,6 @@ race_state="$("${PSQL[@]}" -c "
                     where id = '${C_TRANSPORTER_ID}'), 'missing');
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
-case "$race_state" in
-  'rejected|unconsumed|draft'|'rejected|unconsumed|pending_approval')
-    echo "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)"
-    ;;
-  'approved|consumed|approved')
-    echo "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is approved and consumed)"
-    ;;
-  *)
-    echo "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the state is ${race_state:-unknown})"
-    ;;
-esac
-
 # the transporter may never be approved on a request that is rejected or that
 # is still pending, and a rejected request may never be consumed
 consistent="$("${PSQL[@]}" -c "
@@ -339,10 +379,31 @@ consistent="$("${PSQL[@]}" -c "
          end;
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
-if [ "${consistent:-no}" = "yes" ]; then
-  echo "ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed"
+# THE PRECONDITION OF THE CASE (S3): the fixture of the race has to be FRESH.
+# A fixture that is already there would make the race a VACUOUS race - the
+# state that is read would be the state of an EARLIER run and the assertion
+# would prove nothing.  The case FAILS LOUDLY and the clash is named.
+if [ -n "${C_P3C02_CLASH:-}" ]; then
+  echo "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (${C_P3C02_CLASH})"
+  echo "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (${C_P3C02_CLASH})"
 else
-  echo "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (the state is ${race_state:-unknown})"
+  case "$race_state" in
+    'rejected|unconsumed|draft'|'rejected|unconsumed|pending_approval')
+      echo "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)"
+      ;;
+    'approved|consumed|approved')
+      echo "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is approved and consumed)"
+      ;;
+    *)
+      echo "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the state is ${race_state:-unknown})"
+      ;;
+  esac
+
+  if [ "${consistent:-no}" = "yes" ]; then
+    echo "ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed"
+  else
+    echo "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (the state is ${race_state:-unknown})"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -373,25 +434,28 @@ fi
 # test files runs in a transaction that is rolled back, so the user of the
 # seed is not there.
 # ---------------------------------------------------------------------------
-RACE_OPS_ID='a0000000-0000-4000-8000-000000000003'
-RACE_ADMIN1_ID='a0000000-0000-4000-8000-0000000000f5'
-RACE_ADMIN2_ID='a0000000-0000-4000-8000-0000000000f6'
+# THE USERS OF THE RACES ARE FRESH ON EVERY RUN (S3)
+#
+#   The users of the races are part of the fixture: their ids carry the
+#   instant of the run and so do their mails, so that the file may be run
+#   again on the same database and the users of an earlier run are never
+#   reused.
+RACE_OPS_ID="a0000200-0000-4000-8000-${RUN_TAG}"
+RACE_ADMIN1_ID="a0000201-0000-4000-8000-${RUN_TAG}"
+RACE_ADMIN2_ID="a0000202-0000-4000-8000-${RUN_TAG}"
 
 "${PSQL[@]}" -c "
   insert into auth.users (id, email) values
-    ('${RACE_OPS_ID}', 'race-operations@test.local'),
-    ('${RACE_ADMIN1_ID}', 'race-admin1@test.local'),
-    ('${RACE_ADMIN2_ID}', 'race-admin2@test.local')
-  on conflict (id) do nothing;
+    ('${RACE_OPS_ID}', 'race-operations-${RUN_TAG}@test.local'),
+    ('${RACE_ADMIN1_ID}', 'race-admin1-${RUN_TAG}@test.local'),
+    ('${RACE_ADMIN2_ID}', 'race-admin2-${RUN_TAG}@test.local');
 
   insert into public.app_users (user_id, role, active)
-  values ('${RACE_OPS_ID}', 'operations', true)
-  on conflict (user_id) do update set role = 'operations', active = true;
+  values ('${RACE_OPS_ID}', 'operations', true);
 
   insert into public.app_users (user_id, role, active)
   values ('${RACE_ADMIN1_ID}', 'administration', true),
-         ('${RACE_ADMIN2_ID}', 'administration', true)
-  on conflict (user_id) do update set role = 'administration', active = true;" >/dev/null 2>&1
+         ('${RACE_ADMIN2_ID}', 'administration', true);" >"$work/race_r1_users.out" 2>&1
 
 # ---------------------------------------------------------------------------
 # closure_race_setup - the setup of a closure race
@@ -401,9 +465,17 @@ RACE_ADMIN2_ID='a0000000-0000-4000-8000-0000000000f6'
 #   $7 the GIT policy number of the truck
 #
 # The setup is self contained - it does not use the rows of the loadcon test
-# and it does not use the rows of the R1-8 race.  The leg of a previous run
-# is removed and the load is put back, so that the race starts from the same
-# state every time.
+# and it does not use the rows of the R1-8 race.
+#
+# THE FIXTURE OF A CLOSURE RACE IS FRESH ON EVERY RUN (S3)
+#
+#   The close of the race DELIVERS the load and its leg, and a delivered load
+#   may never be reopened and may never be deleted - so the setup may NOT put
+#   the fixture back: the ids of the fixture carry the instant of the run and
+#   so do the registration and the GIT policy number of the truck (they are
+#   unique keys of their tables).  The setup therefore NEVER deletes and
+#   NEVER relies on `on conflict`: the precondition of the case proves that
+#   the fixture is fresh.
 #
 # The load is born draft (the guard of the loads) and is activated after the
 # leg is there: an LC is activated only when it has exactly one leg and that
@@ -412,31 +484,24 @@ RACE_ADMIN2_ID='a0000000-0000-4000-8000-0000000000f6'
 closure_race_setup() {
   "${PSQL[@]}" -c "
     insert into public.transporters (id, name, sage_code, sage_name, status)
-    values ('$1', '$5', 'TR-$7', '$5', 'draft')
-    on conflict (id) do nothing;
+    values ('$1', '$5', 'TR-$7', '$5', 'draft');
 
     insert into public.transporter_vehicles
       (id, transporter_id, registration, git_policy_number, git_insurer,
        git_cover_limit_zar, git_expiry, driver_licence_expiry)
     values ('$2', '$1', '$6', '$7', 'Test Insurer', 500000.00,
-            current_date + 3650, current_date + 900)
-    on conflict (id) do nothing;" >/dev/null 2>&1
+            current_date + 3650, current_date + 900);" >/dev/null 2>&1
 
   "${PSQL[@]}" -c "
-    delete from public.legs where id = '$4';
-
     insert into public.loads (id, kind, status, customer_id, load_value_zar, notes)
-    values ('$3', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00, 'closure race load')
-    on conflict (id) do update
-      set load_value_zar = excluded.load_value_zar, status = 'draft';" >/dev/null 2>&1
+    values ('$3', 'LC', 'draft', '${CUSTOMER_ID}', 100000.00, 'closure race load');" >/dev/null 2>&1
 
   # the one leg of the load: the truck of the race and a delivery date that
   # the policy of the truck covers
   "${PSQL[@]}" -c "
     insert into public.legs (id, load_id, seq, transporter_id, vehicle_id,
                              delivery_date, status)
-    values ('$4', '$3', 1, '$1', '$2', current_date + 30, 'planned')
-    on conflict (id) do nothing;" >/dev/null 2>&1
+    values ('$4', '$3', 1, '$1', '$2', current_date + 30, 'planned');" >/dev/null 2>&1
 
   "${PSQL[@]}" -c "
     update public.loads set status = 'active' where id = '$3';" >/dev/null 2>&1
@@ -511,8 +576,8 @@ C1_LOAD_ID="10000000-0000-4000-8000-${RUN_TAG}"
 C1_LEG_ID="20000000-0000-4000-8000-${RUN_TAG}"
 
 closure_race_setup "${C1_TRANSPORTER_ID}" "${C1_VEHICLE_ID}" "${C1_LOAD_ID}" \
-                   "${C1_LEG_ID}" 'Test Race Transporter R1' 'TEST-RACE-R1-01' \
-                   'GIT-RACE-R1'
+                   "${C1_LEG_ID}" 'Test Race Transporter R1' "TEST-RACE-R1-01-${RUN_TAG}" \
+                   "GIT-RACE-R1-${RUN_TAG}"
 
 # session A: the close of the load, the transaction stays open
 #
@@ -653,14 +718,29 @@ fi
 # edit of operations, and when the raise is tried first, the GIT re-check of
 # a load that is not finished refuses it.
 # ---------------------------------------------------------------------------
-C2_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000f3'
-C2_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f3'
-C2_LOAD_ID='10000000-0000-4000-8000-0000000000f3'
-C2_LEG_ID='20000000-0000-4000-8000-0000000000f3'
+# THE FIXTURE OF THE RACE IS FRESH ON EVERY RUN (S3)
+#
+#   The close of the race DELIVERS the load and its leg and a delivered load
+#   may never be reopened and may never be deleted - the fixture of the race
+#   may therefore NOT be re-armed: its ids carry the instant of the run (and
+#   so do the registration and the GIT policy number of the truck).  The
+#   precondition of the case PROVES that the fixture is fresh - a fixture
+#   that is already there would make the race a VACUOUS race.
+C2_TRANSPORTER_ID="b0000200-0000-4000-8000-${RUN_TAG}"
+C2_VEHICLE_ID="f0000200-0000-4000-8000-${RUN_TAG}"
+C2_LOAD_ID="10000200-0000-4000-8000-${RUN_TAG}"
+C2_LEG_ID="20000200-0000-4000-8000-${RUN_TAG}"
+
+# THE PRECONDITION OF THE RACE: the rows of the fixture may NOT exist yet
+C_P3R1C2_CLASH="$(fixture_clash 'P3R1-C2' "
+  select (select count(*) from public.transporters       where id = '${C2_TRANSPORTER_ID}')
+       + (select count(*) from public.transporter_vehicles where id = '${C2_VEHICLE_ID}')
+       + (select count(*) from public.loads               where id = '${C2_LOAD_ID}')
+       + (select count(*) from public.legs                where id = '${C2_LEG_ID}');")"
 
 closure_race_setup "${C2_TRANSPORTER_ID}" "${C2_VEHICLE_ID}" "${C2_LOAD_ID}" \
-                   "${C2_LEG_ID}" 'Test Race Transporter R2' 'TEST-RACE-R2-01' \
-                   'GIT-RACE-R2'
+                   "${C2_LEG_ID}" 'Test Race Transporter R2' "TEST-RACE-R2-01-${RUN_TAG}" \
+                   "GIT-RACE-R2-${RUN_TAG}"
 
 # session A: the close of the load, the transaction stays open
 cat >"$work/race_c2_a.sql" <<SQL
@@ -707,10 +787,18 @@ consistent="$("${PSQL[@]}" -c "
          end;
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
-if [ "${consistent:-no}" = "yes" ]; then
-  echo "ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state"
+# THE PRECONDITION OF THE CASE (S3): the fixture of the race has to be FRESH.
+# A fixture that is already there would make the race a VACUOUS race - the
+# state that is read would be the state of an EARLIER run and the assertion
+# would prove nothing.  The case FAILS LOUDLY and the clash is named.
+if [ -n "${C_P3R1C2_CLASH:-}" ]; then
+  echo "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (${C_P3R1C2_CLASH})"
 else
-  echo "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (status=${load_status:-unknown} value=${load_value:-unknown})"
+  if [ "${consistent:-no}" = "yes" ]; then
+    echo "ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state"
+  else
+    echo "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (status=${load_status:-unknown} value=${load_value:-unknown})"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -742,14 +830,29 @@ fi
 #              refused by the GIT or by the lock of the rows and that is a
 #              consistent outcome.
 # ---------------------------------------------------------------------------
-C3_TRANSPORTER_ID='b0000000-0000-4000-8000-0000000000f4'
-C3_VEHICLE_ID='f0000000-0000-4000-8000-0000000000f4'
-C3_LOAD_ID='10000000-0000-4000-8000-0000000000f4'
-C3_LEG_ID='20000000-0000-4000-8000-0000000000f4'
+# THE FIXTURE OF THE RACE IS FRESH ON EVERY RUN (S3)
+#
+#   The close of the race DELIVERS the load and its leg and a delivered load
+#   may never be reopened and may never be deleted - the fixture of the race
+#   may therefore NOT be re-armed: its ids carry the instant of the run (and
+#   so do the registration and the GIT policy number of the truck).  The
+#   precondition of the case PROVES that the fixture is fresh - a fixture
+#   that is already there would make the race a VACUOUS race.
+C3_TRANSPORTER_ID="b0000300-0000-4000-8000-${RUN_TAG}"
+C3_VEHICLE_ID="f0000300-0000-4000-8000-${RUN_TAG}"
+C3_LOAD_ID="10000300-0000-4000-8000-${RUN_TAG}"
+C3_LEG_ID="20000300-0000-4000-8000-${RUN_TAG}"
+
+# THE PRECONDITION OF THE RACE: the rows of the fixture may NOT exist yet
+C_P3R1C3_CLASH="$(fixture_clash 'P3R1-C3' "
+  select (select count(*) from public.transporters       where id = '${C3_TRANSPORTER_ID}')
+       + (select count(*) from public.transporter_vehicles where id = '${C3_VEHICLE_ID}')
+       + (select count(*) from public.loads               where id = '${C3_LOAD_ID}')
+       + (select count(*) from public.legs                where id = '${C3_LEG_ID}');")"
 
 closure_race_setup "${C3_TRANSPORTER_ID}" "${C3_VEHICLE_ID}" "${C3_LOAD_ID}" \
-                   "${C3_LEG_ID}" 'Test Race Transporter R3' 'TEST-RACE-R3-01' \
-                   'GIT-RACE-R3'
+                   "${C3_LEG_ID}" 'Test Race Transporter R3' "TEST-RACE-R3-01-${RUN_TAG}" \
+                   "GIT-RACE-R3-${RUN_TAG}"
 
 # session A: the close of the load, the transaction stays open
 cat >"$work/race_c3_a.sql" <<SQL
@@ -839,7 +942,13 @@ consistent="$("${PSQL[@]}" -c "
          end;
 " 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
-if [ "${b_effect:-none}" != "changed" ] && [ "${b_effect:-none}" != "refused" ] \
+# THE PRECONDITION OF THE CASE (S3): the fixture of the race has to be FRESH.
+# A fixture that is already there would make the race a VACUOUS race - the
+# state that is read would be the state of an EARLIER run and the assertion
+# would prove nothing.  The case FAILS LOUDLY and the clash is named.
+if [ -n "${C_P3R1C3_CLASH:-}" ]; then
+  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (${C_P3R1C3_CLASH})"
+elif [ "${b_effect:-none}" != "changed" ] && [ "${b_effect:-none}" != "refused" ] \
    && [ "${b_effect:-none}" != "deadlock" ]; then
   echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed NO row and raised NO error - the RLS no-op of the review round 1: rows=[${b_rows:-none}] errors=[${b3_errors:-no error}])"
 elif [ "${consistent:-no}" = "yes" ]; then
@@ -1475,20 +1584,21 @@ fi
 #
 # THE ORDER IS PROVEN AND NEVER SLEPT ON: the script polls the catalogue
 # until the row lock of the leg is held by M, and M polls the catalogue until
-# the row lock of the load is held by C.  When the order can not be proven
-# the test FAILS LOUDLY.
+# the row lock of the load is held by C AND the close is waiting for the leg.
+# When the order can not be proven the test FAILS LOUDLY - it may never pass
+# through the deadline of the poll.
 #
-# THE ASSERTION
+# THE ASSERTION (S2 - the EXACT outcome of the race)
 #   * a REAL deadlock happened: the counter of the deadlocks of the database
-#     went up - an accidentally serial run can NOT pass;
+#     went up by EXACTLY one - an accidentally serial run can NOT pass;
 #   * the MILESTONE side does not ESCAPE the deadlock: the write of the
-#     milestone never ends with the error "deadlock detected" - it has to
-#     receive the ORDINARY refusal of the closed parent (and no milestone is
-#     stored) or it has to commit, but it may never show a deadlock to the
-#     caller;
-#   * the state is CONSISTENT: the milestone is stored only when the close
-#     did not commit - the two sides of the race are never both and never
-#     neither.
+#     milestone ends with the ORDINARY refusal of the locked parent
+#     ('refused: the load <id> is locked and may not carry a milestone') and
+#     never with the raw error of the server;
+#   * the CLOSE committed: the session C has no error and the load is
+#     'cancelled';
+#   * NO milestone is stored: the two sides of the race are never both and
+#     never neither.
 # ---------------------------------------------------------------------------
 # THE FIXTURE IS FRESH ON EVERY RUN
 #
@@ -1540,21 +1650,51 @@ be1_c3_deadlocks_before="$("${PSQL[@]}" -c "
   2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
 # session M: the MILESTONE (it holds the row lock of the leg)
+#
+# THE SNAPSHOT OF THE STATISTICS IS CLEARED ON EVERY ITERATION OF THE POLL
+# (S2): the snapshot of the statistics is taken ONCE per transaction, so a
+# poll that does not clear it would NEVER see the session C - the session C
+# starts AFTER the transaction of M began.  The proof of the order would then
+# be a LIE and the race would only happen after the deadline of the poll.
+#
+# THE PROOF OF THE ORDER RUNS AS THE SERVER (the role is put back before the
+# write of the milestone): the catalogue of the statistics is only readable in
+# full by the server - the details of the session C (its xid and the lock it
+# waits for) are NOT readable by the role of the application, so a poll that
+# runs as the application could NEVER prove anything.
+#
+# THE DEADLOCK TIMEOUT OF THE TWO SESSIONS (S2): the wait that ends with the
+# deadlock is the wait of the milestone session - it is the wait that the
+# guard may turn into the ordinary refusal of the locked parent.  The
+# milestone session therefore looks for the deadlock OFTEN (every 100
+# milliseconds) and the close session looks for it RARELY (every 30 seconds,
+# through PGOPTIONS), so that the deadlock is always the one that the
+# milestone session finds.
 cat >"$work/be1_c3_m.sql" <<SQL
 begin;
+set deadlock_timeout = '100ms';
 select set_config('request.jwt.claims', json_build_object('sub','${BE1_C3_USER_ID}','role','authenticated')::text, true);
-select set_config('role','authenticated', true);
+set local role authenticated;
 select 1 from public.legs where id = '${BE1_C3_LEG_ID}' for update;
+reset role;
 do \$do\$
 declare
   v_xid text;
   i     int;
 begin
   for i in 1 .. 600 loop
+    perform pg_stat_clear_snapshot();
+    -- THE CLOSE IS WAITING: the session C has to be BLOCKED on the lock of
+    -- the leg of the milestone before the milestone session waits for the
+    -- load.  The wait that comes LAST is the wait that ends with the
+    -- deadlock, so the milestone session has to wait LAST - and the wait of
+    -- the milestone is then the one that the guard turns into the ordinary
+    -- refusal of the locked parent.
     select a.backend_xid::text into v_xid
       from pg_stat_activity a
      where a.application_name = 'race_be1_c3_close'
-       and a.backend_xid is not null;
+       and a.backend_xid is not null
+       and a.wait_event_type = 'Lock';
     if v_xid is not null
        and exists (select 1 from public.loads
                     where id = '${BE1_C3_LOAD_ID}'
@@ -1563,8 +1703,13 @@ begin
     end if;
     perform pg_sleep(0.1);
   end loop;
+  -- THE ORDER WAS NOT PROVEN: the race did NOT happen.  The case fails
+  -- LOUDLY here - it may never fall through into the insert and pretend
+  -- that the race was a race.
+  raise exception 'the order of the race of BE1-C3 was not proven - the close of the load was not seen in 60 seconds';
 end
 \$do\$;
+set local role authenticated;
 insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
 values ('${BE1_C3_MILE_ID}', '${BE1_C3_LEG_ID}', 'loading', now(),
         'the milestone of the race of BE1-C3');
@@ -1586,16 +1731,20 @@ be1_c3_m_pid=$!
 
 # the ORDER is PROVEN: the xid of the row is the xid of the OPEN transaction
 # of M - M holds the row lock of the leg
+#
+# The snapshot of the statistics is cleared on every iteration of the poll
+# (S2): the snapshot of the statistics is taken once per transaction.
 be1_c3_proven='no'
 for _ in $(seq 1 100); do
   be1_c3_held="$("${PSQL[@]}" -c "
+    select pg_stat_clear_snapshot();
     select count(*)
       from public.legs r, pg_stat_activity a
      where r.id = '${BE1_C3_LEG_ID}'
        and a.application_name = 'race_be1_c3_milestone'
        and a.backend_xid is not null
        and r.xmax::text::bigint = a.backend_xid::text::bigint;" 2>/dev/null \
-    | head -n 1 | tr -d '[:space:]')"
+    | tail -n 1 | tr -d '[:space:]')"
   if [ "${be1_c3_held:-0}" = "1" ]; then
     be1_c3_proven='yes'
     break
@@ -1604,13 +1753,18 @@ for _ in $(seq 1 100); do
 done
 
 if [ "$be1_c3_proven" = 'yes' ]; then
-  PGAPPNAME="race_be1_c3_close" "${PSQL[@]}" -f "$work/be1_c3_c.sql" \
-    >"$work/be1_c3_c.out" 2>&1 &
+  PGAPPNAME="race_be1_c3_close" PGOPTIONS='-c deadlock_timeout=30s' "${PSQL[@]}" \
+    -f "$work/be1_c3_c.sql" >"$work/be1_c3_c.out" 2>&1 &
   be1_c3_c_pid=$!
   wait "$be1_c3_c_pid" 2>/dev/null
   wait "$be1_c3_m_pid" 2>/dev/null
 else
+  # THE ORDER WAS NOT PROVEN (S2): the case FAILS LOUDLY and at once.  The
+  # session M is stopped - it may never wait for the deadline of its own poll
+  # and it may never turn a race that did not happen into a PASS.
+  kill "$be1_c3_m_pid" 2>/dev/null
   wait "$be1_c3_m_pid" 2>/dev/null
+  BE1_C3_ORDER_FAILED='yes'
 fi
 
 be1_c3_deadlocks_after="$("${PSQL[@]}" -c "
@@ -1629,30 +1783,60 @@ be1_c3_load="$("${PSQL[@]}" -c "
 BE1_C3_FAILURE=''
 BE1_C3_DETAIL="the deadlocks of the database went from [${be1_c3_deadlocks_before:-unknown}] to [${be1_c3_deadlocks_after:-unknown}] the milestone=[${be1_c3_mile:-unknown}] the load=[${be1_c3_load:-unknown}] M=[${be1_c3_m_out:-no error}] C=[${be1_c3_c_out:-no error}]"
 
-# the race has to be a REAL deadlock: the counter of the deadlocks has to go up
-if [ -z "${be1_c3_deadlocks_before:-}" ] || [ -z "${be1_c3_deadlocks_after:-}" ]; then
-  BE1_C3_FAILURE="the counter of the deadlocks of the database could not be read"
-elif [ "$be1_c3_deadlocks_after" -le "$be1_c3_deadlocks_before" ]; then
-  BE1_C3_FAILURE="no deadlock happened - the counter of the deadlocks did not go up (the race was serial)"
+# THE ORDER OF THE RACE WAS NOT PROVEN (S2): the case fails loudly and at
+# once - it may never pass through the deadline of the poll.
+if [ "${BE1_C3_ORDER_FAILED:-}" = 'yes' ]; then
+  BE1_C3_FAILURE="the order of the race was NOT proven - the milestone session never proved that it holds the row lock of the leg, so the race never happened"
 fi
 
-# the MILESTONE side may not ESCAPE the deadlock
+# the race has to be a REAL deadlock: the counter of the deadlocks of the
+# database has to go up by EXACTLY ONE
+if [ -z "${BE1_C3_FAILURE:-}" ]; then
+  if [ -z "${be1_c3_deadlocks_before:-}" ] || [ -z "${be1_c3_deadlocks_after:-}" ]; then
+    BE1_C3_FAILURE="the counter of the deadlocks of the database could not be read"
+  elif [ "$be1_c3_deadlocks_after" -ne "$((be1_c3_deadlocks_before + 1))" ]; then
+    BE1_C3_FAILURE="the race was not ONE deadlock - the counter of the deadlocks went from [${be1_c3_deadlocks_before}] to [${be1_c3_deadlocks_after}] and it has to go up by exactly one"
+  fi
+fi
+
+# THE MILESTONE SIDE DOES NOT ESCAPE THE DEADLOCK (S2)
+#
+#   The exact outcome of the race is required: the milestone session gets the
+#   refusal of the parent that is locked - the wording is NEUTRAL, because the
+#   parent is not necessarily being closed (the close is the OTHER session of
+#   the race and it may be the ordinary edit of the load):
+#
+#     refused: the load <id> is locked and may not carry a milestone
+#
+#   The deadlock may never escape to the caller and the milestone may never be
+#   stored.
 if [ -z "${BE1_C3_FAILURE:-}" ]; then
   case "$be1_c3_m_out" in
     *"deadlock detected"*)
       BE1_C3_FAILURE="the deadlock escaped on the milestone side - the write of the milestone ended with the error of the server"
       ;;
+    *"refused: the load ${BE1_C3_LOAD_ID} is locked and may not carry a milestone"*)
+      : # the exact refusal of the locked parent
+      ;;
+    *)
+      BE1_C3_FAILURE="the milestone session did not get the refusal of the locked parent - it had to get exactly [refused: the load ${BE1_C3_LOAD_ID} is locked and may not carry a milestone]"
+      ;;
   esac
 fi
 
-# the state has to be CONSISTENT: the milestone is stored only when the close
-# did not commit
+# THE CLOSE COMMITTED: the session C has no error and the load is cancelled
 if [ -z "${BE1_C3_FAILURE:-}" ]; then
-  if [ "$be1_c3_load" = "cancelled" ] && [ "${be1_c3_mile:-0}" != "0" ]; then
-    BE1_C3_FAILURE="the close committed and the milestone was stored as well - the two sides of the race are not exclusive"
+  if [ -n "${be1_c3_c_out:-}" ]; then
+    BE1_C3_FAILURE="the close of the load did not commit - the session of the close ended with an error"
+  elif [ "$be1_c3_load" != "cancelled" ]; then
+    BE1_C3_FAILURE="the close of the load did not commit - the load is [${be1_c3_load:-unknown}] and it has to be cancelled"
   fi
-  if [ "$be1_c3_load" != "cancelled" ] && [ "${be1_c3_mile:-0}" = "0" ]; then
-    BE1_C3_FAILURE="neither the close nor the milestone survived the race"
+fi
+
+# NO MILESTONE IS STORED: the two sides of the race are exclusive
+if [ -z "${BE1_C3_FAILURE:-}" ]; then
+  if [ "${be1_c3_mile:-0}" != "0" ]; then
+    BE1_C3_FAILURE="the close committed and the milestone was stored as well - the two sides of the race are not exclusive"
   fi
 fi
 
@@ -1660,4 +1844,188 @@ if [ -z "${BE1_C3_FAILURE:-}" ]; then
   echo "ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state"
 else
   echo "not ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state (${BE1_C3_FAILURE} ${BE1_C3_DETAIL})"
+fi
+
+# ---------------------------------------------------------------------------
+# CL3-S1: the FIRST attempt of the guard may NOT translate the lock into a
+#          refusal of a close
+#
+# THE ROOT CAUSE
+#   The guard of the milestones (private.leg_milestones_guard) locks the load
+#   of the milestone.  On the FIRST attempt it WAITS for the lock (FOR SHARE)
+#   and on the second attempt it does NOT wait (FOR SHARE NOWAIT).  The
+#   translation of the error of the lock (lock_not_available, the SQLSTATE
+#   55P03) into the refusal of a close ('refused: the load % is being closed
+#   and may not carry a milestone') is only TRUE for the SECOND attempt: the
+#   parent is then known to be closed by another transaction.  On the FIRST
+#   attempt the wait may end with the lock_timeout of the caller - and that is
+#   NOT a close: the parent is only LOCKED by another transaction (an ordinary
+#   edit of a draft load, for example).
+#
+#   The caller of the milestone therefore has to receive the RAW error of the
+#   lock (the SQLSTATE 55P03) and never the refusal of a close.
+#
+# THE RACE
+#   session A: an ordinary edit of a DRAFT load - the row lock of the load is
+#              held by A and the transaction stays open;
+#   session B: the insert of a milestone on a leg of that load, with
+#              lock_timeout = '500ms'.
+#
+# THE ASSERTION
+#   * session B gets the SQLSTATE 55P03 (lock_not_available) and NOT the
+#     refusal of a close (P0001);
+#   * the load stays draft - an ordinary edit closed nothing;
+#   * no milestone is stored.
+#
+# THE FIXTURE IS FRESH ON EVERY RUN: the ids of the fixture carry the instant
+# of the run, so the file may be run again on the same database and the race
+# is a REAL race on a fresh ground every time.
+# ---------------------------------------------------------------------------
+CL3_S1_LOAD_ID="10000400-0000-4000-8000-${RUN_TAG}"
+CL3_S1_LEG_ID="20000400-0000-4000-8000-${RUN_TAG}"
+CL3_S1_USER_ID="a0000400-0000-4000-8000-${RUN_TAG}"
+CL3_S1_TRANSPORTER_ID="b0000400-0000-4000-8000-${RUN_TAG}"
+CL3_S1_MILE_ID="30000400-0000-4000-8000-${RUN_TAG}"
+
+# THE PRECONDITION OF THE RACE: the rows of the fixture may NOT exist yet
+C_CL3S1_CLASH="$(fixture_clash 'CL3-S1' "
+  select (select count(*) from public.leg_milestones  where id = '${CL3_S1_MILE_ID}')
+       + (select count(*) from public.legs             where id = '${CL3_S1_LEG_ID}')
+       + (select count(*) from public.loads            where id = '${CL3_S1_LOAD_ID}')
+       + (select count(*) from public.transporters      where id = '${CL3_S1_TRANSPORTER_ID}')
+       + (select count(*) from auth.users              where id = '${CL3_S1_USER_ID}');")"
+
+# the fixture: an operations user, a transporter, a DRAFT load and its leg
+"${PSQL[@]}" -c "
+  insert into auth.users (id, email) values
+    ('${CL3_S1_USER_ID}', 'race-ops-cl3-s1-${RUN_TAG}@test.local');
+
+  insert into public.app_users (user_id, role, active)
+  values ('${CL3_S1_USER_ID}', 'operations', true);
+
+  insert into public.transporters (id, name, sage_code, sage_name, status)
+  values ('${CL3_S1_TRANSPORTER_ID}', 'Test Race Transporter CL3 S1',
+          'TR-RACE-CL3-S1-${RUN_TAG}', 'Test Race Transporter CL3 S1', 'draft');
+
+  insert into public.loads (id, kind, customer_id, load_value_zar)
+  values ('${CL3_S1_LOAD_ID}', 'LC', '${CUSTOMER_ID}', 1000.00);
+
+  insert into public.legs (id, load_id, seq, transporter_id, delivery_date)
+  values ('${CL3_S1_LEG_ID}', '${CL3_S1_LOAD_ID}', 1, '${CL3_S1_TRANSPORTER_ID}',
+          current_date + 10);" >"$work/cl3_s1_setup.out" 2>&1
+
+# session A: the ordinary edit of the draft load - the transaction stays open
+# and the row lock of the load is held by A
+cat >"$work/cl3_s1_a.sql" <<SQL
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${CL3_S1_USER_ID}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+update public.loads set load_value_zar = load_value_zar where id = '${CL3_S1_LOAD_ID}';
+select pg_sleep(5);
+commit;
+SQL
+
+PGAPPNAME="race_cl3_s1_edit" "${PSQL[@]}" -f "$work/cl3_s1_a.sql" \
+  >"$work/cl3_s1_a.out" 2>&1 &
+cl3_s1_a_pid=$!
+
+# THE ORDER IS PROVEN: the xid of the load is the xid of the OPEN transaction
+# of A - A holds the row lock of the load
+cl3_s1_proven='no'
+for _ in $(seq 1 100); do
+  cl3_s1_held="$("${PSQL[@]}" -c "
+    select pg_stat_clear_snapshot();
+    select count(*)
+      from public.loads r, pg_stat_activity a
+     where r.id = '${CL3_S1_LOAD_ID}'
+       and a.application_name = 'race_cl3_s1_edit'
+       and a.backend_xid is not null
+       and r.xmax::text::bigint = a.backend_xid::text::bigint;" 2>/dev/null \
+    | tail -n 1 | tr -d '[:space:]')"
+  if [ "${cl3_s1_held:-0}" = "1" ]; then
+    cl3_s1_proven='yes'
+    break
+  fi
+  sleep 0.2
+done
+
+# session B: the milestone on the leg of that load, with a lock_timeout of
+# half a second - the wait of the FIRST attempt of the guard ends with the
+# error of the lock and the caller has to receive it UNCHANGED
+cat >"$work/cl3_s1_b.sql" <<SQL
+\set VERBOSITY verbose
+set lock_timeout = '500ms';
+begin;
+select set_config('request.jwt.claims', json_build_object('sub','${CL3_S1_USER_ID}','role','authenticated')::text, true);
+select set_config('role','authenticated', true);
+insert into public.leg_milestones (id, leg_id, milestone_type, occurred_at, comment)
+values ('${CL3_S1_MILE_ID}', '${CL3_S1_LEG_ID}', 'loading', now(),
+        'the milestone of the race of CL3-S1');
+commit;
+SQL
+
+if [ "$cl3_s1_proven" = 'yes' ]; then
+  "${PSQL[@]}" -f "$work/cl3_s1_b.sql" >"$work/cl3_s1_b.out" 2>&1
+else
+  : >"$work/cl3_s1_b.out"
+fi
+
+wait "$cl3_s1_a_pid" 2>/dev/null
+
+cl3_s1_b_out="$(grep -i 'error' "$work/cl3_s1_b.out" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+cl3_s1_a_out="$(grep -i 'error' "$work/cl3_s1_a.out" | head -n 3 | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+
+cl3_s1_mile="$("${PSQL[@]}" -c "
+  select count(*) from public.leg_milestones where id = '${CL3_S1_MILE_ID}';" 2>/dev/null \
+  | head -n 1 | tr -d '[:space:]')"
+cl3_s1_load="$("${PSQL[@]}" -c "
+  select coalesce((select status from public.loads where id = '${CL3_S1_LOAD_ID}'), 'none');" 2>/dev/null \
+  | head -n 1 | tr -d '[:space:]')"
+
+# 1 - the milestone session gets the RAW error of the lock (the SQLSTATE 55P03)
+#     and NOT the refusal of a close (the SQLSTATE P0001)
+if [ -n "${C_CL3S1_CLASH:-}" ]; then
+  echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (${C_CL3S1_CLASH})"
+elif [ "$cl3_s1_proven" != 'yes' ]; then
+  echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the order of the race was NOT proven - the edit of the load never held the row lock of the load)"
+elif [ -z "${cl3_s1_b_out:-}" ]; then
+  echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the milestone was written - the lock of the load did NOT stop it)"
+else
+  case "$cl3_s1_b_out" in
+    *55P03*)
+      case "$cl3_s1_b_out" in
+        *refused*)
+          echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the error of the lock was TRANSLATED into a refusal: ${cl3_s1_b_out})"
+          ;;
+        *)
+          echo "ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (${cl3_s1_b_out})"
+          ;;
+      esac
+      ;;
+    *)
+      echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the expected SQLSTATE is 55P03 (lock_not_available) and the received error is: ${cl3_s1_b_out})"
+      ;;
+  esac
+fi
+
+# 2 - the load stays draft: an ordinary edit closed nothing
+if [ -n "${C_CL3S1_CLASH:-}" ]; then
+  echo "not ok - CL3-S1: the load that an ordinary edit locked stays draft (${C_CL3S1_CLASH})"
+elif [ "$cl3_s1_proven" != 'yes' ]; then
+  echo "not ok - CL3-S1: the load that an ordinary edit locked stays draft (the order of the race was NOT proven - the race never happened, so the state of the load proves nothing)"
+elif [ "$cl3_s1_load" = "draft" ]; then
+  echo "ok - CL3-S1: the load that an ordinary edit locked stays draft"
+else
+  echo "not ok - CL3-S1: the load that an ordinary edit locked stays draft (the load is [${cl3_s1_load:-unknown}] and it has to be [draft])"
+fi
+
+# 3 - no milestone is stored under the load that was locked
+if [ -n "${C_CL3S1_CLASH:-}" ]; then
+  echo "not ok - CL3-S1: no milestone was stored under the load that was locked (${C_CL3S1_CLASH})"
+elif [ "$cl3_s1_proven" != 'yes' ]; then
+  echo "not ok - CL3-S1: no milestone was stored under the load that was locked (the order of the race was NOT proven - the race never happened, so the state of the milestones proves nothing)"
+elif [ "${cl3_s1_mile:-1}" = "0" ]; then
+  echo "ok - CL3-S1: no milestone was stored under the load that was locked"
+else
+  echo "not ok - CL3-S1: no milestone was stored under the load that was locked (there are ${cl3_s1_mile:-unknown} milestones and there has to be none)"
 fi

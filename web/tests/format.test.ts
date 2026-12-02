@@ -171,6 +171,30 @@ describe('the limits of the value of a load', () => {
     expect(formatZar(null)).toBe('-');
     expect(formatZar(undefined)).toBe('-');
   });
+
+  // ---------------------------------------------------------------------------
+  // THE EDGES OF THE TEXT OF A VALUE (S4)
+  //
+  //   The leading zeroes, the minus in front of the zeroes and the decimals
+  //   that are not decimals are the edges of the TEXT that the reader typed:
+  //
+  //   * "0000" is the zero and the zero of the zeroes is still the zero;
+  //   * "-00012" is the minus of the twelve and the minus of the zeroes is
+  //     the zero - never "-R0.00";
+  //   * "000.50" is the fifty cents and the leading zeroes are not part of
+  //     the amount;
+  //   * "00012.345" is NOT a plain decimal (three decimals) and it is
+  //     therefore a dash - never an amount that the interface made up.
+  // ---------------------------------------------------------------------------
+  it('shows the edges of the text of a value', async () => {
+    const formatZar = await loadFormatZar();
+
+    expect(formatZar('0000')).toBe('R0.00');
+    expect(formatZar('-00012')).toBe('-R12.00');
+    expect(formatZar('000.50')).toBe('R0.50');
+    expect(formatZar('-0000')).toBe('R0.00');
+    expect(formatZar('00012.345')).toBe('-');
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -93,6 +93,23 @@
 --   The seed runs as postgres, the owner of the table, so it removes THE
 --   GRANT THAT IT HAS JUST INSERTED for the leg of that scenario - and
 --   nothing else.  No row of a test is ever deleted.
+--
+-- THE DATES OF THE GIT SCENARIOS HOLD RELATIVE TO TODAY
+--   The seed created the truck E2E-SOON-01 once, with the expiry
+--   current_date + 5, and the top-up only REUSED it by its registration
+--   afterwards.  Five days later the expiry of that truck was in the past
+--   and the scenario 'E2E ui2a git-delivery' refused the activation with
+--   'GIT: policy expired' - and the browser test web/e2e/ui2a.spec.ts waits
+--   for 'GIT: expires before delivery'.  The day of the leg of the scenario
+--   'E2E ui2a git-expired' was in the past in the same way.
+--
+--   The seed therefore REFRESHES the dates of the two scenarios on every
+--   top-up: the expiry of E2E-SOON-01 is today + 5, the day of the leg of
+--   'E2E ui2a git-delivery' is today + 30 and the day of the leg of 'E2E
+--   ui2a git-expired' is today + 10 - and the truck E2E-EXPIRED-01 stays
+--   expired.  The load of a scenario is only touched while it is still a
+--   DRAFT, and a date that is already the one of today is not written at
+--   all: a top-up that finds the fixtures true writes NOTHING.
 -- ---------------------------------------------------------------------------
 
 begin;
@@ -374,6 +391,17 @@ declare
   v_fin_other       uuid := 'e2e00000-0000-4000-8000-000000000002';
   v_grant           uuid;
   v_notes           text;
+  -- the REFRESH of the dates of the two GIT scenarios (the top-up)
+  v_scenario_notes    text;
+  v_registration      text;
+  v_expiry_offset     int;
+  v_delivery_offset   int;
+  v_stays_expired     boolean;
+  v_truck_of_scenario uuid;
+  v_expiry            date;
+  v_delivery          date;
+  v_needs_expiry      boolean;
+  v_needs_delivery    boolean;
 begin
   -- -------------------------------------------------------------------------
   -- 4.1 - the rows that the block above made: they are looked up again by
@@ -730,6 +758,153 @@ begin
     -- the grant is voided (see d above)
     delete from public.git_overrides where id = v_grant;
   end if;
+
+  -- -------------------------------------------------------------------------
+  -- 4.6b - THE DATES OF THE GIT SCENARIOS HOLD RELATIVE TO TODAY
+  --
+  --   THE BOMB THAT THE TOP-UP DID NOT DEFUSE
+  --     The seed created the truck E2E-SOON-01 ONCE, with the expiry
+  --     current_date + 5, and the top-up only REUSED it by its registration
+  --     afterwards.  Five days later the expiry of that truck is in the past
+  --     and the scenario 'E2E ui2a git-delivery' refuses the activation with
+  --     'GIT: policy expired' - and the browser test web/e2e/ui2a.spec.ts
+  --     waits for 'GIT: expires before delivery'.  The day of the leg of
+  --     'E2E ui2a git-expired' is in the past in the same way.
+  --
+  --   THE SEED REFRESHES THE DATES
+  --     On every top-up the seed writes the dates of the two scenarios, so
+  --     that they hold relative to TODAY:
+  --
+  --       E2E-SOON-01               the expiry is today + 5
+  --       'E2E ui2a git-delivery'   the day of the leg is today + 30
+  --       'E2E ui2a git-expired'    the day of the leg is today + 10 and the
+  --                                 truck E2E-EXPIRED-01 stays expired
+  --
+  --     The seed never deletes a row and it never touches a row that is not
+  --     its own: the load of a scenario is only touched while it is still a
+  --     DRAFT - a load that a test closed stays closed and the seed makes a
+  --     new one for the scenario.
+  --
+  --   THE ORDER OF THE WRITES, AND WHY
+  --     The two scenarios BREAK the GIT on purpose - the expiry of the truck
+  --     is before the day of the leg - and the guards of the database judge
+  --     every one of these writes:
+  --
+  --       1. the truck goes OFF the leg: the load is still a draft, so the
+  --          truck may be cleared, and a truck that is on no leg is not
+  --          judged by the guard of the vehicle;
+  --       2. the expiry of the truck is written - the guard of the vehicle
+  --          re-checks the legs of the truck and it has none;
+  --       3. the day of the leg is written: a leg of a draft load without a
+  --          truck carries no cover, so the check of the GIT leaves it alone;
+  --       4. the truck goes BACK on the leg under a grant of the seed - the
+  --          grant is the way the seed has always made these legs - and the
+  --          grant is taken away again, exactly as the seed does when it
+  --          creates the scenario.
+  --
+  --     No trigger is switched off and the GIT invariant is not bypassed.
+  --     When the dates of a scenario are already the ones of today, the seed
+  --     writes NOTHING: the top-up stays a top-up.
+  -- -------------------------------------------------------------------------
+  for v_scenario_notes, v_registration, v_expiry_offset, v_delivery_offset,
+      v_stays_expired in
+    select *
+      from (values
+              ('E2E ui2a git-delivery', 'E2E-SOON-01',     5, 30, false),
+              ('E2E ui2a git-expired',  'E2E-EXPIRED-01', -1, 10, true)
+            ) as t(notes, registration, expiry_offset, delivery_offset,
+                   stays_expired)
+  loop
+    -- the load of the scenario - ONLY while it is still a draft
+    select l.id into v_load
+      from public.loads l
+     where l.notes = v_scenario_notes
+       and l.status = 'draft'
+     order by l.created_at desc
+     limit 1;
+
+    if v_load is null then
+      continue;
+    end if;
+
+    -- the leg of the scenario
+    select g.id into v_leg
+      from public.legs g
+     where g.load_id = v_load
+     order by g.seq
+     limit 1;
+
+    if v_leg is null then
+      continue;
+    end if;
+
+    -- the truck of the scenario: the one of the transporter of the seed
+    select v.id into v_truck_of_scenario
+      from public.transporter_vehicles v
+     where v.registration = v_registration
+       and v.transporter_id = v_transporter
+     order by v.id
+     limit 1;
+
+    if v_truck_of_scenario is null then
+      continue;
+    end if;
+
+    select v.git_expiry into v_expiry
+      from public.transporter_vehicles v
+     where v.id = v_truck_of_scenario;
+
+    select g.delivery_date into v_delivery
+      from public.legs g
+     where g.id = v_leg;
+
+    -- DOES THE SCENARIO NEED A NEW DATE?
+    --   the truck of 'E2E ui2a git-expired' STAYS expired: its expiry is
+    --   written only when the truck is not expired yet
+    if v_stays_expired then
+      v_needs_expiry := not (v_expiry < current_date);
+    else
+      v_needs_expiry := (v_expiry is distinct from current_date + v_expiry_offset);
+    end if;
+
+    v_needs_delivery := (v_delivery is distinct from current_date + v_delivery_offset);
+
+    if not v_needs_expiry and not v_needs_delivery then
+      continue;
+    end if;
+
+    -- 1 - the truck goes off the leg
+    update public.legs
+       set vehicle_id = null
+     where id = v_leg
+       and vehicle_id is not null;
+
+    -- 2 - the expiry of the truck
+    if v_needs_expiry then
+      update public.transporter_vehicles
+         set git_expiry = current_date + v_expiry_offset
+       where id = v_truck_of_scenario;
+    end if;
+
+    -- 3 - the day of the leg
+    if v_needs_delivery then
+      update public.legs
+         set delivery_date = current_date + v_delivery_offset
+       where id = v_leg;
+    end if;
+
+    -- 4 - the truck goes back on the leg, under a grant of the seed
+    insert into public.git_overrides (leg_id, reason, granted_vehicle_id)
+    values (v_leg, 'E2E seed: a synthetic management grant for the browser tests',
+            v_truck_of_scenario)
+    returning id into v_grant;
+
+    update public.legs
+       set vehicle_id = v_truck_of_scenario
+     where id = v_leg;
+
+    delete from public.git_overrides where id = v_grant;
+  end loop;
 
   -- -------------------------------------------------------------------------
   -- 4.7 - the loads that MAY be activated: an LC with one good leg and an ML

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-2A.
@@ -126,7 +126,40 @@ async function login(page: Page, role: Role): Promise<void> {
 }
 
 /**
- * Opens the load that carries the notes and returns the address of its page.
+ * The card of the load on the detail page - the section that holds the heading
+ * "The load" of the level 2 and the actions of the load itself.
+ *
+ * @param page the page of the browser
+ * @returns the card
+ */
+function loadCard(page: Page): Locator {
+  return page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'The load', level: 2 }) });
+}
+
+/**
+ * The notes of the load of the page - the definition that stands beside the
+ * word "Notes" in the card of the load.
+ *
+ * @param page the page of the browser
+ * @returns the definition
+ */
+function notesOfTheLoad(page: Page): Locator {
+  return loadCard(page)
+    .locator('dl.facts > dt', { hasText: /^Notes$/ })
+    .locator('xpath=following-sibling::dd[1]');
+}
+
+/**
+ * Opens the load that carries the notes - and waits for its DETAIL.
+ *
+ * THE DETAIL BEFORE THE FIRST CLICK
+ *   The application changes the address of the page before it paints the detail
+ *   of the load: a wait for the address alone would let the next click land on
+ *   the LIST of the loads - and the list carries a button of its own for every
+ *   row.  The helper waits for the detail itself: the heading of the page and
+ *   the notes of the load.
  *
  * @param page  the page of the browser
  * @param notes the notes of the load
@@ -140,6 +173,10 @@ async function openLoad(page: Page, notes: string): Promise<void> {
   await row.click();
 
   await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}/);
+
+  // THE DETAIL IS ON THE SCREEN - and not only the address of it
+  await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+  await expect(notesOfTheLoad(page)).toHaveText(notes);
 }
 
 test.describe('the create and the activation of a load - UI-2A', () => {

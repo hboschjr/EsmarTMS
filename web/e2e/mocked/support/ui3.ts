@@ -43,6 +43,8 @@ import {
 //                    does not carry the other
 //   LOAD_UI3_CLOSED  a CLOSED load with a closed leg - the row that
 //                    management may edit with a reason
+//   LOAD_UI3_CLOSED_B a SECOND CLOSED load - the other side of the route: a
+//                    form that is open on the first one may not walk to it
 // ---------------------------------------------------------------------------
 
 /** The name of every form of UI-3. */
@@ -128,6 +130,43 @@ export const LEG_UI3_CLOSED: MockLeg = {
   driver_id: DRIVER_ONE.id,
 };
 
+/**
+ * The SECOND closed load of the tests - the other side of the route.
+ *
+ *   A closed load that is NOT the closed load of the tests: the route of a
+ *   form is proved with two closed loads - the form that is open on the first
+ *   one may NOT walk to the second one.
+ */
+export const LOAD_UI3_CLOSED_B: MockLoad = {
+  id: '11111111-1111-4111-8111-000000000018',
+  loadcon: 'E2E-MOCK-0018',
+  kind: 'LC',
+  status: 'delivered',
+  notes: 'E2E ui3 closed load B',
+  load_value_zar: '60000.00',
+  customer_reference: 'E2E-REF-018',
+  customer_request_details: 'E2E ui3 closed request details B',
+  commercial_requirements: 'E2E ui3 closed commercial requirements B',
+  depot: 'E2E ui3 closed depot B',
+  controller: 'E2E ui3 closed controller B',
+  loadcon_sent_to_transporter_at: '2026-12-02T08:00:00.000Z',
+  loadcon_sent_to_customer_at: '2026-12-02T09:00:00.000Z',
+};
+
+/** The closed leg of the SECOND closed load of the tests. */
+export const LEG_UI3_CLOSED_B: MockLeg = {
+  id: '22222222-2222-4222-8222-000000000029',
+  load_id: LOAD_UI3_CLOSED_B.id,
+  seq: 1,
+  status: 'delivered',
+  delivery_date: '2030-01-01',
+  vehicle_id: '33333333-3333-4333-8333-000000000036',
+  transporter_id: TRANSPORTER_ONE.id,
+  loading_address: 'E2E ui3 closed loading address B',
+  offloading_address: 'E2E ui3 closed offloading address B',
+  driver_id: DRIVER_ONE.id,
+};
+
 /** The first truck of the tests of UI-3. */
 export const VEHICLE_UI3_ONE: MockVehicle = {
   id: '33333333-3333-4333-8333-000000000036',
@@ -174,6 +213,22 @@ export function withUi3Rows(state: MockState): MockState {
   ];
   state.vehicles = [...state.vehicles, { ...VEHICLE_UI3_ONE }, { ...VEHICLE_UI3_TWO }];
   state.overrides = [...state.overrides, { ...OVERRIDE_UI3 }];
+
+  return state;
+}
+
+/**
+ * Puts the SECOND closed load of the tests into the state of the fake.
+ *
+ *   It is a load of its own and a test that needs it asks for it - the rows of
+ *   the tests of UI-3 stay exactly as they are for the tests that do not need
+ *   a second closed load.
+ *
+ * @param state the state of the fake
+ */
+export function withUi3ClosedLoadB(state: MockState): MockState {
+  state.loads = [...state.loads, { ...LOAD_UI3_CLOSED_B }];
+  state.legs = [...state.legs, { ...LEG_UI3_CLOSED_B }];
 
   return state;
 }

@@ -1921,6 +1921,11 @@ function visibleReasonOf(text: string | null): boolean {
 /**
  * The INSERT of a grant of the GIT.
  *
+ * THE RLS OF THE DATABASE
+ *   Only MANAGEMENT may grant: an insert of another role is refused with 403
+ *   and the code of the permission of PostgreSQL (42501) - the refusal comes
+ *   before the checks of the body (S8).
+ *
  * THE SERVER OWNS THE SNAPSHOT AND THE VOIDING
  *   The policy, the cover, the expiry, the maker, the moment and the fields of
  *   the voiding belong to the server - a client that names them is refused
@@ -1945,6 +1950,28 @@ async function insertOverride(
   sub: string | null,
 ): Promise<void> {
   const payload = (body ?? {}) as Record<string, unknown>;
+
+  // THE RLS OF THE DATABASE - ONLY MANAGEMENT MAY GRANT (S8).
+  //
+  //   The grant of a GIT override is the work of management alone.  The policy
+  //   of the database refuses an insert of another role with 403 and the code
+  //   of the permission of PostgreSQL (42501) - and the refusal comes BEFORE
+  //   the checks of the body, because the database never lets a row that the
+  //   role may not write into the table.
+  //
+  //   The client hides the button that grants from the roles that may not
+  //   grant: the refusal of the database is the LAST wall and the fake builds
+  //   it, so that a test may prove that the wall is there.
+  if (roleOfCaller(state, sub) !== ROLE_TWO) {
+    await json(route, 403, {
+      code: '42501',
+      message: 'new row violates row-level security policy for table "git_overrides"',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
 
   // THE SERVER OWNS THE SNAPSHOT AND THE VOIDING - the client may not name
   // them, not even with an empty value.

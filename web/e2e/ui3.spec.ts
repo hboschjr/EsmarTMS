@@ -437,13 +437,13 @@ test.describe('the edit of a closed row - UI-3', () => {
 
         if (!stored) return { error: 'there is no session in the browser' };
 
-        const session = JSON.parse(stored) as { access_token?: string };
+        const session = JSON.parse(stored) as { access_token?: string; user?: { id?: string } };
         const token = session.access_token;
 
         if (!token) return { error: 'there is no token in the session' };
 
         const query = new URLSearchParams({
-          select: 'action,actor_role,record_id,new_data',
+          select: 'action,actor_role,record_id,new_data,actor,old_data',
           action: 'eq.delivered_edit',
           record_id: `eq.${recordId}`,
           order: 'id.desc',
@@ -456,7 +456,7 @@ test.describe('the edit of a closed row - UI-3', () => {
 
         if (!response.ok) return { error: `the audit trail answered ${response.status}` };
 
-        return { rows: (await response.json()) as unknown[] };
+        return { rows: (await response.json()) as unknown[], userId: session.user?.id ?? '' };
       },
       {
         url: process.env.E2E_SUPABASE_URL as string,
@@ -468,12 +468,40 @@ test.describe('the edit of a closed row - UI-3', () => {
     expect(rows).not.toHaveProperty('error');
 
     // THE ROW OF THE EDIT - the action, the role and the reason
-    const found = (rows as { rows: { action: string; actor_role: string; new_data: unknown }[] })
-      .rows;
+    const found = (
+      rows as {
+        rows: {
+          action: string;
+          actor_role: string;
+          new_data: unknown;
+          actor: string;
+          old_data: unknown;
+        }[];
+        userId: string;
+      }
+    ).rows;
+
+    // THE USER OF THIS SESSION - the id of the user that is signed in now.
+    const userId = (rows as { userId: string }).userId;
+
+    expect(userId).not.toBe('');
 
     expect(found.length).toBeGreaterThan(0);
     expect(found[0].action).toBe('delivered_edit');
     expect(found[0].actor_role).toBe('management');
     expect(JSON.stringify(found[0].new_data)).toContain(reason);
+
+    // THE MAKER OF THE EDIT - the audit trail names the user that made it, and
+    // that user is the one that is signed in here.
+    expect(found[0].actor).toBe(userId);
+
+    // THE OLD DATA AND THE NEW DATA - the row carries the controller of the row
+    // before the edit and the controller of the row after it.
+    const oldData = (found[0].old_data ?? {}) as Record<string, unknown>;
+    const newData = (found[0].new_data ?? {}) as Record<string, unknown>;
+
+    expect(newData.controller).toBe(controller);
+    expect(oldData.controller).not.toBe(controller);
+    expect(String(oldData.controller ?? '')).not.toBe('');
   });
 });

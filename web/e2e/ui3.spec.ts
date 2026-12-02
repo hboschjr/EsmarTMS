@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-3.
@@ -43,6 +43,14 @@ import { expect, test, type Page } from '@playwright/test';
 //   the edit of a closed row is a new audit row every time.  The scenario of
 //   the over-cover ML is consumed by its delivery - the seed makes a NEW load
 //   for the scenario on the next run.
+//
+// THE DETAIL BEFORE THE FIRST CLICK
+//   The application changes the address of the page before it paints the detail
+//   of the load: a wait for the address alone would let the next click land on
+//   the LIST of the loads - and the list carries a button of its own for every
+//   row.  The helper that opens a load therefore waits for the DETAIL itself -
+//   the heading of the page and the notes of the load - and every click of a
+//   test is the button of the load that the test opened.
 // ---------------------------------------------------------------------------
 
 const ROLES = ['OPERATIONS', 'MANAGEMENT', 'FINANCE', 'ADMINISTRATION'] as const;
@@ -52,6 +60,17 @@ type Role = (typeof ROLES)[number];
 const NOTES = {
   overCover: 'E2E ui3 over-cover',
   closed: 'E2E ui3 closed',
+} as const;
+
+/**
+ * The statuses of the loads of the tests.
+ *
+ * The seed leaves the load of a scenario that a test consumed on the list: only
+ * the status tells the rows of the SAME notes apart.
+ */
+const STATUS = {
+  overCover: 'active',
+  closed: 'cancelled',
 } as const;
 
 /** The refusal of the GIT that the database really produces. */
@@ -108,20 +127,81 @@ async function login(page: Page, role: Role): Promise<void> {
 }
 
 /**
- * Opens the load that carries the notes.
+ * The card of the load on the detail page - the section that holds the heading
+ * "The load" of the level 2 and the actions of the load itself.
  *
- * @param page  the page of the browser
- * @param notes the notes of the load
+ * @param page the page of the browser
+ * @returns the card
  */
-async function openLoad(page: Page, notes: string): Promise<void> {
+function loadCard(page: Page): Locator {
+  return page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'The load', level: 2 }) });
+}
+
+/**
+ * The notes of the load of the page - the definition that stands beside the
+ * word "Notes" in the card of the load.
+ *
+ * @param page the page of the browser
+ * @returns the definition
+ */
+function notesOfTheLoad(page: Page): Locator {
+  return loadCard(page)
+    .locator('dl.facts > dt', { hasText: /^Notes$/ })
+    .locator('xpath=following-sibling::dd[1]');
+}
+
+/**
+ * Opens the load that carries the notes and the status - and waits for its
+ * DETAIL.
+ *
+ * THE ROW OF THE LOAD
+ *   The row is the one whose notes AND whose status are the ones of the test:
+ *   the seed leaves the load of a scenario that a test consumed on the list,
+ *   and only the status tells the rows of the SAME notes apart.
+ *
+ * THE DETAIL BEFORE THE FIRST CLICK
+ *   The application changes the address of the page before it paints the detail
+ *   of the load: a wait for the address alone would let the next click land on
+ *   the LIST of the loads - and the list carries a button of its own for every
+ *   row.  The helper waits for the detail itself: the heading of the page and
+ *   the notes of the load.
+ *
+ * @param page   the page of the browser
+ * @param notes  the notes of the load
+ * @param status the status of the load
+ */
+async function openLoad(page: Page, notes: string, status: string): Promise<void> {
   await page.goto('/loads');
 
-  const row = page.getByRole('row', { name: new RegExp(notes) }).first();
+  const row = page
+    .getByRole('row', { name: new RegExp(notes) })
+    .filter({
+      has: page.locator('td[data-label="Status"]', { hasText: new RegExp(`^${status}$`) }),
+    });
 
-  await expect(row).toBeVisible();
-  await row.click();
+  // THE NEWEST OF THE ROWS - the list is the newest first and the seed takes
+  // the newest load of the scenario.
+  await expect(row.first()).toBeVisible();
+  await row.first().click();
 
   await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}/);
+
+  // THE DETAIL IS ON THE SCREEN - and not only the address of it
+  await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+  await expect(notesOfTheLoad(page)).toHaveText(notes);
+}
+
+/**
+ * Delivers the load of the page - the button of the card of the load and NOT
+ * a button of the list of the loads.
+ *
+ * @param page the page of the browser
+ */
+async function deliverTheLoad(page: Page): Promise<void> {
+  await loadCard(page).getByRole('button', { name: /^deliver$/i }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
 }
 
 /**
@@ -131,17 +211,18 @@ async function openLoad(page: Page, notes: string): Promise<void> {
  * @param seq  the sequence of the leg
  */
 async function grantLeg(page: Page, seq: number): Promise<void> {
-  const leg = page
-    .locator('section.leg-block')
-    .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) });
+  // THE BUTTON THAT GRANTS - it belongs to the LOAD and not to the leg: the
+  // grant is a right of management over the whole load and every leg of the
+  // load is judged on its own.
+  await loadCard(page).getByRole('button', { name: /^grant git override$/i }).click();
 
-  await leg.getByRole('button', { name: /^grant git override$/i }).click();
-
-  const form = page.locator('form[data-form="git-override"]');
+  const form = loadCard(page).locator('form[data-form="git-override"]');
 
   await expect(form).toBeVisible();
 
-  await form.locator('select[name="leg_id"]').selectOption(await legIdOf(page, seq));
+  // THE LEG OF THE GRANT - the pick-list names the legs "Leg 1", "Leg 2" and
+  // its first option is the empty one: the grant is for ONE leg.
+  await form.locator('select[name="leg_id"]').selectOption({ label: `Leg ${seq}` });
   await form.locator('[name="reason"]').fill('E2E ui3 the customer confirmed the value');
   await form.locator('input[name="granted_value_zar"]').fill('50000.00');
   await form
@@ -155,40 +236,23 @@ async function grantLeg(page: Page, seq: number): Promise<void> {
 }
 
 /**
- * The id of a leg of the load of the page - it is in the id of the row of the
- * form of the grant.
- *
- * @param page the page of the browser
- * @param seq  the sequence of the leg
- * @returns the id of the leg
- */
-async function legIdOf(page: Page, seq: number): Promise<string> {
-  const leg = page
-    .locator('section.leg-block')
-    .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) });
-
-  const option = await leg
-    .locator('xpath=preceding::select[@name="leg_id"]//option')
-    .nth(seq - 1)
-    .getAttribute('value');
-
-  return option ?? '';
-}
-
-/**
- * The day of a leg of the load of the page - it is in the row of the facts of
- * the leg.
+ * The day of a leg of the load of the page - it is in the row of the leg in
+ * the table of the legs.
  *
  * @param page the page of the browser
  * @param seq  the sequence of the leg
  * @returns the day of the leg
  */
 async function deliveryDateOf(page: Page, seq: number): Promise<string> {
-  const leg = page
-    .locator('section.leg-block')
-    .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) });
+  const row = page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'The legs', level: 2 }) })
+    .locator('tbody tr')
+    .filter({
+      has: page.locator('td[data-label="Leg"]', { hasText: new RegExp(`^${seq}$`) }),
+    });
 
-  const text = await leg.getByText(/^\d{4}-\d{2}-\d{2}$/).first().textContent();
+  const text = await row.locator('td[data-label="Delivery date"]').textContent();
 
   return (text ?? '').trim();
 }
@@ -201,12 +265,11 @@ test.describe('the grants of the GIT - UI-3', () => {
     skipWithout('MANAGEMENT');
 
     await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.overCover);
+    await openLoad(page, NOTES.overCover, STATUS.overCover);
 
     // THE DELIVERY IS REFUSED - the value of the load is over the cover of the
     // truck and the refusal of the database is shown UNCHANGED
-    await page.getByRole('button', { name: /^deliver$/i }).first().click();
-    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+    await deliverTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
@@ -214,16 +277,14 @@ test.describe('the grants of the GIT - UI-3', () => {
     // judged on its own
     await grantLeg(page, 1);
 
-    await page.getByRole('button', { name: /^deliver$/i }).first().click();
-    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+    await deliverTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
     // THE GRANT OF THE SECOND LEG - AND NOW THE DELIVERY GOES THROUGH
     await grantLeg(page, 2);
 
-    await page.getByRole('button', { name: /^deliver$/i }).first().click();
-    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+    await deliverTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByText(/^delivered$/i).first()).toBeVisible();
@@ -234,7 +295,7 @@ test.describe('the grants of the GIT - UI-3', () => {
     skipWithout('MANAGEMENT');
 
     await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.overCover);
+    await openLoad(page, NOTES.overCover, STATUS.overCover);
 
     // THE REASON OF THE GRANT OF THE SEED IS ON THE SCREEN
     await expect(page.getByText('E2E seed: a synthetic management grant for the browser tests')).toBeVisible();
@@ -245,7 +306,7 @@ test.describe('the grants of the GIT - UI-3', () => {
     skipWithout('OPERATIONS');
 
     await login(page, 'OPERATIONS');
-    await openLoad(page, NOTES.overCover);
+    await openLoad(page, NOTES.overCover, STATUS.overCover);
 
     await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
   });
@@ -259,9 +320,9 @@ test.describe('the edit of a closed row - UI-3', () => {
     skipWithout('MANAGEMENT');
 
     await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.closed);
+    await openLoad(page, NOTES.closed, STATUS.closed);
 
-    await page.getByRole('button', { name: /^edit with reason$/i }).first().click();
+    await loadCard(page).getByRole('button', { name: /^edit with reason$/i }).click();
 
     const form = page.locator('form[data-form="load-locked-edit"]');
 
@@ -290,7 +351,7 @@ test.describe('the edit of a closed row - UI-3', () => {
     skipWithout('OPERATIONS');
 
     await login(page, 'OPERATIONS');
-    await openLoad(page, NOTES.closed);
+    await openLoad(page, NOTES.closed, STATUS.closed);
 
     await expect(page.getByRole('button', { name: /^edit with reason$/i })).toHaveCount(0);
   });
@@ -301,9 +362,9 @@ test.describe('the edit of a closed row - UI-3', () => {
     skipWithoutProject();
 
     await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.closed);
+    await openLoad(page, NOTES.closed, STATUS.closed);
 
-    await page.getByRole('button', { name: /^edit with reason$/i }).first().click();
+    await loadCard(page).getByRole('button', { name: /^edit with reason$/i }).click();
 
     const form = page.locator('form[data-form="load-locked-edit"]');
 

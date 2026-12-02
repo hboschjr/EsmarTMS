@@ -823,18 +823,29 @@ function financialValuesOfForm(form: HTMLFormElement): FinancialFormValues {
  * Whether the control of the day of the rate is NOT a day.
  *
  * THE CONTROL OF THE BROWSER
- *   The control of the day is a control of the BROWSER: a text that is not a
- *   day is not taken by the control and the value of the control becomes ''.
- *   Some of the browsers raise the "bad input" of the control for it and some
- *   of them do not - so the day is refused when the control says that it has
- *   the bad input AND when the control is empty.  An empty day that the
- *   reader typed is never a day.
+ *   The control of the day is a control of the BROWSER: a day that the reader
+ *   typed and that is not a day is not taken by the control, the value of the
+ *   control becomes '' and the control says that it has the "bad input".
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   The bad input is the ONLY word of the control that tells a PARTIAL day
+ *   from a day that the reader CLEARED ON PURPOSE: a day that is written into
+ *   the control (fill()) is never the bad input - the control throws the text
+ *   away, its value becomes '' and it says NOTHING - and a control that was
+ *   cleared on purpose (fill('')) is the very same empty control with NO bad
+ *   input at all.  Only the keyboard - a day that is a day and then one part
+ *   of it backspaced away - makes the control carry the bad input.
+ *
+ *   So the day is refused when the control says that it has the bad input and
+ *   ONLY then: an empty day that the reader cleared on purpose is not a day
+ *   that is refused, it is a clear that the contract of the money allows - the
+ *   rate and the day of a row of ZAR only may be NULL.
  *
  * @param control the control of the day
  * @returns true when the control does not carry a day of the calendar
  */
 function dayIsNotADay(control: HTMLInputElement | HTMLSelectElement): boolean {
-  return control.validity.badInput || control.value === '';
+  return control.validity.badInput;
 }
 
 /**

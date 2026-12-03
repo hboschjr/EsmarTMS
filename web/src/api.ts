@@ -84,6 +84,47 @@ export interface LegRow {
   driver_id?: string | null;
 }
 
+/** A row of the history of the GIT overrides - a grant of a leg. */
+export interface OverrideRow {
+  id: string;
+  /** The leg that the grant is for. */
+  leg_id: string;
+  /** The why of the grant - the words of the reader of the screen. */
+  reason: string | null;
+  /** The truck that the grant names. */
+  granted_vehicle_id: string | null;
+  /**
+   * The value that the grant names - as TEXT.
+   *
+   * The column is read as `granted_value_zar::text` so that the EXACT decimal
+   * of the database arrives and the browser never touches the digits of an
+   * amount.
+   */
+  granted_value_zar: string | null;
+  /** The day that the grant names. */
+  granted_delivery_date: string | null;
+  /**
+   * THE SNAPSHOT OF THE POLICY - it belongs to the SERVER.
+   *
+   * The grant takes the policy of the truck of the moment of the grant, and
+   * the snapshot is a fact of the history: the screen shows it and never
+   * computes it.
+   */
+  granted_policy_number: string | null;
+  /** The cover that the server took - as TEXT. */
+  granted_cover_limit_zar: string | null;
+  /** The day that the policy of the grant expires. */
+  granted_policy_expiry: string | null;
+  /** The moment of the voiding - the server owns it. */
+  voided_at: string | null;
+  /** The why of the voiding - the server owns it. */
+  voided_reason: string | null;
+  /** The user that granted - the server owns it. */
+  created_by: string | null;
+  /** The moment of the grant - the server owns it. */
+  created_at: string | null;
+}
+
 /** A row of the timeline of a leg. */
 export interface MilestoneRow {
   id: string;
@@ -133,6 +174,17 @@ const LEG_COLUMNS =
 
 /** The columns of the timeline of a leg. */
 const MILESTONE_COLUMNS = 'id, leg_id, milestone_type, occurred_at, comment, created_at';
+
+/**
+ * The columns of the history of the grants - the facts that the screen shows.
+ *
+ * THE MONEY IS TEXT
+ *   The value of the grant and the cover that the server took are read as
+ *   TEXT, so that the EXACT decimal of the database arrives and the browser
+ *   never touches the digits of an amount.
+ */
+const OVERRIDE_COLUMNS =
+  'id, leg_id, reason, granted_vehicle_id, granted_value_zar::text, granted_delivery_date, granted_policy_number, granted_cover_limit_zar::text, granted_policy_expiry, voided_at, voided_reason, created_by, created_at';
 
 /** The six types of a milestone - the types of the database. */
 export const MILESTONE_TYPES = [
@@ -239,6 +291,33 @@ export async function fetchMilestones(legId: string): Promise<MilestoneRow[]> {
   if (error) throw error;
 
   return (data as MilestoneRow[] | null) ?? [];
+}
+
+/**
+ * Reads the history of the grants of the legs of a load.
+ *
+ * THE READ IS THE READ OF THE LEGS
+ *   The history is read for the legs that are on the screen and for nothing
+ *   else - and a read that is broken is an ERROR and never an empty list.
+ *
+ * @param legIds the ids of the legs
+ * @returns the grants of the legs
+ */
+export async function fetchOverrides(legIds: string[]): Promise<OverrideRow[]> {
+  const ids = legIds.filter((id) => typeof id === 'string' && id !== '');
+
+  // NOTHING TO ASK FOR - the browser asks the database NOTHING when there is
+  // no leg on the screen.
+  if (ids.length === 0) return [];
+
+  const { data, error } = await supabase
+    .from('git_overrides')
+    .select(OVERRIDE_COLUMNS)
+    .in('leg_id', ids);
+
+  if (error) throw error;
+
+  return (data as OverrideRow[] | null) ?? [];
 }
 
 /**
@@ -557,6 +636,190 @@ export function loadFieldsPayload(values: {
   // A timestamp that is invalid or incomplete is NOT submitted at all.
   if (toTransporter !== undefined) payload.loadcon_sent_to_transporter_at = toTransporter;
   if (toCustomer !== undefined) payload.loadcon_sent_to_customer_at = toCustomer;
+
+  return payload;
+}
+
+/**
+ * The moment of a closed row.
+ *
+ * A moment that was cleared is NULL, a moment that the reader typed is the
+ * local time of the browser and it becomes the ISO of the server, and the ISO
+ * of the server goes out byte for byte.  A moment that is neither is NOT
+ * submitted at all.
+ *
+ * @param value the value of the field
+ * @returns the value of the body, or undefined when it is not submitted
+ */
+function closedTimestamp(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+
+  const typed = typeof value === 'string' ? value.trim() : '';
+
+  if (typed === '') return null;
+
+  const iso = localDateTimeToIso(typed);
+
+  if (iso !== null) return iso;
+
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(typed) ? typed : undefined;
+}
+
+/**
+ * The body of the INSERT of a grant - the five fields of the client and
+ * nothing else.
+ *
+ * THE SERVER OWNS THE REST
+ *   The id, the maker, the moment, the snapshot of the policy and the fields of
+ *   the voiding belong to the server: the client never sends them and never
+ *   sends them empty either.
+ *
+ * THE MONEY IS TEXT
+ *   The value that was typed goes out as the STRING that was typed - never as
+ *   a number of JavaScript and never rounded.  The rounding of an amount is
+ *   the work of the database (the function private.round_zar).
+ *
+ * THE REASON IS THE REASON THAT WAS TYPED
+ *   The reason is never trimmed and never rewritten.
+ *
+ * @param values the values of the form
+ * @returns the body
+ */
+export function overrideInsertPayload(values: {
+  legId: string;
+  reason: string;
+  grantedVehicleId: string | null;
+  grantedValueZar: string | null;
+  grantedDeliveryDate: string | null;
+}): Row {
+  return {
+    leg_id: values.legId,
+    reason: values.reason,
+    granted_vehicle_id: values.grantedVehicleId,
+    granted_value_zar: values.grantedValueZar,
+    granted_delivery_date: values.grantedDeliveryDate,
+  };
+}
+
+/**
+ * The body of the UPDATE of a CLOSED load - the fields that the reader TOUCHED
+ * and the reason, and nothing else.
+ *
+ * ONLY THE TOUCHED FIELDS GO OUT
+ *   A field that the reader did not touch is NOT in the body: the edit of
+ *   another field may never revert what another session saved in the meantime.
+ *
+ * NO CHANGE - NO WRITE
+ *   When no field of the business was touched, the body is null: the screen
+ *   writes NOTHING and it says exactly "No change was saved.".
+ *
+ * THE VALUE OF THE LOAD
+ *   The value goes as the STRING that was typed - a blank goes as NULL and a
+ *   text that is NOT a plain decimal is refused before the body is built, so
+ *   that a value is never lost in silence.
+ *
+ * @param values the values of the form
+ * @returns the body, or null when nothing of the business was touched
+ */
+export function lockedLoadEditPayload(values: {
+  editReason: string;
+  customerReference?: string | null;
+  customerRequestDetails?: string | null;
+  commercialRequirements?: string | null;
+  depot?: string | null;
+  controller?: string | null;
+  loadconSentToTransporterAt?: string | null;
+  loadconSentToCustomerAt?: string | null;
+  loadValue?: string | null;
+}): Row | null {
+  const payload: Row = {};
+
+  if (values.customerReference !== undefined) {
+    payload.customer_reference = values.customerReference;
+  }
+
+  if (values.customerRequestDetails !== undefined) {
+    payload.customer_request_details = values.customerRequestDetails;
+  }
+
+  if (values.commercialRequirements !== undefined) {
+    payload.commercial_requirements = values.commercialRequirements;
+  }
+
+  if (values.depot !== undefined) payload.depot = values.depot;
+  if (values.controller !== undefined) payload.controller = values.controller;
+
+  if (values.loadValue !== undefined) {
+    const parsedValue = parseLoadValue(values.loadValue);
+
+    if (parsedValue.kind === 'invalid') {
+      throw new Error('the value of the load is not a plain decimal - it is not written');
+    }
+
+    payload.load_value_zar = parsedValue.kind === 'blank' ? null : parsedValue.value;
+  }
+
+  if (values.loadconSentToTransporterAt !== undefined) {
+    const toTransporter = closedTimestamp(values.loadconSentToTransporterAt);
+
+    if (toTransporter !== undefined) payload.loadcon_sent_to_transporter_at = toTransporter;
+  }
+
+  if (values.loadconSentToCustomerAt !== undefined) {
+    const toCustomer = closedTimestamp(values.loadconSentToCustomerAt);
+
+    if (toCustomer !== undefined) payload.loadcon_sent_to_customer_at = toCustomer;
+  }
+
+  // NOTHING OF THE BUSINESS WAS TOUCHED - there is no write.
+  if (Object.keys(payload).length === 0) return null;
+
+  // THE REASON GOES WITH THE CHANGE - the server stores it as it was typed.
+  payload.edit_reason = values.editReason;
+
+  return payload;
+}
+
+/**
+ * The body of the UPDATE of a CLOSED leg - the fields that the reader TOUCHED
+ * and the reason, and nothing else.
+ *
+ * ONLY THE TOUCHED FIELDS GO OUT
+ *   A field that the reader did not touch is NOT in the body: the edit of
+ *   another field may never revert what another session saved in the meantime.
+ *
+ * NO CHANGE - NO WRITE
+ *   When no field of the business was touched, the body is null: the screen
+ *   writes NOTHING and it says exactly "No change was saved.".
+ *
+ * @param values the values of the form
+ * @returns the body, or null when nothing of the business was touched
+ */
+export function lockedLegEditPayload(values: {
+  editReason: string;
+  loadingAddress?: string | null;
+  offloadingAddress?: string | null;
+  driverId?: string | null;
+  vehicleId?: string | null;
+  deliveryDate?: string | null;
+}): Row | null {
+  const payload: Row = {};
+
+  if (values.loadingAddress !== undefined) payload.loading_address = values.loadingAddress;
+  if (values.offloadingAddress !== undefined) payload.offloading_address = values.offloadingAddress;
+
+  // A field that was cleared on purpose goes out as a NULL.
+  if (values.driverId !== undefined) payload.driver_id = values.driverId === '' ? null : values.driverId;
+  if (values.vehicleId !== undefined) payload.vehicle_id = values.vehicleId === '' ? null : values.vehicleId;
+  if (values.deliveryDate !== undefined) {
+    payload.delivery_date = values.deliveryDate === '' ? null : values.deliveryDate;
+  }
+
+  // NOTHING OF THE BUSINESS WAS TOUCHED - there is no write.
+  if (Object.keys(payload).length === 0) return null;
+
+  // THE REASON GOES WITH THE CHANGE - the server stores it as it was typed.
+  payload.edit_reason = values.editReason;
 
   return payload;
 }
@@ -917,6 +1180,35 @@ export async function updateLoadFields(loadId: string, payload: Row): Promise<Wr
 export async function updateLeg(legId: string, payload: Row): Promise<WriteResult> {
   return write(() =>
     supabase.from('legs').update(payload).eq('id', legId).select('id, status').maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of a CLOSED load - the changed fields and the reason.
+ *
+ * THE FILTER OF THE DRAFTS IS NOT THERE
+ *   A closed load is not a draft: the write of it carries no filter of the
+ *   status, so that the row of the load is really the row that is written.
+ *
+ * @param loadId  the id of the load
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function updateClosedLoad(loadId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('loads').update(payload).eq('id', loadId).select('id, loadcon, status').maybeSingle(),
+  );
+}
+
+/**
+ * The INSERT of a grant - the five fields of the client.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function createOverride(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('git_overrides').insert(payload).select(OVERRIDE_COLUMNS).maybeSingle(),
   );
 }
 

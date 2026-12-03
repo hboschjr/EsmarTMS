@@ -32,6 +32,7 @@ import {
   activateLoad,
   addLeg,
   addMilestone,
+  createOverride,
   fetchCustomers,
   fetchDrivers,
   fetchLegFinancials,
@@ -39,6 +40,7 @@ import {
   fetchLoad,
   fetchLoads,
   fetchMilestones,
+  fetchOverrides,
   fetchProfile,
   fetchRegistrations,
   fetchTransporters,
@@ -47,9 +49,13 @@ import {
   legInsertPayload,
   loadFieldsPayload,
   loadInsertPayload,
+  lockedLegEditPayload,
+  lockedLoadEditPayload,
   milestoneEditPayload,
   milestoneInsertPayload,
   nextSeq,
+  overrideInsertPayload,
+  updateClosedLoad,
   updateLeg,
   updateLoadFields,
   updateMilestone,
@@ -69,26 +75,34 @@ import type {
   LegRow,
   LoadRow,
   MilestoneRow,
+  OverrideRow,
   TransporterRow,
+  VehicleRow,
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose } from './confirm';
-import { parseLoadValue } from './decimal';
+import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
-import { canClose, canSeeFinancials, routeFor, type Profile } from './roles';
+import { canClose, canReadOverrideHistory, canSeeFinancials, routeFor, type Profile } from './roles';
+import { isValidReason } from './reason';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
 import {
   renderLoadDetail,
+  LOCKED_LEG_FIELDS,
+  LOCKED_LOAD_FIELDS,
   type ActionMessage,
   type LoadDetailContext,
   type FinancialFormValues,
   type FinancialValues,
   type LegValues,
   type LoadFieldsValues,
+  type LockedLegValues,
+  type LockedLoadValues,
   type MilestoneValues,
+  type OverrideValues,
   type PickLists,
 } from './views/load-detail';
 import { renderLoads, type LoadValues } from './views/loads';
@@ -174,6 +188,129 @@ let editing = false;
 let addingLeg = false;
 let addingMilestoneFor: string | null = null;
 let editingMilestone: string | null = null;
+
+/**
+ * THE STATE OF UI-3 - the grants and the edits of the closed rows.
+ *
+ * THE FORMS LIVE IN THE STATE OF THE APP
+ *   A write is followed by a read of the server and by a paint of the page,
+ *   and the forms that the reader opened are still open after that paint.
+ */
+let granting = false;
+let editingClosedLoad = false;
+let editingClosedLeg: string | null = null;
+
+/**
+ * The values that were typed in the form of a grant.
+ *
+ * A refusal may NEVER throw the work of the reader away (Dennis S9): the
+ * values that were typed are kept here and they are the defaults of the form
+ * the next time it is painted.  The draft is thrown away when the grant is
+ * saved and when the reader cancels the form.
+ *
+ * THE DRAFT BELONGS TO ONE LOAD
+ *   The draft of the load A is not the draft of the load B: the legs of the
+ *   load A are not the legs of the load B.
+ */
+interface OverrideDraft {
+  /** The id of the load the draft belongs to. */
+  loadId: string;
+  /** The values that were typed and were refused. */
+  values: OverrideValues;
+}
+
+/** The draft of the form of a grant. */
+let overrideDraft: OverrideDraft | null = null;
+
+/**
+ * The draft of the form of the edit of a closed load - the values that were
+ * typed AND the fields that the reader typed in.
+ *
+ * THE DRAFT BELONGS TO ONE LOAD
+ *   The draft of the load A is not the draft of the load B: the fields of the
+ *   load A are not the fields of the load B.
+ */
+interface LockedLoadDraft {
+  /** The id of the load the draft belongs to. */
+  loadId: string;
+  /** The values that were typed and were refused - null before the first typing. */
+  values: LockedLoadValues | null;
+  /** The fields of the business that the reader TYPED in. */
+  touched: Set<string>;
+}
+
+/** The draft of the form of the edit of a closed load. */
+let lockedLoadDraft: LockedLoadDraft | null = null;
+
+/** The draft of the form of the edit of a closed leg. */
+interface LockedLegDraft {
+  /** The id of the load the draft belongs to. */
+  loadId: string;
+  /** The id of the leg the draft belongs to. */
+  legId: string;
+  /** The values that were typed and were refused - null before the first typing. */
+  values: LockedLegValues | null;
+  /** The fields of the business that the reader TYPED in. */
+  touched: Set<string>;
+}
+
+/** The draft of the form of the edit of a closed leg. */
+let lockedLegDraft: LockedLegDraft | null = null;
+
+/**
+ * Throws the forms of UI-3 away - NOTHING is written.
+ *
+ * THE FORMS DIE WITH THE READER AND WITH THE PAGE
+ *   The grant of the GIT, the edit of a closed load and the edit of a closed
+ *   leg belong to the READER that opened them and to the PAGE that they were
+ *   opened on: the work of a reader that is not there any more may never be
+ *   written under the next reader, and the form of the load A may never walk
+ *   to the load B.
+ *
+ *   The drafts go with the forms: the values that were typed and the fields
+ *   that were touched are the work of that reader and of that page.
+ *
+ *   The refusal of UI-3 goes with them too - it is the refusal of a write that
+ *   the reader that is gone made.
+ */
+function clearUi3Forms(): void {
+  granting = false;
+  overrideDraft = null;
+  editingClosedLoad = false;
+  lockedLoadDraft = null;
+  editingClosedLeg = null;
+  lockedLegDraft = null;
+
+  // THE TRUCKS OF THE FORMS - they are the trucks of the legs of the load
+  // that was on the screen, and they die with the forms that show them: the
+  // trucks of the load A are never the trucks of the load B.
+  vehiclesOfTheForm.clear();
+
+  // THE REFUSAL OF UI-3 - it is the refusal of the reader that is gone.
+  if (actionMessage !== null && isUi3Scope(actionMessage.scope)) actionMessage = null;
+}
+
+/**
+ * Whether a scope of a message belongs to UI-3 - the grant of the GIT and the
+ * edits of the closed rows.
+ *
+ * @param scope the scope of the message
+ * @returns true when the scope belongs to UI-3
+ */
+function isUi3Scope(scope: string): boolean {
+  return (
+    scope === 'git-override' || scope === 'load-locked-edit' || scope.startsWith('leg-locked-edit:')
+  );
+}
+
+/**
+ * THE TRUCKS OF THE TRANSPORTERS OF THE LEGS - by the id of the transporter.
+ *
+ * The trucks of the form of a grant and of the form of the edit of a closed
+ * leg are the trucks of the transporter of the leg: they are read when the
+ * form is opened and they are kept while the form is open.
+ */
+const vehiclesOfTheForm = new Map<string, VehicleRow[]>();
 
 /** The customers of the form of a new load. */
 let customersOfTheForm: CustomerRow[] = [];
@@ -1863,13 +2000,690 @@ async function handlePickLists(transporterId: string): Promise<PickLists> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// THE GRANTS AND THE CLOSED ROWS - UI-3
+// ---------------------------------------------------------------------------
+
+/** The words of a reason that the rule of the server refuses. */
+const REASON_REFUSAL = 'The reason needs ten visible characters and a letter or a digit.';
+
+/**
+ * The words of a grant that names no truck.
+ *
+ * THE GRANT IS EXPLICIT
+ *   The truck, the value and the day of the grant are the three things that
+ *   management approves: a grant that names none of them is a blanket and a
+ *   blanket adds nothing.
+ */
+const GRANT_TRUCK_REFUSAL = 'The truck of the grant is required - choose the truck that is granted.';
+
+/** The words of a grant that names no value. */
+const GRANT_VALUE_REQUIRED = 'The value of the grant is required - type the value that is granted.';
+
+/**
+ * The words of a grant whose value is not a decimal of a database.
+ *
+ * THE EXPONENT AND THE THOUSANDS ARE NOT DECIMALS
+ *   '1e3' is 1000 for JavaScript and '12,5' is twelve and a half for the
+ *   reader of the screen - and neither of them is the text that was typed.
+ */
+const GRANT_VALUE_REFUSAL = 'The value of the grant: digits and one point only, e.g. 750000.00';
+
+/** The words of a grant that names no day. */
+const GRANT_DAY_REFUSAL = 'The delivery date of the grant is required - choose the day that is granted.';
+
+/**
+ * Reads the trucks of the transporters of the legs.
+ *
+ * THE TRUCK OF A GRANT AND OF A CLOSED LEG
+ *   The truck is the truck of the transporter of the leg: the list is read
+ *   before the form is painted, so that the reader may choose the truck that
+ *   is meant without waiting for the screen.
+ *
+ * @param legs the legs
+ */
+async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
+  const transporters = new Set<string>();
+
+  for (const leg of legs) {
+    if (typeof leg.transporter_id === 'string' && leg.transporter_id !== '') {
+      transporters.add(leg.transporter_id);
+    }
+  }
+
+  for (const transporterId of transporters) {
+    const vehicles = await fetchVehicles(transporterId);
+
+    vehiclesOfTheForm.set(transporterId, vehicles);
+  }
+}
+
+/**
+ * Whether the form of a grant still belongs to the page that opened it.
+ *
+ * THE ANSWER THAT COMES LATE PAINTS NOTHING
+ *   The trucks of the legs are read before the form is painted, and the read
+ *   takes time: the reader may leave the load - or sign out - in the
+ *   meantime.  The answer that comes late belongs to the load and to the
+ *   session that asked for it, and to NOTHING else: the form of a grant may
+ *   never walk to another load.
+ *
+ * THE CASE OF THE LETTERS
+ *   The column uuid of Postgres does not care about the case of its letters and
+ *   the route keeps the letters of the link as they are: the id of the route
+ *   and the id of the load of the server are ONE id, whatever the case of the
+ *   link.
+ *
+ * @param loadId the id of the load that opened the grant
+ * @param generation the number of the changes of the session at that moment
+ * @returns true when the reader is still on that load and in that session
+ */
+function grantBelongsToThePage(loadId: string, generation: number): boolean {
+  // THE SESSION - the reader of the grant is another one now.
+  if (authGeneration !== generation) return false;
+
+  // THE LOAD - the page of the grant is another one now.
+  const route = routeFromPath(window.location.pathname);
+
+  if (route.name !== 'load') return false;
+
+  // THE CASE OF THE LETTERS - the uuid of Postgres does not care about the
+  // case of its letters: the id of the route and the id of the load are ONE id.
+  return route.id.toLowerCase() === loadId.toLowerCase();
+}
+
+/**
+ * Opens the form of a grant.
+ *
+ * THE TRUCKS ARE READ FIRST
+ *   The truck of the grant is the truck of the transporter of the leg: the
+ *   list is read before the form is painted.
+ *
+ * THE ANSWER THAT COMES LATE PAINTS NOTHING
+ *   The read of the trucks takes time and the reader may leave the load in the
+ *   meantime: the form of the grant belongs to the load and to the session
+ *   that asked for it, and a late answer paints NOTHING on another load.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent: the form
+ *   of the grant may not open while another write waits for the server.
+ */
+async function handleGrantOpen(): Promise<void> {
+  if (writing) return;
+
+  actionMessage = null;
+
+  // THE LOAD AND THE SESSION OF THIS GRANT - they are remembered BEFORE the
+  // read of the trucks, because the read takes time and the page may be
+  // another one when the answer comes.
+  const loadId = loadOfTheScreen?.id ?? '';
+  const generation = authGeneration;
+
+  try {
+    await readVehiclesOfTheLegs(legsOfTheScreen);
+
+    if (session === null) return;
+
+    // THE READER IS GONE - the page and the session of the grant are not the
+    // ones of the reader any more: NOTHING is painted.
+    if (!grantBelongsToThePage(loadId, generation)) return;
+
+    granting = true;
+
+    await render();
+  } catch (error) {
+    if (session === null) return;
+
+    // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
+    // that is gone is not the refusal of the reader that is here.
+    if (!grantBelongsToThePage(loadId, generation)) return;
+
+    actionMessage = { scope: 'git-override', text: wordsOf(error) };
+
+    await render();
+  }
+}
+
+/**
+ * Throws the form of a grant away - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in it
+ *   - and the answer of the server has to land in THAT form.
+ */
+function handleCancelGrant(): void {
+  if (writing) return;
+
+  granting = false;
+  overrideDraft = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * Saves a grant of the GIT.
+ *
+ * THE BODY CARRIES THE FIVE FIELDS OF THE CLIENT
+ *   The leg, the reason, the truck, the value and the day.  The id, the
+ *   maker, the moment, the snapshot of the policy and the fields of the
+ *   voiding belong to the server.
+ *
+ * THE MONEY IS TEXT
+ *   The value of the grant goes out as the STRING that was typed.
+ *
+ * THERE IS NO RETRY
+ *   The grant does NOT deliver the load and does NOT edit anything: the
+ *   action that was refused is the work of the reader, who reviews the grant
+ *   and clicks again.
+ *
+ * @param values the values of the form
+ * @param button the button that was clicked
+ */
+async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElement): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    // THE DRAFT OF THE FORM - it is kept until the grant is saved or the
+    // reader cancels the form, so that a refusal may never throw the work of
+    // the reader away.
+    overrideDraft = { loadId: loadOfTheScreen?.id ?? '', values };
+
+    // THE LEG OF THE GRANT - management chooses it and a grant without a leg
+    // is no grant at all.
+    if (values.legId === '') {
+      actionMessage = { scope: 'git-override', text: 'Choose the leg that the grant is for.' };
+
+      await render();
+
+      return;
+    }
+
+    // THE TRUCK OF THE GRANT - the grant approves a truck and a grant that
+    // names none approves no truck at all: NOTHING is written.
+    if (values.grantedVehicleId === '') {
+      actionMessage = { scope: 'git-override', text: GRANT_TRUCK_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE VALUE OF THE GRANT - the grant approves a value and a grant that
+    // names none approves no value at all: NOTHING is written.
+    if (values.grantedValueZar.trim() === '') {
+      actionMessage = { scope: 'git-override', text: GRANT_VALUE_REQUIRED };
+
+      await render();
+
+      return;
+    }
+
+    // THE VALUE IS A DECIMAL OF A DATABASE
+    //   The exponent ('1e3') and the thousands ('12,5') are not decimals and
+    //   they are refused here, in front of the reader: NOTHING is written.
+    //   The value that is a plain decimal goes out as the STRING that was
+    //   typed - the rounding of the money is the work of the database.
+    if (!isPlainUnsignedDecimal(values.grantedValueZar)) {
+      actionMessage = { scope: 'git-override', text: GRANT_VALUE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE DAY OF THE GRANT - the grant approves a day and a grant that names
+    // none approves no day at all: NOTHING is written.
+    if (values.grantedDeliveryDate.trim() === '') {
+      actionMessage = { scope: 'git-override', text: GRANT_DAY_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE REASON - the rule of the server, refused here in front of the
+    // reader: NOTHING is written.
+    if (!isValidReason(values.reason)) {
+      actionMessage = { scope: 'git-override', text: REASON_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    const payload = overrideInsertPayload({
+      legId: values.legId,
+      reason: values.reason,
+      grantedVehicleId: values.grantedVehicleId === '' ? null : values.grantedVehicleId,
+      grantedValueZar: values.grantedValueZar === '' ? null : values.grantedValueZar,
+      grantedDeliveryDate: values.grantedDeliveryDate === '' ? null : values.grantedDeliveryDate,
+    });
+
+    const result = await createOverride(payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      // The refusal of the server, unchanged, and every input of the form.
+      actionMessage = { scope: 'git-override', text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE GRANT WAS SAVED - the draft is thrown away with it and the grant
+    // that the SERVER stamped is read again.
+    granting = false;
+    overrideDraft = null;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of the edit of a closed load.
+ *
+ * THE DRAFT IS BORN WITH THE FORM
+ *   The fields that the reader TYPED in are kept in the draft, and the draft
+ *   is the same set of fields at every paint of the form.
+ *
+ * A SECOND CLICK KEEPS THE WORK OF THE READER
+ *   The form of the load is already open and the work of the reader is his:
+ *   the draft and the fields that were touched stay as they are.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent.
+ */
+function handleEditClosedLoad(): void {
+  if (writing) return;
+
+  // THE FORM IS ALREADY OPEN - the work of the reader is his and it stays:
+  // the draft and the fields that were touched are NOT thrown away.
+  if (editingClosedLoad) return;
+
+  actionMessage = null;
+
+  const load = loadOfTheScreen;
+
+  lockedLoadDraft = {
+    loadId: load?.id ?? '',
+    values: null,
+    touched: new Set<string>(),
+  };
+
+  editingClosedLoad = true;
+
+  void render();
+}
+
+/**
+ * Throws the form of the edit of a closed load away - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in it
+ *   - and the answer of the server has to land in THAT form.
+ */
+function handleCancelClosedLoad(): void {
+  if (writing) return;
+
+  editingClosedLoad = false;
+  lockedLoadDraft = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the edit of a closed load.
+ *
+ * THE DRAFT FOLLOWS THE TYPING
+ *   The values that were typed are the defaults of the form the next time it
+ *   is painted, and the fields that were typed in are the fields that go out
+ *   with the write.
+ *
+ * @param field  the field that the reader typed in
+ * @param values the values of the form
+ */
+function handleLockedLoadTyped(field: string, values: LockedLoadValues): void {
+  if (!lockedLoadDraft) return;
+
+  lockedLoadDraft.values = values;
+
+  if (LOCKED_LOAD_FIELDS.includes(field)) lockedLoadDraft.touched.add(field);
+}
+
+/**
+ * Saves the edit of a closed load - the fields that the reader touched and a
+ * fresh reason.
+ *
+ * ONLY THE TOUCHED FIELDS GO OUT
+ *   A field that the reader did not touch is NOT in the body: the edit of
+ *   another field may never revert what another session saved in the meantime.
+ *
+ * NO CHANGE - NO WRITE
+ *   When no field of the business was touched, NOTHING is written and the
+ *   screen says exactly "No change was saved.".
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ * @param button  the button that was clicked
+ */
+async function handleSaveClosedLoad(
+  values: LockedLoadValues,
+  touched: ReadonlySet<string>,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  try {
+    const load = loadOfTheScreen;
+
+    if (!load) {
+      actionMessage = { scope: 'load-locked-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE DRAFT OF THE FORM - it is kept until the edit is saved or the
+    // reader cancels it.
+    lockedLoadDraft = { loadId: load.id, values, touched: new Set(touched) };
+
+    // NO CHANGE - NO WRITE
+    //   The check comes BEFORE the reason: a save that changed nothing has no
+    //   reason to give, and the screen says exactly "No change was saved.".
+    if (touched.size === 0) {
+      actionMessage = { scope: 'load-locked-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE REASON - the rule of the server, refused here in front of the
+    // reader: NOTHING is written.
+    if (!isValidReason(values.editReason)) {
+      actionMessage = { scope: 'load-locked-edit', text: REASON_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts:
+    // a blank goes as NULL, a plain decimal goes as the STRING that was typed
+    // and a text that is NOT a plain decimal is refused here, before anything
+    // is written.
+    let loadValue: string | undefined;
+
+    if (touched.has('load_value_zar')) {
+      const parsedValue = parseLoadValue(values.loadValue);
+
+      if (parsedValue.kind === 'invalid') {
+        actionMessage = { scope: 'load-locked-edit', text: LOAD_VALUE_REFUSAL };
+
+        await render();
+
+        return;
+      }
+
+      loadValue = values.loadValue;
+    }
+
+    const payload = lockedLoadEditPayload({
+      editReason: values.editReason,
+      customerReference: touched.has('customer_reference') ? values.customerReference : undefined,
+      customerRequestDetails: touched.has('customer_request_details')
+        ? values.customerRequestDetails
+        : undefined,
+      commercialRequirements: touched.has('commercial_requirements')
+        ? values.commercialRequirements
+        : undefined,
+      depot: touched.has('depot') ? values.depot : undefined,
+      controller: touched.has('controller') ? values.controller : undefined,
+      loadconSentToTransporterAt: touched.has('loadcon_sent_to_transporter_at')
+        ? values.loadconSentToTransporterAt
+        : undefined,
+      loadconSentToCustomerAt: touched.has('loadcon_sent_to_customer_at')
+        ? values.loadconSentToCustomerAt
+        : undefined,
+      loadValue,
+    });
+
+    // NO CHANGE - NO WRITE
+    if (payload === null) {
+      actionMessage = { scope: 'load-locked-edit', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = await updateClosedLoad(load.id, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      // The refusal of the server, unchanged, and the form keeps every value
+      // that was typed.
+      actionMessage = { scope: 'load-locked-edit', text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE EDIT WAS SAVED - the form closes and the draft is thrown away with
+    // it: the reason of the next edit starts empty, because the server stores
+    // the reason of the last edit as NULL.
+    editingClosedLoad = false;
+    lockedLoadDraft = null;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of the edit of a closed leg.
+ *
+ * A SECOND CLICK KEEPS THE WORK OF THE READER
+ *   The form of the leg is already open and the work of the reader is his:
+ *   the draft and the fields that were touched stay as they are.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   A write that is on its way has to land in the form that was sent.
+ *
+ * @param legId the id of the leg
+ */
+async function handleEditClosedLeg(legId: string): Promise<void> {
+  if (writing) return;
+
+  // THE FORM IS ALREADY OPEN - the work of the reader is his and it stays:
+  // the draft and the fields that were touched are NOT thrown away.
+  if (editingClosedLeg === legId) return;
+
+  actionMessage = null;
+
+  try {
+    const leg = legsOfTheScreen.find((candidate) => candidate.id === legId);
+
+    if (leg) await readVehiclesOfTheLegs([leg]);
+
+    if (session === null) return;
+
+    lockedLegDraft = {
+      loadId: loadOfTheScreen?.id ?? '',
+      legId,
+      values: null,
+      touched: new Set<string>(),
+    };
+
+    editingClosedLeg = legId;
+
+    await render();
+  } catch (error) {
+    if (session === null) return;
+
+    actionMessage = { scope: `leg-locked-edit:${legId}`, text: wordsOf(error) };
+
+    await render();
+  }
+}
+
+/**
+ * Throws the form of the edit of a closed leg away - NOTHING is written.
+ *
+ * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
+ *   The form that was sent stays open until the answer of the server is in it
+ *   - and the answer of the server has to land in THAT form.
+ */
+function handleCancelClosedLeg(): void {
+  if (writing) return;
+
+  editingClosedLeg = null;
+  lockedLegDraft = null;
+  actionMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the edit of a closed leg.
+ *
+ * @param legId  the id of the leg
+ * @param field  the field that the reader typed in
+ * @param values the values of the form
+ */
+function handleLockedLegTyped(legId: string, field: string, values: LockedLegValues): void {
+  if (!lockedLegDraft || lockedLegDraft.legId !== legId) return;
+
+  lockedLegDraft.values = values;
+
+  if (LOCKED_LEG_FIELDS.includes(field)) lockedLegDraft.touched.add(field);
+}
+
+/**
+ * Saves the edit of a closed leg - the fields that the reader touched and a
+ * fresh reason.
+ *
+ * @param legId  the id of the leg
+ * @param values the values of the form
+ * @param touched the fields that the reader typed in
+ * @param button the button that was clicked
+ */
+async function handleSaveClosedLeg(
+  legId: string,
+  values: LockedLegValues,
+  touched: ReadonlySet<string>,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  button.disabled = true;
+  actionMessage = null;
+
+  const scope = `leg-locked-edit:${legId}`;
+
+  try {
+    // THE DRAFT OF THE FORM - it is kept until the edit is saved or the
+    // reader cancels it.
+    lockedLegDraft = {
+      loadId: loadOfTheScreen?.id ?? '',
+      legId,
+      values,
+      touched: new Set(touched),
+    };
+
+    // NO CHANGE - NO WRITE
+    //   The check comes BEFORE the reason: a save that changed nothing has no
+    //   reason to give, and the screen says exactly "No change was saved.".
+    if (touched.size === 0) {
+      actionMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE REASON - the rule of the server, refused here in front of the
+    // reader: NOTHING is written.
+    if (!isValidReason(values.editReason)) {
+      actionMessage = { scope, text: REASON_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    const payload = lockedLegEditPayload({
+      editReason: values.editReason,
+      loadingAddress: touched.has('loading_address') ? values.loadingAddress : undefined,
+      offloadingAddress: touched.has('offloading_address') ? values.offloadingAddress : undefined,
+      driverId: touched.has('driver_id') ? values.driverId : undefined,
+      vehicleId: touched.has('vehicle_id') ? values.vehicleId : undefined,
+      deliveryDate: touched.has('delivery_date') ? values.deliveryDate : undefined,
+    });
+
+    // NO CHANGE - NO WRITE
+    if (payload === null) {
+      actionMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = await updateLeg(legId, payload);
+
+    if (session === null) return;
+
+    if (!result.ok) {
+      // The refusal of the server, unchanged, and the form keeps every value
+      // that was typed.
+      actionMessage = { scope, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE EDIT WAS SAVED - the form closes and the draft is thrown away with
+    // it: the reason of the next edit starts empty, because the server stores
+    // the reason of the last edit as NULL.
+    editingClosedLeg = null;
+    lockedLegDraft = null;
+
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
 /**
  * Paints the page that says that the database could not be reached.
  *
  * @param error the error
  */
 function paintFailure(error: unknown): void {  const message = error instanceof Error ? error.message : 'The database could not be reached.';
-
   paint(
     el(
       'main',
@@ -2020,6 +2834,32 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
 
   if (!isCurrent(stamp)) return;
 
+  // THE HISTORY OF THE GRANTS - the history of the legs of the load.  It is
+  // read for the role that may read it: an administration reads the history
+  // of the grants, but the roles that get no interface read NOTHING at all.
+  const overrides = new Map<string, OverrideRow[]>();
+
+  if (canReadOverrideHistory(profile?.role)) {
+    try {
+      const grants = await fetchOverrides(legs.map((leg) => leg.id));
+
+      for (const grant of grants) {
+        const ofTheLeg = overrides.get(grant.leg_id) ?? [];
+
+        ofTheLeg.push(grant);
+        overrides.set(grant.leg_id, ofTheLeg);
+      }
+    } catch (error) {
+      if (!isCurrent(stamp)) return;
+
+      paintFailure(error);
+
+      return;
+    }
+  }
+
+  if (!isCurrent(stamp)) return;
+
   // THE DRIVERS OF THE LEGS - the name of a driver is for the reader of the
   // screen.  A driver that may not be read has no name: the list of the
   // drivers of the FORMS is read again when the form needs it.
@@ -2060,6 +2900,7 @@ async function paintLoad(id: string, stamp: RenderStamp): Promise<void> {
     milestones: timelines,
     financials,
     drivers,
+    overrides,
     transporters: transportersOfTheForm,
     registrations,
   };
@@ -2086,6 +2927,8 @@ interface ScreenOfTheLoad {
   milestones: Map<string, MilestoneRow[]>;
   financials: Map<string, FinancialRow | null>;
   drivers: Map<string, DriverRow>;
+  /** The history of the grants - by the id of the leg. */
+  overrides: Map<string, OverrideRow[]>;
   transporters: TransporterRow[];
   registrations: Map<string, string>;
 }
@@ -2124,12 +2967,26 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
       ? financialEditDraft.values
       : null;
 
+  // THE DRAFT OF THE CLOSED ROWS OF THIS LOAD - the draft of the load A is
+  // not the draft of the load B.
+  const lockedLoadDraftOfThisLoad =
+    lockedLoadDraft && lockedLoadDraft.loadId === load.id ? lockedLoadDraft : null;
+
+  const lockedLegDraftOfThisLoad =
+    lockedLegDraft &&
+    lockedLegDraft.loadId === load.id &&
+    lockedLegDraft.legId === editingClosedLeg
+      ? lockedLegDraft
+      : null;
+
   return {
     load,
     legs: screen.legs,
     milestones: screen.milestones,
     financials: screen.financials,
     drivers: screen.drivers,
+    overrides: screen.overrides,
+    vehicles: vehiclesOfTheForm,
     transporters: screen.transporters,
     registrations: screen.registrations,
     role: profile?.role ?? null,
@@ -2145,6 +3002,15 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
     financialEditDraft: editDraftOfThisLoad,
     financialAddTouched,
     financialEditTouched,
+    granting,
+    overrideDraft:
+      overrideDraft && overrideDraft.loadId === load.id ? overrideDraft.values : null,
+    editingClosedLoad,
+    lockedLoadDraft: lockedLoadDraftOfThisLoad,
+    lockedLoadTouched: lockedLoadDraftOfThisLoad?.touched ?? new Set<string>(),
+    editingClosedLeg,
+    lockedLegDraft: lockedLegDraftOfThisLoad,
+    lockedLegTouched: lockedLegDraftOfThisLoad?.touched ?? new Set<string>(),
     message: actionMessage,
     errors,
     onClose: handleClose,
@@ -2197,6 +3063,27 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
     },
     onFinancialTyped: handleFinancialTyped,
     onPickLists: handlePickLists,
+    onGrantOpen: () => {
+      void handleGrantOpen();
+    },
+    onCancelGrant: handleCancelGrant,
+    onSaveOverride: (values, button) => {
+      void handleSaveOverride(values, button);
+    },
+    onEditClosedLoad: handleEditClosedLoad,
+    onCancelClosedLoad: handleCancelClosedLoad,
+    onSaveClosedLoad: (values, touched, button) => {
+      void handleSaveClosedLoad(values, touched, button);
+    },
+    onEditClosedLeg: (legId) => {
+      void handleEditClosedLeg(legId);
+    },
+    onCancelClosedLeg: handleCancelClosedLeg,
+    onSaveClosedLeg: (legId, values, touched, button) => {
+      void handleSaveClosedLeg(legId, values, touched, button);
+    },
+    onLockedLoadTyped: handleLockedLoadTyped,
+    onLockedLegTyped: handleLockedLegTyped,
   };
 }
 
@@ -2456,6 +3343,13 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     addingFinancialFor = null;
     editingFinancialFor = null;
     clearFinancialDrafts();
+
+    // THE FORMS OF UI-3 DIE WITH THE SESSION - the grant of the GIT and the
+    // edits of the closed rows are the work of the reader that opened them,
+    // and the reader of this tab is another one now.  The draft of the grant
+    // and the draft of the closed rows go with them: the work of a reader
+    // that is not there any more may never be written under the next one.
+    clearUi3Forms();
   }
 
   authUserId = nextUserId;
@@ -2539,6 +3433,13 @@ onRouteChange(() => {
   addingFinancialFor = null;
   editingFinancialFor = null;
   clearFinancialDrafts();
+
+  // THE FORMS OF UI-3 BELONG TO THE PAGE - the grant of the GIT and the edits
+  // of the closed rows are opened on ONE load: the form of the load A may
+  // never walk to the load B, and the draft of the load A is not the draft of
+  // the load B.
+  clearUi3Forms();
+
   actionMessage = null;
 
   void render();

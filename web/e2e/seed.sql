@@ -1184,4 +1184,218 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 5 - THE FIXTURES OF UI-3
+--
+-- WHAT THEY ARE
+--   * 'E2E ui3 over-cover'  an ACTIVE ML with TWO legs on a DEDICATED truck
+--     ('E2E-UI3-01') whose cover (1000.00) is BELOW the value of the load
+--     (50000.00).  The delivery of that load is refused by the database with
+--     'GIT: load value exceeds cover' - and MANAGEMENT grants the legs:
+--     the grant of ONE leg does NOT carry the load (every leg is judged on
+--     its own), and the grant of the SECOND leg lets the retry through.
+--
+--   * 'E2E ui3 closed'  a CANCELLED LC whose leg is cancelled with it, with
+--     the SNAPSHOT of the GIT of its truck and the seven fields of BE-1: the
+--     row that MANAGEMENT edits with a reason and that the roles that only
+--     read never change.
+--
+-- THE DATES HOLD RELATIVE TO TODAY
+--   The day of the legs is today + 10 and the expiry of the truck is
+--   today + 365.
+--
+-- THE GRANT OF THE SEED - THE PATTERN OF THE SEED, NOT A NEW ONE
+--   The leg of the over-cover scenario needs a grant of the seed to be put
+--   on the truck and to be activated: the cover of the truck (1000.00) is
+--   below the value of the load (50000.00) and the invariant of the GIT
+--   refuses the truck and the activation without a grant that carries the
+--   leg.
+--
+--   The grant of the FIRST leg is RETAINED and the grant of the SECOND leg
+--   is removed - the very pattern of the scenario 'E2E git-block' above (the
+--   voiding of a grant belongs to the server, so the seed - which runs as
+--   postgres, the owner of the table - removes THE grant that it has just
+--   inserted, and nothing else).  The load keeps its value and its truck
+--   keeps its cover: the second leg is over the cover and the delivery of
+--   the load is refused, while the grant of the first leg is there and
+--   carries NOTHING.
+--
+--   WHY THE RETAINED GRANT IS NOT ENOUGH
+--   A grant is bound to ONE leg, ONE truck, ONE day and ONE amount
+--   (private.git_override_covers): the grant of the first leg does not carry
+--   the second leg of the ML, and the delivery of the load is refused until
+--   MANAGEMENT grants the second leg as well.
+--
+--   WHY THE GRANT MAY NOT BE MADE STALE BY THE POLICY OF THE TRUCK
+--   The plan of UI-3 wanted the grant of the seed to be kept and to be made
+--   stale by a change of the policy of the dedicated truck.  The database
+--   refuses that change: private.vehicles_guard() is an AFTER UPDATE trigger
+--   and it judges the legs of the open loads with the NEW policy of the
+--   truck - the grant of the seed no longer matches and the invariant of the
+--   GIT refuses the change with 'GIT: load value exceeds cover'.  The seed
+--   therefore uses the pattern that it has always used - the one of the
+--   scenario 'E2E git-block' - and the seed never disables a trigger.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   The load of the over-cover scenario is looked up by its notes (an ACTIVE
+--   load whose legs are all active) and the load of the closed scenario by
+--   its notes (any status): a load that a test closed stays closed and a NEW
+--   load is added for the scenario.  The truck of the over-cover scenario is
+--   looked up by its registration AND BY THE TRANSPORTER of the seed.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_customer        uuid;
+  v_transporter     uuid;
+  v_truck_good      uuid;
+  v_truck_ui3       uuid;
+  v_load            uuid;
+  v_leg1            uuid;
+  v_leg2            uuid;
+  v_grant2          uuid;
+begin
+  -- the shared rows: they are looked up again by their own names
+  select c.id into v_customer
+    from public.customers c
+   where c.name = 'E2E Test Customer'
+      or c.sage_code = 'E2E-CUST-001'
+   order by c.created_at, c.id
+   limit 1;
+
+  select t.id into v_transporter
+    from public.transporters t
+   where t.name = 'E2E Test Transporter'
+      or t.sage_code = 'E2E-TR-001'
+   order by t.id
+   limit 1;
+
+  select v.id into v_truck_good
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-GOOD-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  -- the DEDICATED truck of the over-cover scenario: its cover (1000.00) is
+  -- below the value of the load (50000.00), so the invariant of the GIT
+  -- refuses the load without a grant.  It is the truck of the transporter of
+  -- the seed - like every other truck of the seed.
+  select v.id into v_truck_ui3
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-UI3-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  if v_truck_ui3 is null then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values (gen_random_uuid(), v_transporter, 'E2E-UI3-01', 'E2E-GIT-UI3-001',
+            'E2E Test Insurer', 1000.00, current_date + 365, current_date + 900)
+    returning id into v_truck_ui3;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 5.1 - 'E2E ui3 over-cover': the ACTIVE ML with TWO legs on the dedicated
+  --       truck.  The delivery of the load is refused with 'GIT: load value
+  --       exceeds cover' until MANAGEMENT grants the second leg.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui3 over-cover'
+     and l.status = 'active'
+     and exists (select 1 from public.legs g where g.load_id = l.id)
+     and not exists (
+           select 1 from public.legs g
+            where g.load_id = l.id
+              and g.status is distinct from 'active'
+         )
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
+    values (gen_random_uuid(), 'ML', v_customer, 50000.00, 'E2E ui3 over-cover')
+    returning id into v_load;
+
+    -- the legs start WITHOUT a truck: a draft load may have a leg without a
+    -- truck and the check of the GIT does not run on it
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, null, current_date + 10)
+    returning id into v_leg1;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 2, v_transporter, null, current_date + 10)
+    returning id into v_leg2;
+
+    update public.legs set status = 'active' where id in (v_leg1, v_leg2);
+
+    -- the grant of the FIRST leg: it is RETAINED and it carries nothing of the
+    -- second leg of the ML
+    insert into public.git_overrides
+      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+    values (v_leg1, 'E2E seed: a synthetic management grant for the browser tests',
+            v_truck_ui3, 50000.00, current_date + 10);
+
+    -- the grant of the SECOND leg: it lets the truck and the activation
+    -- through - and it goes away again (the pattern of the scenario
+    -- 'E2E git-block', see the note above)
+    insert into public.git_overrides
+      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
+    values (v_leg2, 'E2E seed: a synthetic management grant for the browser tests',
+            v_truck_ui3, 50000.00, current_date + 10)
+    returning id into v_grant2;
+
+    -- the truck goes to the legs under the grants
+    update public.legs set vehicle_id = v_truck_ui3 where id in (v_leg1, v_leg2);
+
+    -- the load is activated under the grants
+    update public.loads set status = 'active' where id = v_load;
+
+    -- the grant of the second leg goes away: the second leg is over the cover
+    -- of the truck and the delivery of the load is refused
+    delete from public.git_overrides where id = v_grant2;
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 5.2 - 'E2E ui3 closed': the CANCELLED LC whose leg is cancelled with it.
+  --       The server takes the snapshot of the GIT of the truck at the close,
+  --       so the leg carries a REAL snapshot and MANAGEMENT may edit it with
+  --       a reason.
+  --
+  --       It is inserted only when there is none with these notes: a closed
+  --       load stays closed and the seed never touches it.
+  -- -------------------------------------------------------------------------
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui3 closed'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads
+      (id, kind, customer_id, load_value_zar, notes, customer_reference,
+       customer_request_details, commercial_requirements, depot, controller)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui3 closed',
+            'E2E-REF-UI3-CLOSED', 'E2E test ui3 closed request details',
+            'E2E test ui3 closed commercial requirements', 'E2E Test UI3 Closed Depot',
+            'E2E Test UI3 Closed Controller')
+    returning id into v_load;
+
+    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck_good, current_date + 10)
+    returning id into v_leg1;
+
+    update public.legs set status = 'active' where id = v_leg1;
+
+    update public.loads set status = 'active' where id = v_load;
+
+    -- the load is cancelled: its leg is cancelled with it and the server takes
+    -- the snapshot of the truck at the close
+    update public.loads set status = 'cancelled' where id = v_load;
+  end if;
+end
+$$;
+
 commit;

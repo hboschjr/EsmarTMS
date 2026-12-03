@@ -377,6 +377,16 @@ label {
   margin: 0.75rem 0 0.5rem;
 }
 
+/*
+   THE HISTORY OF THE GRANTS - the section of the grants of every leg.  It is
+   a part of the block of the leg and it never makes the page scroll sideways.
+*/
+.override-block {
+  border-top: 1px solid var(--line);
+  margin-top: var(--gap);
+  padding-top: var(--gap);
+}
+
 /* the confirm step ------------------------------------------------------ */
 
 .confirm {

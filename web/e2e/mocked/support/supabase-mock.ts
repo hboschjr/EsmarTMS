@@ -230,6 +230,27 @@ export interface MockVehicle {
   registration: string | null;
   /** The transporter of the truck - the pick-list filters on it. */
   transporter_id: string | null;
+  /**
+   * THE GIT OF THE TRUCK (UI-5)
+   *   The four fields of the policy and the two moments of it.  The cover is
+   *   the MONEY of the policy: the interface reads it as text and never
+   *   writes it.
+   */
+  git_policy_number?: string | null;
+  git_insurer?: string | null;
+  git_cover_limit_zar?: number | string | null;
+  git_expiry?: string | null;
+  git_contingent_expiry?: string | null;
+  /** The maker of the row - the server stamps it. */
+  created_by?: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at?: string | null;
+  /**
+   * THE LEGACY LICENCE OF THE VEHICLE
+   *   The column of the old form.  UI-5 does NOT read it and does NOT write
+   *   it - it is here so that a test may prove that it stays as it is.
+   */
+  driver_licence_expiry?: string | null;
 }
 
 /**
@@ -325,18 +346,66 @@ export interface MockRequest {
   prefer: string | null;
 }
 
-/** A transporter of the fake - the source of the pick-list of a leg. */
+/**
+ * A transporter of the fake - the source of the pick-list of a leg.
+ *
+ * THE BUSINESS FIELDS AND THE FIELDS OF THE WORKFLOW (UI-5)
+ *   The pick-list of a leg asks for the id and the name alone.  The list and
+ *   the detail of UI-5 ask for every column - and the status, the approver,
+ *   the moment of the approval, the payment schedule and the confirmation of
+ *   it are READ ONLY: the interface never writes them.
+ */
 export interface MockTransporter {
   id: string;
   name: string | null;
+  /** The Sage code of the transporter. */
+  sage_code?: string | null;
+  /** The Sage name of the transporter. */
+  sage_name?: string | null;
+  /** The registration number of the transporter. */
+  registration_number?: string | null;
+  /** The VAT number of the transporter. */
+  vat_number?: string | null;
+  /** The address of the transporter. */
+  address?: string | null;
+  /** The state of the transporter - the server owns it. */
+  status?: string | null;
+  /** The user that approved the transporter - the server owns it. */
+  approved_by?: string | null;
+  /** The moment of the approval - the server owns it. */
+  approved_at?: string | null;
+  /** The payment schedule of the transporter - the server owns it. */
+  payment_schedule?: string | null;
+  /** The user that confirmed the payment schedule - the server owns it. */
+  payment_schedule_confirmed_by?: string | null;
+  /** The moment of the confirmation - the server owns it. */
+  payment_schedule_confirmed_at?: string | null;
+  /** The user that created the row - the server stamps it. */
+  created_by?: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at?: string | null;
 }
 
-/** A driver of the fake - the pick-list of the driver of a leg. */
+/**
+ * A driver of the fake - the pick-list of the driver of a leg.
+ *
+ * THE FIELDS OF UI-5
+ *   The expiry of the licence and the phone of the driver came with UI-5 -
+ *   they are not there when the row does not carry them.
+ */
 export interface MockDriver {
   id: string;
   transporter_id: string | null;
   full_name: string | null;
   licence_number: string | null;
+  /** The day of the expiry of the licence of the driver. */
+  licence_expiry?: string | null;
+  /** The phone of the driver. */
+  phone?: string | null;
+  /** The user that created the row - the server stamps it. */
+  created_by?: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at?: string | null;
 }
 
 /** A milestone of the fake - the timeline of a leg. */
@@ -721,8 +790,19 @@ export interface MockState {
   holdContacts: Promise<void> | null;
   /** The gate of the held answer of the reads of the checklist - null when none. */
   holdPodItems: Promise<void> | null;
+  /** The gate of the held answer of the reads of the transporters - null when none. */
+  holdTransporters: Promise<void> | null;
+  /** The gate of the held answer of the reads of the trucks of UI-5 - null when none. */
+  holdTransporterVehicles: Promise<void> | null;
+  /** The gate of the held answer of the reads of the drivers of UI-5 - null when none. */
+  holdTransporterDrivers: Promise<void> | null;
   /** The gate of the held answer of the writes - null when none. */
   holdWrites: Promise<void> | null;
+  /**
+   * The day of the database - the day of Africa/Johannesburg.  A test that
+   * wants a fixed day sets it here; null means the day of the machine.
+   */
+  todayOfSast: string | null;
   /** The number of the reads that wait for their release. */
   heldReads: number;
   /**
@@ -744,7 +824,10 @@ export type HeldTable =
   | 'vehicles'
   | 'customers'
   | 'customer_contacts'
-  | 'pod_checklist_items';
+  | 'pod_checklist_items'
+  | 'transporters'
+  | 'transporter_vehicles'
+  | 'transporter_drivers';
 
 /** The load that the tests of the values and of the phone use. */
 export const LOAD_ONE: MockLoad = {
@@ -1128,7 +1211,11 @@ export function freshState(): MockState {
     holdCustomers: null,
     holdContacts: null,
     holdPodItems: null,
+    holdTransporters: null,
+    holdTransporterVehicles: null,
+    holdTransporterDrivers: null,
     holdWrites: null,
+    todayOfSast: null,
     heldReads: 0,
     holdPickListTransporterId: null,
     holdPickListGate: null,
@@ -1157,6 +1244,9 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
   if (table === 'customers') state.holdCustomers = gate;
   if (table === 'customer_contacts') state.holdContacts = gate;
   if (table === 'pod_checklist_items') state.holdPodItems = gate;
+  if (table === 'transporters') state.holdTransporters = gate;
+  if (table === 'transporter_vehicles') state.holdTransporterVehicles = gate;
+  if (table === 'transporter_drivers') state.holdTransporterDrivers = gate;
 
   return () => {
     if (table === 'loads') state.holdLoads = null;
@@ -1165,6 +1255,9 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
     if (table === 'customers') state.holdCustomers = null;
     if (table === 'customer_contacts') state.holdContacts = null;
     if (table === 'pod_checklist_items') state.holdPodItems = null;
+    if (table === 'transporters') state.holdTransporters = null;
+    if (table === 'transporter_vehicles') state.holdTransporterVehicles = null;
+    if (table === 'transporter_drivers') state.holdTransporterDrivers = null;
 
     release();
   };
@@ -1686,6 +1779,28 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
+    // THE TABLES OF UI-5 - the transporters, the trucks and the drivers.  The
+    // server owns the maker and the moment of the row and the workflow of the
+    // transporter, the RLS refuses the roles that may not write and the
+    // unique indexes and the checks of the database refuse the rows that it
+    // may not hold.
+    if (
+      table === 'transporters' ||
+      table === 'transporter_vehicles' ||
+      table === 'transporter_drivers'
+    ) {
+      await insertOfUi5(
+        route,
+        state,
+        table,
+        body,
+        subOf(request.headers()['authorization'] ?? null),
+        request.headers()['prefer'] ?? null,
+      );
+
+      return;
+    }
+
     // THE TABLES OF UI-4b - the customers, the contacts and the checklist.
     // The server owns the maker and the moment of the row, the RLS refuses
     // the roles that may not write and the checks of the database refuse the
@@ -1758,6 +1873,28 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     const payload = (body ?? {}) as Record<string, unknown>;
+
+    // THE TABLES OF UI-5 - the transporters, the trucks and the drivers.  A
+    // write that matched no row answers 200 with an empty list, the guard of
+    // finance refuses the business fields of a transporter and the GIT check
+    // refuses the policy of a truck that carries a leg.
+    if (
+      table === 'transporters' ||
+      table === 'transporter_vehicles' ||
+      table === 'transporter_drivers'
+    ) {
+      await patchOfUi5(
+        route,
+        state,
+        table,
+        id,
+        payload,
+        subOf(request.headers()['authorization'] ?? null),
+        request.headers()['prefer'] ?? null,
+      );
+
+      return;
+    }
 
     // THE TABLES OF UI-4b - the customers, the contacts and the checklist.
     // The RLS refuses the roles that may not write, the checks of the
@@ -1990,6 +2127,15 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       if (await answerHeldFailure(route, state, table)) return;
     }
 
+    // THE ANSWER OF UI-5 MAY BE LATE - a test holds it and lets the reader go
+    // away.
+    if (state.holdTransporterVehicles) {
+      state.heldReads += 1;
+      await state.holdTransporterVehicles;
+
+      if (await answerHeldFailure(route, state, table)) return;
+    }
+
     // THE LIST OF THE TRUCKS - "id=eq.<id>" is ONE id and "id=in.(<a>,<b>)"
     // is the list of the ids of the query.  EVERY id of the list is used and
     // every id is compared without the case of its letters, exactly like the
@@ -1997,21 +2143,48 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     // list and not a truck whose id is PART of the id of another one.
     const wanted = idsOf(url.searchParams.get('id'));
     const transporter = idOf(url.searchParams.get('transporter_id'));
+    const role = roleOfCaller(state, subOf(request.headers()['authorization'] ?? null));
+
+    // THE RLS OF THE READ - a row that the role may not read is not there.
+    if (!READ_ROLES_OF_UI5.includes(role)) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    // THE WINDOW OF THE GIT - "git_expiry=gte.<day>" and "git_expiry=lte.<day>"
+    // are the two ends of the window of the next thirty days and BOTH ends are
+    // inside it.  A row without an expiry is never in the window.
+    const window = windowOfTheGit(url.searchParams.getAll('git_expiry'));
 
     // THE ANSWER OF THE PICK-LIST MAY BE LATE - a test holds it (S2).
     await holdPickListOf(state, transporter);
 
     // the list of the trucks is FILTERED on the transporter - the trucks of
     // another transporter are never in it
-    const rows = state.vehicles.filter(
-      (vehicle) =>
-        (wanted.length === 0 || includesId(wanted, vehicle.id)) &&
-        (!transporter || sameId(vehicle.transporter_id, transporter)),
+    const rows = orderedBy(
+      state.vehicles.filter(
+        (vehicle) =>
+          (wanted.length === 0 || includesId(wanted, vehicle.id)) &&
+          (!transporter || sameId(vehicle.transporter_id, transporter)) &&
+          isInsideTheWindow(vehicle, window),
+      ),
+      url.searchParams.get('order'),
+      (vehicle, column) => valueOfTheTruck(vehicle, column),
+    );
+
+    // THE TRANSPORTER OF THE TRUCK - the list of the GIT shows the name of the
+    // transporter of every truck.  The browser asks for it as an embedded
+    // resource and the fake answers it.
+    const withTransporter = withTheTransporterOfEveryTruck(
+      state,
+      rows,
+      url.searchParams.get('select'),
     );
 
     // THE ANSWER GOES OUT NOW - a test may prove that the late answer has
     // left the server.
-    await json(route, 200, rows);
+    await json(route, 200, withTransporter);
 
     // THE COUNT IS THE COUNT OF THE ANSWERED READS
     //   The read of the trucks is counted when its answer has LEFT the server
@@ -2025,14 +2198,35 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
   if (table === 'transporter_drivers') {
     const transporter = idOf(url.searchParams.get('transporter_id'));
+    const role = roleOfCaller(state, subOf(request.headers()['authorization'] ?? null));
+
+    // THE ANSWER OF UI-5 MAY BE LATE - a test holds it and lets the reader go
+    // away.
+    if (state.holdTransporterDrivers) {
+      state.heldReads += 1;
+      await state.holdTransporterDrivers;
+
+      if (await answerHeldFailure(route, state, table)) return;
+    }
+
+    // THE RLS OF THE READ - hermes does not read the drivers.
+    if (!READ_ROLES_OF_UI5_DRIVERS.includes(role)) {
+      await json(route, 200, []);
+
+      return;
+    }
 
     // THE ANSWER OF THE PICK-LIST MAY BE LATE - a test holds it (S2).
     await holdPickListOf(state, transporter);
 
     // the list of the drivers is FILTERED on the transporter - the drivers of
     // another transporter are never in it
-    const rows = state.drivers.filter(
-      (driver) => !transporter || sameId(driver.transporter_id, transporter),
+    const rows = orderedBy(
+      state.drivers.filter(
+        (driver) => !transporter || sameId(driver.transporter_id, transporter),
+      ),
+      url.searchParams.get('order'),
+      (driver, column) => valueOfTheDriver(driver, column),
     );
 
     await json(route, 200, rows);
@@ -2133,7 +2327,35 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
   }
 
   if (table === 'transporters') {
-    await json(route, 200, state.transporters);
+    // THE ANSWER MAY BE LATE - a test holds it and lets the reader go away.
+    if (state.holdTransporters) {
+      state.heldReads += 1;
+      await state.holdTransporters;
+
+      if (await answerHeldFailure(route, state, table)) return;
+    }
+
+    const wanted = idsOf(url.searchParams.get('id'));
+    const role = roleOfCaller(state, subOf(request.headers()['authorization'] ?? null));
+
+    // THE RLS OF THE READ - a row that the role may not read is not there: the
+    // answer is 200 with an empty list and NEVER a refusal.
+    if (!READ_ROLES_OF_UI5.includes(role)) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    // THE LIST OF THE TRANSPORTERS - the order of the query of the browser.
+    const rows = orderedBy(
+      state.transporters.filter(
+        (transporter) => wanted.length === 0 || includesId(wanted, transporter.id),
+      ),
+      url.searchParams.get('order'),
+      (transporter, column) => valueOfTheTransporter(transporter, column),
+    );
+
+    await json(route, 200, rows);
 
     return;
   }
@@ -2779,6 +3001,83 @@ function applyFinancial(row: MockFinancial, body: Record<string, unknown>, sub: 
 /** The roles that may write the tables of UI-4b. */
 const WRITE_ROLES_OF_UI4B = ['administration', 'management'];
 
+// ---------------------------------------------------------------------------
+// THE RULES OF UI-5 - THE TRANSPORTERS, THE TRUCKS AND THE DRIVERS.
+//
+// THE RULES COME FROM THE MIGRATIONS OF THE DATABASE
+//   public.transporters         select {finance, administration, operations,
+//                                     management, hermes}
+//                               insert {administration, management}
+//                               update {administration, management, finance}
+//   public.transporter_vehicles select {finance, administration, operations,
+//                                     management, hermes}
+//                               insert {administration, management}
+//                               update {administration, management}
+//   public.transporter_drivers  select {finance, administration, operations,
+//                                     management}
+//                               insert {administration, management}
+//                               update {administration, management}
+//
+//   A row that a role may NOT read is not there: the answer of a read is 200
+//   with an empty list and NEVER a refusal.  A row that a role may not WRITE
+//   is refused with 403 and with 42501 - the words of PostgreSQL.
+//
+//   AN UPDATE THAT MATCHED NO ROW
+//     The USING of the policy of the update decides which rows may be written.
+//     A role whose USING excludes the row writes NOTHING: the server answers
+//     200 with an empty list and the row of the fake stays as it is.
+// ---------------------------------------------------------------------------
+
+/** The roles that may write the transporters, the trucks and the drivers. */
+const WRITE_ROLES_OF_UI5 = ['administration', 'management'];
+
+/**
+ * The roles that may update a transporter.
+ *
+ * THE EXCEPTION OF FINANCE
+ *   Finance may update a transporter - and the ONLY thing that it may change is
+ *   the confirmation of the payment schedule.  Every other field of the
+ *   business is refused by the guard of the database.
+ */
+const UPDATE_ROLES_OF_UI5_TRANSPORTERS = ['administration', 'management', 'finance'];
+
+/** The roles that read the transporters and their trucks. */
+const READ_ROLES_OF_UI5 = ['finance', 'administration', 'operations', 'management', 'hermes'];
+
+/** The roles that read the drivers - hermes does not read them. */
+const READ_ROLES_OF_UI5_DRIVERS = ['finance', 'administration', 'operations', 'management'];
+
+/** The columns that a client may write in the table of the transporters. */
+const WRITABLE_TRANSPORTER_COLUMNS = [
+  'name',
+  'sage_code',
+  'sage_name',
+  'registration_number',
+  'vat_number',
+  'address',
+];
+
+/** The columns that a client may write in the table of the trucks. */
+const WRITABLE_TRUCK_COLUMNS = [
+  'registration',
+  'git_policy_number',
+  'git_insurer',
+  'git_expiry',
+  'git_contingent_expiry',
+];
+
+/** The columns that a client may write in the table of the drivers. */
+const WRITABLE_DRIVER_COLUMNS = ['full_name', 'licence_number', 'licence_expiry', 'phone'];
+
+/** The id that the fake makes of an inserted transporter. */
+export const INSERTED_TRANSPORTER_ID = 'bbbbbbbb-0000-4000-8000-00000000000b';
+
+/** The id that the fake makes of an inserted truck. */
+export const INSERTED_TRUCK_ID = 'cccccccc-0000-4000-8000-00000000000c';
+
+/** The id that the fake makes of an inserted driver. */
+export const INSERTED_DRIVER_ID = 'dddddddd-0000-4000-8000-00000000000d';
+
 /** A letter or a digit - the rule of the name of a customer. */
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
@@ -3285,6 +3584,696 @@ async function patchOfUi4b(
     await refuseOfTheUnique(route, 'pod_checklist_items_customer_display_order_key');
 
     return;
+  }
+
+  await answerWithTheRow(route, 200, prefer, { ...row });
+}
+
+// ---------------------------------------------------------------------------
+// THE HELPERS OF UI-5
+// ---------------------------------------------------------------------------
+
+/**
+ * The order of the rows - the order of the query of the browser.
+ *
+ * THE ORDER OF POSTGREST
+ *   The parameter "order" holds the columns and their direction: "name.asc"
+ *   and "git_expiry.asc,registration.asc,id.asc".  A query without an order
+ *   keeps the order of the rows of the fake.
+ *
+ * @param rows    the rows
+ * @param order   the order of the query - null when the query has none
+ * @param valueOf the value of a column of a row
+ * @returns the rows in the order of the query
+ */
+function orderedBy<T>(
+  rows: T[],
+  order: string | null,
+  valueOf: (row: T, column: string) => string | null,
+): T[] {
+  if (!order) return rows;
+
+  const columns = order
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+    .map((part) => {
+      const [column, direction] = part.split('.');
+
+      return { column: column ?? '', descending: direction === 'desc' };
+    })
+    .filter((part) => part.column !== '');
+
+  if (columns.length === 0) return rows;
+
+  return rows.slice().sort((left, right) => {
+    for (const part of columns) {
+      const first = valueOf(left, part.column) ?? '';
+      const second = valueOf(right, part.column) ?? '';
+
+      if (first === second) continue;
+
+      const result = first.localeCompare(second);
+
+      return part.descending ? -result : result;
+    }
+
+    return 0;
+  });
+}
+
+/**
+ * The value of a column of a transporter.
+ *
+ * @param transporter the transporter
+ * @param column     the name of the column
+ * @returns the value of the column
+ */
+function valueOfTheTransporter(transporter: MockTransporter, column: string): string | null {
+  if (column === 'id') return transporter.id;
+  if (column === 'name') return transporter.name;
+  if (column === 'sage_code') return transporter.sage_code ?? null;
+  if (column === 'sage_name') return transporter.sage_name ?? null;
+  if (column === 'registration_number') return transporter.registration_number ?? null;
+  if (column === 'vat_number') return transporter.vat_number ?? null;
+  if (column === 'address') return transporter.address ?? null;
+  if (column === 'status') return transporter.status ?? null;
+
+  return null;
+}
+
+/**
+ * The value of a column of a truck.
+ *
+ * @param vehicle the truck
+ * @param column  the name of the column
+ * @returns the value of the column
+ */
+function valueOfTheTruck(vehicle: MockVehicle, column: string): string | null {
+  if (column === 'id') return vehicle.id;
+  if (column === 'transporter_id') return vehicle.transporter_id;
+  if (column === 'registration') return vehicle.registration;
+  if (column === 'git_policy_number') return vehicle.git_policy_number ?? null;
+  if (column === 'git_insurer') return vehicle.git_insurer ?? null;
+  if (column === 'git_cover_limit_zar') return vehicle.git_cover_limit_zar === null ||
+    vehicle.git_cover_limit_zar === undefined
+    ? null
+    : String(vehicle.git_cover_limit_zar);
+  if (column === 'git_expiry') return vehicle.git_expiry ?? null;
+  if (column === 'git_contingent_expiry') return vehicle.git_contingent_expiry ?? null;
+
+  return null;
+}
+
+/**
+ * The value of a column of a driver.
+ *
+ * @param driver the driver
+ * @param column the name of the column
+ * @returns the value of the column
+ */
+function valueOfTheDriver(driver: MockDriver, column: string): string | null {
+  if (column === 'id') return driver.id;
+  if (column === 'transporter_id') return driver.transporter_id;
+  if (column === 'full_name') return driver.full_name;
+  if (column === 'licence_number') return driver.licence_number;
+  if (column === 'licence_expiry') return driver.licence_expiry ?? null;
+  if (column === 'phone') return driver.phone ?? null;
+
+  return null;
+}
+
+/**
+ * The two ends of the window of the next thirty days.
+ *
+ * THE WINDOW OF THE BROWSER
+ *   The browser asks for the rows of the trucks whose expiry is from the first
+ *   day to the last day - and it asks for it twice on the same column:
+ *   "git_expiry=gte.<day>" and "git_expiry=lte.<day>".  A query without a
+ *   window has no end and EVERY row is in it.
+ */
+export interface GitWindow {
+  /** The first day of the window - null when the query has none. */
+  from: string | null;
+  /** The last day of the window - null when the query has none. */
+  to: string | null;
+}
+
+/**
+ * The window of a read of the trucks.
+ *
+ * @param filters the filters of the column git_expiry
+ * @returns the two ends of the window
+ */
+function windowOfTheGit(filters: string[]): GitWindow {
+  const window: GitWindow = { from: null, to: null };
+
+  for (const filter of filters) {
+    if (filter.startsWith('gte.')) window.from = filter.slice(4);
+    if (filter.startsWith('lte.')) window.to = filter.slice(4);
+  }
+
+  return window;
+}
+
+/**
+ * The truck is inside the window of the GIT.
+ *
+ * @param vehicle the truck
+ * @param window  the two ends of the window
+ * @returns true when the truck is inside the window
+ */
+function isInsideTheWindow(vehicle: MockVehicle, window: GitWindow): boolean {
+  if (window.from === null && window.to === null) return true;
+
+  const day = vehicle.git_expiry ?? null;
+
+  // A truck without an expiry is never in the window of the GIT.
+  if (day === null) return false;
+  if (window.from !== null && day < window.from) return false;
+  if (window.to !== null && day > window.to) return false;
+
+  return true;
+}
+
+/**
+ * The transporter of every truck - the name of it.
+ *
+ * THE EMBEDDED RESOURCE
+ *   The list of the GIT shows the name of the transporter of every truck.  The
+ *   browser may ask for it as an embedded resource - "transporter:transporters
+ *   (name)" - and the fake answers it with the name of the transporter of the
+ *   truck.
+ *
+ * @param rows   the trucks
+ * @param select the columns of the query
+ * @returns the trucks with the transporter of each of them
+ */
+function withTheTransporterOfEveryTruck(
+  state: MockState,
+  rows: MockVehicle[],
+  select: string | null,
+): Record<string, unknown>[] {
+  if (!select || !select.includes('transporter:transporters')) {
+    return rows as unknown as Record<string, unknown>[];
+  }
+
+  return rows.map((vehicle) => {
+    const transporter = state.transporters.find((candidate) =>
+      sameId(candidate.id, vehicle.transporter_id ?? ''),
+    );
+
+    return { ...vehicle, transporter: { name: transporter?.name ?? null } };
+  });
+}
+
+/**
+ * The day of a date of the database - the first ten characters of it.
+ *
+ * @param value the value that was written
+ * @returns the day, or null when the value holds no day
+ */
+function dayOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+
+  const day = value.slice(0, 10);
+
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+/**
+ * The number of a value of the database.
+ *
+ * @param value the value
+ * @returns the number, or null when the value holds no number
+ */
+function numberOf(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string') return null;
+  if (!/^-?\d+(\.\d+)?$/.test(value.trim())) return null;
+
+  return Number(value.trim());
+}
+
+/**
+ * The policy number of a truck - the trigger of the database stores a NULL
+ * when the number holds no ASCII letter and no ASCII digit.
+ *
+ * @param value the policy number that was written
+ * @returns the policy number, or null when it holds no letter and no digit
+ */
+function policyNumberOf(value: string | null): string | null {
+  if (value === null) return null;
+  if (!/[A-Za-z0-9]/.test(value)) return null;
+
+  return value;
+}
+
+/**
+ * The policy number of the database is a real one.
+ *
+ * @param value the policy number
+ * @returns true when the number holds an ASCII letter or an ASCII digit
+ */
+function policyIsReal(value: string | null): boolean {
+  if (value === null) return false;
+
+  return /[A-Za-z0-9]/.test(value);
+}
+
+/**
+ * The day of the database - the day of Africa/Johannesburg.
+ *
+ * @param state the state of the fake
+ * @returns the day of the database
+ */
+function todayOfTheDatabase(state: MockState): string {
+  if (state.todayOfSast) return state.todayOfSast;
+
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Johannesburg',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+  return parts;
+}
+
+/**
+ * The refusal of the GIT check of the database.
+ *
+ * THE CHECK FAILS CLOSED
+ *   A truck whose policy holds no letter and no digit, or whose cover or whose
+ *   expiry is missing, has NO policy and the check refuses it.  A truck whose
+ *   policy expired before the day of the database, or that expires before the
+ *   day of the delivery, or whose cover is below the value of the load, is
+ *   refused too.
+ *
+ * @param state   the state of the fake
+ * @param vehicle the truck that was written
+ * @returns the words of the refusal, or null when the check passes
+ */
+function refusalOfTheGitCheck(state: MockState, vehicle: MockVehicle): string | null {
+  const legs = state.legs.filter((leg) => leg.vehicle_id && sameId(leg.vehicle_id, vehicle.id));
+
+  for (const leg of legs) {
+    const load = state.loads.find((candidate) => sameId(candidate.id, leg.load_id));
+
+    if (!load) continue;
+
+    const loadValue = numberOf(load.load_value_zar);
+
+    if (loadValue === null) return 'GIT: missing load value';
+
+    const policy = vehicle.git_policy_number ?? null;
+    const cover = numberOf(vehicle.git_cover_limit_zar);
+    const expiry = vehicle.git_expiry ?? null;
+
+    if (!policyIsReal(policy) || cover === null || expiry === null) {
+      return 'GIT: missing policy';
+    }
+
+    if (!Number.isFinite(cover) || cover < 0) return 'GIT: invalid cover limit';
+    if (expiry < todayOfTheDatabase(state)) return 'GIT: policy expired';
+    if (!leg.delivery_date || expiry < leg.delivery_date) return 'GIT: expires before delivery';
+    if (loadValue > cover) return 'GIT: load value exceeds cover';
+  }
+
+  return null;
+}
+
+/**
+ * The INSERT of a row of the tables of UI-5.
+ *
+ * THE RULES OF THE DATABASE
+ *   The RLS refuses the roles that may not write the table with 403 and with
+ *   42501.  The server owns the maker and the moment of the row and the
+ *   workflow of the transporter: a transporter that is born is a draft and it
+ *   carries no approver and no moment of the approval.  The unique indexes of
+ *   the database refuse the duplicates and the checks refuse the rows that the
+ *   database may not hold.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param table  the table of the write
+ * @param body   the body of the insert
+ * @param sub    the id of the user whose session it is
+ * @param prefer the header that asks for the rows that the server returns
+ */
+async function insertOfUi5(
+  route: Route,
+  state: MockState,
+  table: string,
+  body: unknown,
+  sub: string | null,
+  prefer: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const role = roleOfCaller(state, sub);
+
+  // THE RLS - a role that may not write is refused and NO row is written.
+  if (!WRITE_ROLES_OF_UI5.includes(role)) {
+    await refuseOfTheRls(route, table);
+
+    return;
+  }
+
+  // THE SERVER OWNS THE MAKER AND THE MOMENT - what the client sent about
+  // them is thrown away.
+  const created_by = sub;
+  const created_at = new Date().toISOString();
+
+  if (table === 'transporters') {
+    const name = payload.name;
+
+    if (name === null || name === undefined) {
+      await refuseOfTheNull(route, 'transporters', 'name');
+
+      return;
+    }
+
+    const row: MockTransporter = {
+      id: INSERTED_TRANSPORTER_ID,
+      name: textOf(name) ?? '',
+      sage_code: textOf(payload.sage_code),
+      sage_name: textOf(payload.sage_name),
+      registration_number: textOf(payload.registration_number),
+      vat_number: textOf(payload.vat_number),
+      address: textOf(payload.address),
+      // THE WORKFLOW BELONGS TO THE SERVER - a transporter is never born
+      // approved and it carries no approver and no moment of the approval.
+      status: 'draft',
+      approved_by: null,
+      approved_at: null,
+      payment_schedule: null,
+      payment_schedule_confirmed_by: null,
+      payment_schedule_confirmed_at: null,
+      created_by,
+      created_at,
+    };
+
+    state.transporters = [...state.transporters, row];
+
+    await answerWithTheRow(route, 201, prefer, { ...row });
+
+    return;
+  }
+
+  if (table === 'transporter_vehicles') {
+    const transporterId = textOf(payload.transporter_id);
+    const registration = payload.registration;
+
+    if (transporterId === null) {
+      await refuseOfTheNull(route, 'transporter_vehicles', 'transporter_id');
+
+      return;
+    }
+
+    if (registration === null || registration === undefined) {
+      await refuseOfTheNull(route, 'transporter_vehicles', 'registration');
+
+      return;
+    }
+
+    // THE UNIQUE INDEX - one registration per transporter.
+    const sameRegistration = state.vehicles.some(
+      (vehicle) =>
+        sameId(vehicle.transporter_id, transporterId) &&
+        vehicle.registration === textOf(registration),
+    );
+
+    if (sameRegistration) {
+      await refuseOfTheUnique(route, 'transporter_vehicles_transporter_registration_key');
+
+      return;
+    }
+
+    const row: MockVehicle = {
+      id: INSERTED_TRUCK_ID,
+      transporter_id: transporterId,
+      registration: textOf(registration) ?? '',
+      // THE POLICY NUMBER - the trigger of the database stores a NULL when the
+      // number holds no ASCII letter and no ASCII digit.
+      git_policy_number: policyNumberOf(textOf(payload.git_policy_number)),
+      git_insurer: textOf(payload.git_insurer),
+      git_expiry: dayOf(payload.git_expiry),
+      git_contingent_expiry: dayOf(payload.git_contingent_expiry),
+      // THE COVER IS THE MONEY OF THE POLICY - it is not an input of UI-5.
+      git_cover_limit_zar: null,
+      created_by,
+      created_at,
+    };
+
+    state.vehicles = [...state.vehicles, row];
+
+    await answerWithTheRow(route, 201, prefer, { ...row });
+
+    return;
+  }
+
+  const transporterId = textOf(payload.transporter_id);
+  const fullName = payload.full_name;
+
+  if (transporterId === null) {
+    await refuseOfTheNull(route, 'transporter_drivers', 'transporter_id');
+
+    return;
+  }
+
+  if (fullName === null || fullName === undefined) {
+    await refuseOfTheNull(route, 'transporter_drivers', 'full_name');
+
+    return;
+  }
+
+  // THE CHECK OF THE DATABASE - the full name of a driver may not be empty.
+  if (!fullNameOfTheContactIsAllowed(fullName)) {
+    await refuseOfTheCheck(route, 'transporter_drivers', 'transporter_drivers_full_name_check');
+
+    return;
+  }
+
+  // THE UNIQUE INDEX - one licence number per transporter.  A driver without a
+  // licence number is not a duplicate of anything.
+  const licenceNumber = textOf(payload.licence_number);
+
+  if (licenceNumber !== null) {
+    const sameLicence = state.drivers.some(
+      (driver) =>
+        sameId(driver.transporter_id, transporterId) && driver.licence_number === licenceNumber,
+    );
+
+    if (sameLicence) {
+      await refuseOfTheUnique(route, 'transporter_drivers_transporter_licence_key');
+
+      return;
+    }
+  }
+
+  const row: MockDriver = {
+    id: INSERTED_DRIVER_ID,
+    transporter_id: transporterId,
+    full_name: textOf(fullName) ?? '',
+    licence_number: licenceNumber,
+    licence_expiry: dayOf(payload.licence_expiry),
+    phone: textOf(payload.phone),
+    created_by,
+    created_at,
+  };
+
+  state.drivers = [...state.drivers, row];
+
+  await answerWithTheRow(route, 201, prefer, { ...row });
+}
+
+/**
+ * The UPDATE of a row of the tables of UI-5.
+ *
+ * THE RLS OF THE UPDATE
+ *   The USING of the policy decides which rows may be written.  A role whose
+ *   USING excludes the row writes NOTHING: the server answers 200 with an
+ *   empty list and the row of the fake stays as it is.
+ *
+ * THE EXCEPTION OF FINANCE
+ *   Finance may update a transporter - and the ONLY thing that it may change is
+ *   the confirmation of the payment schedule.  Every other field of the
+ *   business is refused by the guard of the database with the words of the
+ *   database.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param table  the table of the write
+ * @param id     the id of the row that is written
+ * @param body   the body of the write
+ * @param sub    the id of the user whose session it is
+ * @param prefer the header that asks for the rows that the server returns
+ */
+async function patchOfUi5(
+  route: Route,
+  state: MockState,
+  table: string,
+  id: string | null,
+  body: Record<string, unknown>,
+  sub: string | null,
+  prefer: string | null,
+): Promise<void> {
+  const role = roleOfCaller(state, sub);
+
+  // A WRITE THAT MATCHED NO ROW - the server answers 200 with an empty list
+  // and the row of the fake stays as it is.
+  if (id === null) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  if (table === 'transporters') {
+    const row = state.transporters.find((transporter) => sameId(transporter.id, id));
+
+    // THE USING OF THE POLICY - a role that may not write the row of a
+    // transporter writes NOTHING.
+    if (!row || !UPDATE_ROLES_OF_UI5_TRANSPORTERS.includes(role)) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    // THE GUARD OF FINANCE - the only thing that finance may change is the
+    // confirmation of the payment schedule.
+    if (role === 'finance') {
+      const refused = Object.keys(body).filter(
+        (column) =>
+          column !== 'payment_schedule_confirmed_by' && column !== 'payment_schedule_confirmed_at',
+      );
+
+      if (refused.length > 0) {
+        await json(route, 409, {
+          code: 'P0001',
+          message:
+            'approval refused: finance may only confirm the payment schedule of a transporter',
+          details: null,
+          hint: null,
+        });
+
+        return;
+      }
+    }
+
+    for (const column of WRITABLE_TRANSPORTER_COLUMNS) {
+      if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+      (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+    }
+
+    await answerWithTheRow(route, 200, prefer, { ...row });
+
+    return;
+  }
+
+  if (table === 'transporter_vehicles') {
+    const row = state.vehicles.find((vehicle) => sameId(vehicle.id, id));
+
+    // THE USING OF THE POLICY - only administration and management may write
+    // the row of a truck.
+    if (!row || !WRITE_ROLES_OF_UI5.includes(role)) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    for (const column of WRITABLE_TRUCK_COLUMNS) {
+      if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+      if (column === 'git_policy_number') {
+        row.git_policy_number = policyNumberOf(textOf(body[column]));
+
+        continue;
+      }
+
+      if (column === 'git_expiry' || column === 'git_contingent_expiry') {
+        (row as unknown as Record<string, unknown>)[column] = dayOf(body[column]);
+
+        continue;
+      }
+
+      (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+    }
+
+    // THE GIT CHECK OF THE DATABASE - a truck that carries a leg is checked
+    // again when its policy changes.
+    const refusal = refusalOfTheGitCheck(state, row);
+
+    if (refusal !== null) {
+      await json(route, 409, {
+        code: 'P0001',
+        message: refusal,
+        details: null,
+        hint: null,
+      });
+
+      return;
+    }
+
+    await answerWithTheRow(route, 200, prefer, { ...row });
+
+    return;
+  }
+
+  const row = state.drivers.find((driver) => sameId(driver.id, id));
+
+  // THE USING OF THE POLICY - only administration and management may write
+  // the row of a driver.
+  if (!row || !WRITE_ROLES_OF_UI5.includes(role)) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'full_name')) {
+    const fullName = body.full_name;
+
+    if (fullName === null || fullName === undefined) {
+      await refuseOfTheNull(route, 'transporter_drivers', 'full_name');
+
+      return;
+    }
+
+    if (!fullNameOfTheContactIsAllowed(fullName)) {
+      await refuseOfTheCheck(route, 'transporter_drivers', 'transporter_drivers_full_name_check');
+
+      return;
+    }
+  }
+
+  for (const column of WRITABLE_DRIVER_COLUMNS) {
+    if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+    if (column === 'licence_expiry') {
+      row.licence_expiry = dayOf(body[column]);
+
+      continue;
+    }
+
+    (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+  }
+
+  // THE UNIQUE INDEX - one licence number per transporter.
+  const licenceNumber = row.licence_number;
+
+  if (licenceNumber !== null) {
+    const sameLicence = state.drivers.some(
+      (driver) =>
+        !sameId(driver.id, row.id) &&
+        sameId(driver.transporter_id, row.transporter_id) &&
+        driver.licence_number === licenceNumber,
+    );
+
+    if (sameLicence) {
+      await refuseOfTheUnique(route, 'transporter_drivers_transporter_licence_key');
+
+      return;
+    }
   }
 
   await answerWithTheRow(route, 200, prefer, { ...row });

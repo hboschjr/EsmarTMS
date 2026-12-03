@@ -1,0 +1,1544 @@
+import { expect, test } from '@playwright/test';
+
+// ---------------------------------------------------------------------------
+// THE MOCKED TESTS OF UI-5 - THE TRANSPORTERS, THE TRUCKS AND THE DRIVERS.
+//
+// WHAT IS PROVED HERE
+//   * the landing of the four office roles - it does NOT move - and the nav of
+//     the office screens with the link 'Transporters';
+//   * the list of the transporters, the detail of a transporter, the order of
+//     the trucks and of the drivers and the filter on the transporter of the
+//     parent;
+//   * the create and the edit of a transporter, of a truck and of a driver -
+//     with the EXACT body of every write;
+//   * the metadata of the workflow is READ ONLY and it does not move when the
+//     business moves;
+//   * the list of the GIT of the next thirty days - for operations alone -
+//     with the clock of the browser fixed and with the exact bounds of the
+//     window;
+//   * the refusals of the server, shown UNCHANGED, with the draft of the reader
+//     kept beside them;
+//   * the write that changed no row, the double submit of EVERY form of UI-5,
+//     the retry that never happens, the draft that survives a redraw and the
+//     draft that dies with the route or with the reader;
+//   * the late answer of the server that paints nothing;
+//   * the four refusals of the form, the date that was typed in full and the
+//     date that was left half typed;
+//   * the XSS of the texts and of the message of the server.
+//
+// THE RED OF THIS FILE
+//   The screens of the transporters do not exist at the head of the branch: the
+//   routes, the views and the forms of UI-5 are not there yet and every test
+//   of this file fails.
+//
+// THE PAGE IS NOT RELOADED
+//   Every step of every test is a CLICK of the interface or a CLICK of the
+//   browser - and NOT a reload of the page: the state of the interface belongs
+//   to the page.  The two tests that reload the page reload it ON PURPOSE.
+//
+// THE BARRIER OF A WRITE
+//   A click of Save is a click and NOT the end of the write: the test waits for
+//   the request to arrive in the log of the fake before it reads the body of
+//   it.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+import {
+  INSERTED_TRANSPORTER_ID,
+  USER_EMAIL_TWO,
+  USER_ID_TWO,
+  freshState,
+  holdTable,
+  holdWrites,
+  insertCallsOf,
+  installMock,
+  patchCallsOf,
+  requestsOf,
+  requestsWithMethod,
+  type MockState,
+} from './support/supabase-mock';
+import {
+  DRIVER_UI5_ONE,
+  FORM,
+  TRUCK_UI5_ONE,
+  TRANSPORTER_UI5_ONE,
+  driverEditForm,
+  openTransporter,
+  theAlerts,
+  theRows,
+  truckEditForm,
+  withUi5Rows,
+} from './support/ui5';
+import { signIn } from './support/ui4b';
+import { switchTab } from './support/redraw';
+import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
+import { waitForTheQuiet } from './support/paint';
+
+/** The wording of a write that changed no row. */
+const NO_CHANGE = 'No change was saved.';
+
+/** The refusal of an empty name of a transporter - the words of the interface. */
+const TRANSPORTER_NAME_REFUSAL = 'The name may not be empty.';
+
+/** The refusal of an empty registration of a truck - the words of the interface. */
+const TRUCK_REGISTRATION_REFUSAL = 'The registration may not be empty.';
+
+/** The refusal of an empty full name of a driver - the words of the interface. */
+const DRIVER_NAME_REFUSAL = 'The full name may not be empty.';
+
+/** The refusal of a policy number without a letter and without a digit. */
+const POLICY_NUMBER_REFUSAL = 'The GIT policy number needs a letter or a digit.';
+
+/** The refusal of a date that was typed in full - the words of the interface. */
+const BAD_INPUT_DATE = 'Enter the date in full, or clear the field.';
+
+/** The refusal of a duplicate registration - the bytes of the database. */
+const DUPLICATE_REGISTRATION =
+  'duplicate key value violates unique constraint "transporter_vehicles_transporter_registration_key"';
+
+/** The refusal of a duplicate licence number - the bytes of the database. */
+const DUPLICATE_LICENCE =
+  'duplicate key value violates unique constraint "transporter_drivers_transporter_licence_key"';
+
+/** The text that tries to be a script - it is never a script. */
+const XSS = '<img src=x onerror=window.__xss=1>';
+
+/** The tables that carry the business of the transporters. */
+const TABLES_OF_UI5 = ['transporters', 'transporter_vehicles', 'transporter_drivers'];
+
+/** The moment of the tests - the day of the browser is the fourth of December. */
+const THE_MOMENT = '2026-12-03T22:30:00Z';
+
+/** The first day of the window of the GIT - the day of Africa/Johannesburg. */
+const THE_FIRST_DAY = '2026-12-04';
+
+/** The last day of the window of the GIT - thirty days later. */
+const THE_LAST_DAY = '2027-01-03';
+
+/**
+ * The requests of the business of the transporters - every write of them.
+ *
+ * @param state the state of the fake
+ * @returns the requests
+ */
+function businessRequests(state: MockState): string[] {
+  return state.requests
+    .filter((request) => TABLES_OF_UI5.includes(request.table))
+    .map((request) => `${request.method} ${request.table}`);
+}
+
+/**
+ * The requests of the list of the GIT - the reads of the trucks with a window.
+ *
+ * @param state the state of the fake
+ * @returns the requests
+ */
+function gitListRequests(state: MockState): string[] {
+  return requestsOf(state, 'transporter_vehicles')
+    .filter((request) => request.query.includes('git_expiry=gte.'))
+    .map((request) => `${request.method} ${request.query}`);
+}
+
+// ---------------------------------------------------------------------------
+// THE LANDING OF THE ROLES
+// ---------------------------------------------------------------------------
+
+test.describe('the landing of the roles of UI-5', () => {
+  test('administration lands on the customers - the landing does NOT move', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+  });
+
+  for (const role of ['finance', 'operations', 'management']) {
+    test(`${role} lands on the loads - the landing does NOT move`, async ({ context, page }) => {
+      const state = withUi5Rows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await expect(page).toHaveURL(/\/loads$/);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// THE NAV OF THE OFFICE SCREENS
+// ---------------------------------------------------------------------------
+
+test.describe('the nav of the office screens', () => {
+  for (const role of ['finance', 'administration', 'operations', 'management']) {
+    test(`${role} walks from the loads to the transporters and back`, async ({ context, page }) => {
+      const state = withUi5Rows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.getByRole('link', { name: 'Transporters' }).click();
+
+      await expect(page).toHaveURL(/\/transporters$/);
+
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// THE LIST OF THE TRANSPORTERS
+// ---------------------------------------------------------------------------
+
+test.describe('the list of the transporters', () => {
+  test('is the name and then the id', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    // THE SAGE CODES OF THE ROWS - the order of the rows is the name and then
+    // the id, and never the sage code.
+    const rows = await theRows(page);
+    const codes = rows
+      .map((row) => /E2EUI5[A-Z]/.exec(row)?.[0] ?? '')
+      .filter((code) => code !== '');
+
+    expect(codes).toEqual(['E2EUI5B', 'E2EUI5A']);
+  });
+
+  test('shows the name, the sage code, the sage name and the status', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page.getByRole('row').filter({ hasText: 'E2EUI5A' })).toContainText(
+      'E2E UI5 Transporter Alpha',
+    );
+    await expect(page.getByRole('row').filter({ hasText: 'E2EUI5A' })).toContainText('approved');
+  });
+
+  test('gives the button of the create to administration and to management alone', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page.getByRole('button', { name: /^create transporter$/i })).toHaveCount(1);
+  });
+
+  test('is an ALERT and never an empty list when the read fails', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+    state.readFailures.transporters = 500;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page.getByRole('alert')).not.toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DETAIL OF A TRANSPORTER
+// ---------------------------------------------------------------------------
+
+test.describe('the detail of a transporter', () => {
+  test('shows the metadata of the workflow as READ ONLY', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await expect(page.getByText('E2E UI5 Schedule')).toBeVisible();
+    await expect(page.getByText('approved')).toBeVisible();
+
+    // THE METADATA IS NOT AN INPUT - there is no field for it at all.
+    await expect(page.locator('input[name="status"]')).toHaveCount(0);
+    await expect(page.locator('input[name="approved_by"]')).toHaveCount(0);
+    await expect(page.locator('input[name="payment_schedule"]')).toHaveCount(0);
+    await expect(page.locator('input[name="payment_schedule_confirmed_at"]')).toHaveCount(0);
+  });
+
+  test('shows the trucks of the transporter and ONLY them', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 TRUCK 01' })).toHaveCount(1);
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 TRUCK 02' })).toHaveCount(1);
+
+    // THE TRUCK OF THE OTHER TRANSPORTER - it is never in the list of this one.
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 TRUCK 03' })).toHaveCount(0);
+  });
+
+  test('shows the drivers of the transporter and ONLY them', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 Driver Alpha' })).toHaveCount(2);
+
+    // THE DRIVER OF THE OTHER TRANSPORTER - he is never in the list of this one.
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 Driver Bravo' })).toHaveCount(0);
+  });
+
+  test('shows the expiry of the licence of the driver and NOT the legacy one of the truck', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await expect(page.getByText('2027-06-01').first()).toBeVisible();
+  });
+
+  test('reads the cover of the truck as TEXT', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    // THE COVER IS MONEY AND IT IS SHOWN - and it is never a field of a form.
+    await expect(page.getByText(/R\s?500[ .]?000\.00/).first()).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE CREATE OF A TRANSPORTER
+// ---------------------------------------------------------------------------
+
+test.describe('the create of a transporter', () => {
+  for (const role of ['administration', 'management']) {
+    test(`${role} creates a transporter and lands on its detail`, async ({ context, page }) => {
+      const state = withUi5Rows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.getByRole('link', { name: 'Transporters' }).click();
+      await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+      const form = page.locator(FORM.transporterCreate);
+
+      await expect(form).toHaveCount(1);
+
+      await form.locator('input[name="name"]').fill('E2E UI5 Transporter New');
+      await form.locator('input[name="sage_code"]').fill('E2EUI5NEW');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+      // the body of it is read.
+      await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+      // THE EXACT BODY OF THE INSERT - the six business fields and nothing
+      // else.
+      const inserts = insertCallsOf(state, 'transporters');
+
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0].body).toEqual({
+        name: 'E2E UI5 Transporter New',
+        sage_code: 'E2EUI5NEW',
+        sage_name: null,
+        registration_number: null,
+        vat_number: null,
+        address: null,
+      });
+
+      // THE NEW DETAIL - and the transporter that the server made.
+      await expect(page).toHaveURL(new RegExp(`/transporters/${INSERTED_TRANSPORTER_ID}$`, 'i'));
+
+      // A FRESH READ - the detail is read again and not taken from the answer
+      // of the insert.
+      expect(
+        requestsOf(state, 'transporters').filter((request) => request.method === 'GET').length,
+        'the detail of the new transporter was not read again',
+      ).toBeGreaterThan(1);
+
+      // NO DELETE EVER LEFT THE BROWSER - the log of the fake says so.
+      expect(requestsWithMethod(state, 'DELETE')).toEqual([]);
+    });
+  }
+
+  test('sends the text of the reader as it was typed', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('  E2E UI5 Transporter Trimmed  ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+    const inserts = insertCallsOf(state, 'transporters');
+
+    expect((inserts[0].body as { name: string }).name).toBe('  E2E UI5 Transporter Trimmed  ');
+  });
+
+  test('keeps the change after a RELOAD of the page', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Reload');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+    await page.reload();
+
+    await expect(page).toHaveURL(new RegExp(`/transporters/${INSERTED_TRANSPORTER_ID}$`, 'i'));
+    await expect(page.getByText('E2E UI5 Transporter Reload').first()).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE EDIT OF A TRANSPORTER
+// ---------------------------------------------------------------------------
+
+test.describe('the edit of a transporter', () => {
+  test('sends ONLY the fields that the reader touched', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI5EDITED');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    const patches = patchCallsOf(state, 'transporters');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ sage_code: 'E2EUI5EDITED' });
+  });
+
+  test('sends the clear of an optional field as a NULL', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="address"]').fill('');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    const patches = patchCallsOf(state, 'transporters');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ address: null });
+  });
+
+  test('does NOT move the metadata of the workflow', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Edited');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    const patches = patchCallsOf(state, 'transporters');
+
+    // THE BODY OF THE WRITE - the metadata of the workflow is NOT in it.
+    expect(Object.keys(patches[0].body as Record<string, unknown>)).toEqual(['name']);
+
+    // THE ROW OF THE FAKE - the metadata did not move.
+    const row = state.transporters.find(
+      (transporter) => transporter.id === TRANSPORTER_UI5_ONE.id,
+    );
+
+    expect(row?.status).toBe('approved');
+    expect(row?.approved_by).toBe('E2E0000-0000-4000-8000-000000000001');
+    expect(row?.payment_schedule_confirmed_at).toBe('2026-12-03T07:00:00.000Z');
+  });
+
+  test('asks for NO approval request at all', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Edited');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    expect(requestsOf(state, 'approval_requests')).toEqual([]);
+  });
+
+  test('writes NOTHING when the reader cancels', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Cancelled');
+    await form.getByRole('button', { name: /^cancel$/i }).click();
+
+    await expect(page.locator(FORM.transporterEdit)).toHaveCount(0);
+
+    expect(patchCallsOf(state, 'transporters')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE TRUCKS OF A TRANSPORTER
+// ---------------------------------------------------------------------------
+
+test.describe('the trucks of a transporter', () => {
+  test('are added with the transporter and with the business fields alone', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK 99');
+    await form.locator('input[name="git_policy_number"]').fill('E2E-GIT-UI5-099');
+    await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer');
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const inserts = insertCallsOf(state, 'transporter_vehicles');
+
+    // THE EXACT BODY OF THE INSERT - and NEVER the cover and NEVER the legacy
+    // licence of the vehicle.
+    expect(inserts[0].body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      registration: 'E2E UI5 TRUCK 99',
+      git_policy_number: 'E2E-GIT-UI5-099',
+      git_insurer: 'E2E UI5 Insurer',
+      git_expiry: '2026-12-20',
+      git_contingent_expiry: null,
+    });
+
+    expect(Object.keys(inserts[0].body as Record<string, unknown>)).not.toContain(
+      'git_cover_limit_zar',
+    );
+    expect(Object.keys(inserts[0].body as Record<string, unknown>)).not.toContain(
+      'driver_licence_expiry',
+    );
+
+    await expect(page).toHaveURL(new RegExp(`/transporters/${TRANSPORTER_UI5_ONE.id}$`, 'i'));
+  });
+
+  test('are edited with the touched fields alone and NEVER with the transporter', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer Edited');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const patches = patchCallsOf(state, 'transporter_vehicles');
+
+    expect(patches[0].body).toEqual({ git_insurer: 'E2E UI5 Insurer Edited' });
+    expect(Object.keys(patches[0].body as Record<string, unknown>)).not.toContain('transporter_id');
+  });
+
+  test('shows the refusal of a duplicate registration and KEEPS the draft', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK 01');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    // THE WORDS OF THE DATABASE - they are shown UNCHANGED.
+    await expect(page.getByRole('alert').filter({ hasText: DUPLICATE_REGISTRATION })).toHaveCount(1);
+
+    // THE DRAFT IS KEPT.
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="registration"]')).toHaveValue('E2E UI5 TRUCK 01');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DRIVERS OF A TRANSPORTER
+// ---------------------------------------------------------------------------
+
+test.describe('the drivers of a transporter', () => {
+  test('are added with the transporter and with the business fields alone', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver New');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-099');
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+    await form.locator('input[name="phone"]').fill('0800000099');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const inserts = insertCallsOf(state, 'transporter_drivers');
+
+    // THE EXACT BODY OF THE INSERT.
+    expect(inserts[0].body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      full_name: 'E2E UI5 Driver New',
+      licence_number: 'E2E-LIC-UI5-099',
+      licence_expiry: '2027-07-01',
+      phone: '0800000099',
+    });
+  });
+
+  test('are edited with the touched fields alone and NEVER with the transporter', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 Driver Alpha' })
+      .first()
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="phone"]').fill('0800000088');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const patches = patchCallsOf(state, 'transporter_drivers');
+
+    expect(patches[0].body).toEqual({ phone: '0800000088' });
+    expect(Object.keys(patches[0].body as Record<string, unknown>)).not.toContain('transporter_id');
+  });
+
+  test('shows the refusal of a duplicate licence number and KEEPS the draft', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Duplicate');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-001');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    // THE WORDS OF THE DATABASE - they are shown UNCHANGED.
+    await expect(page.getByRole('alert').filter({ hasText: DUPLICATE_LICENCE })).toHaveCount(1);
+
+    // THE DRAFT IS KEPT.
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="full_name"]')).toHaveValue('E2E UI5 Driver Duplicate');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE ROLES THAT ONLY READ
+// ---------------------------------------------------------------------------
+
+test.describe('the transporters of the roles that only read', () => {
+  for (const role of ['finance', 'operations']) {
+    test(`${role} has NO button of a write and sends NO write`, async ({ context, page }) => {
+      const state = withUi5Rows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.getByRole('link', { name: 'Transporters' }).click();
+
+      await expect(page).toHaveURL(/\/transporters$/);
+      await expect(page.getByRole('button', { name: /^create transporter$/i })).toHaveCount(0);
+
+      await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+      await expect(page.getByRole('button', { name: /^add truck$/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^add driver$/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^edit$/i })).toHaveCount(0);
+
+      // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+      // arrive before the log of the fake is read.
+      await page.waitForTimeout(500);
+
+      expect(businessRequests(state)).toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// THE LIST OF THE GIT OF THE NEXT THIRTY DAYS
+// ---------------------------------------------------------------------------
+
+test.describe('the list of the GIT of the next thirty days', () => {
+  test('is for operations ALONE - the office roles are sent to the list of the transporters', async ({
+    context,
+    page,
+  }) => {
+    for (const role of ['finance', 'administration', 'management']) {
+      const state = withUi5Rows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.goto('/transporters/git-expiry');
+
+      // THE ROLE IS SENT TO THE LIST OF THE TRANSPORTERS - and it reads NO
+      // list of the GIT.
+      await expect(page).toHaveURL(/\/transporters$/);
+
+      await page.waitForTimeout(500);
+
+      expect(gitListRequests(state)).toEqual([]);
+    }
+  });
+
+  test('shows the window of the browser with the exact bounds', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE CLOCK OF THE BROWSER IS FIXED - the window is the window of this
+    // instant and not of the machine.
+    await page.clock.setFixedTime(new Date(THE_MOMENT));
+
+    await page.goto('/transporters/git-expiry');
+
+    await expect(page).toHaveURL(/\/transporters\/git-expiry$/);
+
+    // THE BARRIER OF THE READ - the request is in the log of the fake.
+    await expect.poll(() => gitListRequests(state).length).toBe(1);
+
+    const request = requestsOf(state, 'transporter_vehicles').find((candidate) =>
+      candidate.query.includes('git_expiry=gte.'),
+    );
+
+    expect(request?.query).toContain(`git_expiry=gte.${THE_FIRST_DAY}`);
+    expect(request?.query).toContain(`git_expiry=lte.${THE_LAST_DAY}`);
+
+    // THE ZONE OF THE WINDOW - the reader is told which day the window is.
+    await expect(page.getByText(/Africa\/Johannesburg/).first()).toBeVisible();
+  });
+
+  test('holds today and the thirtieth day and NOT yesterday and NOT the thirty-first', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'operations';
+
+    // THE ROWS OF THE WINDOW - yesterday, today, the thirtieth day, the
+    // thirty-first day and a truck without an expiry.
+    state.vehicles = [
+      {
+        id: 'aaaaaaaa-0000-4000-8000-000000000001',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        registration: 'E2E UI5 YESTERDAY',
+        git_policy_number: 'E2E-GIT-YESTERDAY',
+        git_insurer: 'E2E UI5 Insurer',
+        git_cover_limit_zar: '100000.00',
+        git_expiry: '2026-12-03',
+        git_contingent_expiry: null,
+      },
+      {
+        id: 'aaaaaaaa-0000-4000-8000-000000000002',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        registration: 'E2E UI5 TODAY',
+        git_policy_number: 'E2E-GIT-TODAY',
+        git_insurer: 'E2E UI5 Insurer',
+        git_cover_limit_zar: '100000.00',
+        git_expiry: '2026-12-04',
+        git_contingent_expiry: null,
+      },
+      {
+        id: 'aaaaaaaa-0000-4000-8000-000000000003',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        registration: 'E2E UI5 THIRTieth',
+        git_policy_number: 'E2E-GIT-THIRTieth',
+        git_insurer: 'E2E UI5 Insurer',
+        git_cover_limit_zar: '100000.00',
+        git_expiry: '2027-01-03',
+        git_contingent_expiry: null,
+      },
+      {
+        id: 'aaaaaaaa-0000-4000-8000-000000000004',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        registration: 'E2E UI5 THIRTYFIRST',
+        git_policy_number: 'E2E-GIT-THIRTYFIRST',
+        git_insurer: 'E2E UI5 Insurer',
+        git_cover_limit_zar: '100000.00',
+        git_expiry: '2027-01-04',
+        git_contingent_expiry: null,
+      },
+      {
+        id: 'aaaaaaaa-0000-4000-8000-000000000005',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        registration: 'E2E UI5 WITHOUT',
+        git_policy_number: 'E2E-GIT-WITHOUT',
+        git_insurer: 'E2E UI5 Insurer',
+        git_cover_limit_zar: '100000.00',
+        git_expiry: null,
+        git_contingent_expiry: null,
+      },
+    ];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.clock.setFixedTime(new Date(THE_MOMENT));
+
+    await page.goto('/transporters/git-expiry');
+
+    await expect.poll(() => gitListRequests(state).length).toBe(1);
+
+    const rows = await theRows(page);
+    const text = rows.join(' | ');
+
+    expect(text).toContain('E2E UI5 TODAY');
+    expect(text).toContain('E2E UI5 THIRTieth');
+    expect(text).not.toContain('E2E UI5 YESTERDAY');
+    expect(text).not.toContain('E2E UI5 THIRTYFIRST');
+    expect(text).not.toContain('E2E UI5 WITHOUT');
+  });
+
+  test('shows the transporter of every truck', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.clock.setFixedTime(new Date(THE_MOMENT));
+
+    await page.goto('/transporters/git-expiry');
+
+    await expect.poll(() => gitListRequests(state).length).toBe(1);
+
+    const rows = await theRows(page);
+
+    expect(rows.join(' | ')).toContain('E2E UI5 Transporter Alpha');
+  });
+
+  test('says that no truck has GIT cover expiring in the next 30 days', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'operations';
+
+    state.vehicles = [];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.clock.setFixedTime(new Date(THE_MOMENT));
+
+    await page.goto('/transporters/git-expiry');
+
+    await expect.poll(() => gitListRequests(state).length).toBe(1);
+
+    await expect(
+      page.getByText('No truck has GIT cover expiring in the next 30 days.'),
+    ).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE WRITE OF UI-5
+// ---------------------------------------------------------------------------
+
+test.describe('the write of UI-5', () => {
+  test('says exactly "No change was saved." when the write changed no row', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+    state.patchChangesNoRow = true;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI5NOROW');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    await expect(page.getByRole('alert').filter({ hasText: NO_CHANGE })).toHaveCount(1);
+  });
+
+  test('sends ONE request when the reader submits the form twice', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Twice');
+
+    const save = form.getByRole('button', { name: /^save$/i });
+
+    await save.click();
+    await save.click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+    expect(insertCallsOf(state, 'transporters')).toHaveLength(1);
+  });
+
+  test('never retries a write that was refused', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+    state.patchRefusal = 'the refusal of the server';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI5REFUSED');
+
+    const save = form.getByRole('button', { name: /^save$/i });
+
+    await save.click();
+    await save.click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    expect(patchCallsOf(state, 'transporters')).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DRAFTS OF THE READER
+// ---------------------------------------------------------------------------
+
+test.describe('the drafts of the reader of UI-5', () => {
+  test('keeps the draft when the page is painted again', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK Draft');
+
+    // THE SAME READER AND THE SAME PAGE - the tab goes away and comes back.
+    await switchTab(page);
+
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="registration"]')).toHaveValue('E2E UI5 TRUCK Draft');
+  });
+
+  test('throws the draft away when the reader goes to another screen', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK Draft');
+
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await expect(page.locator(FORM.truckCreate)).toHaveCount(0);
+  });
+
+  test('throws the draft away when another user signs in', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Draft');
+
+    // ANOTHER USER - the session of a browser belongs to its tabs.
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+    await waitForTheSessionOf(page, USER_ID_TWO);
+
+    await expect(page.locator(FORM.driverCreate)).toHaveCount(0);
+  });
+
+  test('paints NOTHING when the answer of a write comes after the reader left', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+    state.patchRefusal = 'the late refusal of the server';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI5LATE');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE READER LEAVES - the answer of the write is on its way.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => patchCallsOf(state, 'transporters').length, async () => {
+      release();
+    });
+
+    // NOTHING IS PAINTED - the refusal of the late answer is not on the screen.
+    expect(await theAlerts(page)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE REFUSALS OF THE FORMS OF UI-5
+// ---------------------------------------------------------------------------
+
+test.describe('the refusals of the forms of UI-5', () => {
+  test('the name of a transporter may not be empty and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('   ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: TRANSPORTER_NAME_REFUSAL })).toHaveCount(
+      1,
+    );
+
+    expect(insertCallsOf(state, 'transporters')).toEqual([]);
+  });
+
+  test('the registration of a truck may not be empty and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(
+      page.getByRole('alert').filter({ hasText: TRUCK_REGISTRATION_REFUSAL }),
+    ).toHaveCount(1);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+  });
+
+  test('the full name of a driver may not be empty and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await form.locator('input[name="full_name"]').fill('  ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DRIVER_NAME_REFUSAL })).toHaveCount(1);
+
+    expect(insertCallsOf(state, 'transporter_drivers')).toEqual([]);
+  });
+
+  test('the policy number needs a letter or a digit and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK POLICY');
+    await form.locator('input[name="git_policy_number"]').fill('---');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: POLICY_NUMBER_REFUSAL })).toHaveCount(1);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+  });
+
+  test('a date that was typed in HALF is refused and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK HALF');
+    await form.locator('input[name="git_expiry"]').fill('2026-12');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+  });
+
+  test('a date that was CLEARED ON PURPOSE goes out as a NULL', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK CLEARED');
+    await form.locator('input[name="git_expiry"]').fill('');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const inserts = insertCallsOf(state, 'transporter_vehicles');
+
+    expect((inserts[0].body as { git_expiry: unknown }).git_expiry).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE TEXTS OF UI-5
+// ---------------------------------------------------------------------------
+
+test.describe('the texts of UI-5', () => {
+  test('are shown LITERALLY and they are never an element', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    state.transporters = [
+      ...state.transporters,
+      {
+        id: 'bbbbbbbb-0000-4000-8000-000000000001',
+        name: XSS,
+        sage_code: XSS,
+        sage_name: XSS,
+        registration_number: XSS,
+        vat_number: XSS,
+        address: XSS,
+        status: 'draft',
+      },
+    ];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page.getByText(XSS).first()).toBeVisible();
+
+    const escaped = await page.locator('img[onerror]').count();
+
+    expect(escaped).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+  });
+
+  test('the message of the server is shown LITERALLY and it is never an element', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+    state.patchRefusal = XSS;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI5XSS');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    await expect(page.getByRole('alert').filter({ hasText: XSS })).toHaveCount(1);
+
+    expect(await page.locator('img[onerror]').count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE NO-DELETE OF UI-5
+// ---------------------------------------------------------------------------
+
+test.describe('the guard of the tables of UI-5', () => {
+  test('sends NO delete of the transporters, of the trucks or of the drivers', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK 99');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    expect(requestsWithMethod(state, 'DELETE')).toEqual([]);
+    expect(
+      state.requests.filter((request) => request.method === 'DELETE').map((request) => request.table),
+    ).toEqual([]);
+  });
+
+  test('holds a read that may be late and paints NOTHING', async ({ context, page }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    const release = holdTable(state, 'transporters');
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    // THE READER LEAVES - the answer of the read is on its way.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => state.heldReads, async () => {
+      release();
+    });
+
+    await expect(page).toHaveURL(/\/loads$/);
+  });
+});

@@ -2068,6 +2068,12 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
  *   session that asked for it, and to NOTHING else: the form of a grant may
  *   never walk to another load.
  *
+ * THE CASE OF THE LETTERS
+ *   The column uuid of Postgres does not care about the case of its letters and
+ *   the route keeps the letters of the link as they are: the id of the route
+ *   and the id of the load of the server are ONE id, whatever the case of the
+ *   link.
+ *
  * @param loadId the id of the load that opened the grant
  * @param generation the number of the changes of the session at that moment
  * @returns true when the reader is still on that load and in that session
@@ -2079,7 +2085,11 @@ function grantBelongsToThePage(loadId: string, generation: number): boolean {
   // THE LOAD - the page of the grant is another one now.
   const route = routeFromPath(window.location.pathname);
 
-  return route.name === 'load' && route.id === loadId;
+  if (route.name !== 'load') return false;
+
+  // THE CASE OF THE LETTERS - the uuid of Postgres does not care about the
+  // case of its letters: the id of the route and the id of the load are ONE id.
+  return route.id.toLowerCase() === loadId.toLowerCase();
 }
 
 /**

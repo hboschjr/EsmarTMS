@@ -44,6 +44,19 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //   The proofs of the RLS and of the server-stamped fields talk to PostgREST
 //   from INSIDE the browser with the session of the reader: the token never
 //   leaves the browser and no credential is ever printed.
+//
+// THE TWO REFUSALS OF THE DATABASE - THEY ARE NOT THE SAME
+//   The INSERT of a reader is refused with the WORDS of the policy: the
+//   policy of the insert restricts with WITH CHECK, and the answer of
+//   PostgREST is HTTP 403 with the code 42501.
+//
+//   The UPDATE of a reader is refused SILENTLY: the policy of the update
+//   restricts with USING to administration and management, so the row of a
+//   reader is NOT in the set of the rows that the update may touch.  The
+//   update touches NOTHING and the answer of PostgREST is HTTP 200 with an
+//   empty list - the request asks for the rows that were touched.  An empty
+//   list IS the refusal of the update, and the rows that the reader reads
+//   afterwards are the rows of before.
 // ---------------------------------------------------------------------------
 
 const ROLES = ['OPERATIONS', 'MANAGEMENT', 'FINANCE', 'ADMINISTRATION'] as const;
@@ -233,6 +246,44 @@ async function rowsOfTheDatabase(
 }
 
 /**
+ * The body of an answer of the database - the rows that were touched, or the
+ * words of the refusal.
+ *
+ *   An answer that is NOT JSON comes back as the text of it, so that the
+ *   failure of a test shows what the database answered.
+ *
+ * @param answer the answer of the database
+ * @returns the body of the answer
+ */
+function bodyOfTheAnswer(answer: DirectAnswer): unknown {
+  try {
+    return JSON.parse(answer.text);
+  } catch {
+    return answer.text;
+  }
+}
+
+/**
+ * The row of the customer of the seed - the row whose cell of the sage code
+ * is EXACTLY the code of the seed.
+ *
+ *   The code of the seed is the PREFIX of the code of every customer that a
+ *   test of the run creates ('E2EUI4' and 'E2EUI41796332303079'), so a row
+ *   that merely CONTAINS the code of the seed is a row of another customer.
+ *   The cell is matched exactly and the row is the row that holds it - so a
+ *   later run, with more customers of the run in the list, still finds the
+ *   row of the seed and only that row.
+ *
+ * @param page the page of the browser
+ * @returns the row of the customer of the seed
+ */
+function theRowOfTheCustomerOfTheSeed(page: Page): Locator {
+  return page
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: SEED_SAGE_CODE, exact: true }) });
+}
+
+/**
  * Opens the customer of the seed from the list of the customers.
  *
  * @param page the page of the browser
@@ -240,11 +291,11 @@ async function rowsOfTheDatabase(
 async function openTheCustomerOfTheSeed(page: Page): Promise<void> {
   await page.goto('/customers');
 
-  const row = page.getByRole('row').filter({ hasText: SEED_SAGE_CODE });
+  const row = theRowOfTheCustomerOfTheSeed(page);
 
-  await expect(row.first()).toBeVisible();
+  await expect(row).toBeVisible();
 
-  await row.first().getByRole('button', { name: /^open$/i }).click();
+  await row.getByRole('button', { name: /^open$/i }).click();
 
   await expect(page).toHaveURL(/\/customers\/[0-9a-f-]{36}/i);
 }
@@ -381,7 +432,11 @@ test.describe('the customers of UI-4b', () => {
 
       await page.goto('/customers');
 
-      await expect(page.getByRole('row').filter({ hasText: SEED_SAGE_CODE })).toBeVisible();
+      // THE ROW OF THE SEED - the row whose sage code is EXACTLY the code of
+      // the seed: the customers that the tests of the run create carry the
+      // moment of the run in their code and their code BEGINS with the code
+      // of the seed.
+      await expect(theRowOfTheCustomerOfTheSeed(page)).toBeVisible();
       await expect(page.getByRole('button', { name: /^create customer$/i })).toHaveCount(0);
 
       await openTheCustomerOfTheSeed(page);
@@ -493,7 +548,7 @@ test.describe('the contacts and the checklist of UI-4b', () => {
 
 test.describe('the RLS of the tables of UI-4b', () => {
   for (const role of READERS) {
-    test(`${role} may NOT insert into the three tables and the rows do not change`, async ({
+    test(`${role} may NOT insert into the three tables, may NOT update a row and the rows do not change`, async ({
       page,
     }) => {
       skipWithoutPreview();
@@ -524,6 +579,12 @@ test.describe('the RLS of the tables of UI-4b', () => {
         'pod_checklist_items',
         `?customer_id=eq.${customerId}&select=id,document_type`,
       );
+
+      // THE ROWS THAT THE UPDATES TOUCH - the reader MUST see them, or the
+      // empty answer of the update would prove nothing.
+      expect(customersBefore).toHaveLength(1);
+      expect(contactsBefore.length).toBeGreaterThan(0);
+      expect(documentsBefore.length).toBeGreaterThan(0);
 
       // THE INSERTS - the RLS refuses every one of them.
       const inserts: { table: string; body: Record<string, unknown> }[] = [
@@ -556,7 +617,18 @@ test.describe('the RLS of the tables of UI-4b', () => {
         );
       }
 
-      // THE UPDATES - the RLS refuses every one of them.
+      // THE UPDATES - THE REFUSAL OF THE UPDATE IS SILENT.
+      //
+      //   The policy of the update of the three tables restricts with USING
+      //   to administration and management: the row of a reader is NOT in the
+      //   set of the rows that the update may touch.  The update touches
+      //   NOTHING and the answer of the database is an empty list - HTTP 200
+      //   with [].  It is the refusal of the update, and the rows that the
+      //   reader reads afterwards are the rows of before.
+      //
+      //   Only the INSERT is refused with the words of the policy: the policy
+      //   of the insert restricts with WITH CHECK, and the answer is HTTP 403
+      //   with the code 42501.
       const updates: { table: string; id: string; body: Record<string, unknown> }[] = [
         {
           table: 'customers',
@@ -584,14 +656,15 @@ test.describe('the RLS of the tables of UI-4b', () => {
           update.body,
         );
 
-        expect(answer.status, `the update of ${update.table} was not refused`).toBe(403);
+        expect(
+          answer.status,
+          `the update of ${update.table} was not answered with HTTP 200`,
+        ).toBe(200);
 
-        const refusal = JSON.parse(answer.text) as { code?: string; message?: string };
-
-        expect(refusal.code).toBe('42501');
-        expect(refusal.message).toBe(
-          `new row violates row-level security policy for table "${update.table}"`,
-        );
+        expect(
+          bodyOfTheAnswer(answer),
+          `the update of ${update.table} touched a row - the answer was ${answer.text}`,
+        ).toEqual([]);
       }
 
       // THE ROWS AFTER - NOT ONE ROW CHANGED.

@@ -1398,4 +1398,126 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 6 - THE SCENARIO OF THE CLOSED LEG - 'E2E ui4 closed-leg'
+--
+-- WHAT IT IS
+--   A CANCELLED LC whose leg is cancelled with it, with the SNAPSHOT of the
+--   GIT of its truck, with the two ADDRESSES of the leg and with a DRIVER.
+--   It is the row that MANAGEMENT edits with a reason - the addresses of the
+--   leg - and that the roles that only read never change.
+--
+-- THE TRANSPORTER, THE TRUCK AND THE DRIVER ARE ITS OWN
+--   The scenario has a DEDICATED transporter, a DEDICATED truck and a
+--   DEDICATED driver: the rows of the other scenarios are never touched, and
+--   the guard of the leg is never refused because another scenario moved a
+--   truck to another transporter.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   The load is looked up by its notes (any status): a load that a test
+--   closed stays closed and a NEW load is added for the scenario.  The
+--   transporter, the truck and the driver are looked up by their own names.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_customer     uuid;
+  v_transporter  uuid;
+  v_truck        uuid;
+  v_driver       uuid;
+  v_load         uuid;
+  v_leg          uuid;
+begin
+  -- the shared row of the customer of the seed
+  select c.id into v_customer
+    from public.customers c
+   where c.name = 'E2E Test Customer'
+      or c.sage_code = 'E2E-CUST-001'
+   order by c.created_at, c.id
+   limit 1;
+
+  -- the DEDICATED transporter of the scenario
+  select t.id into v_transporter
+    from public.transporters t
+   where t.sage_code = 'E2E-TR-003'
+   order by t.id
+   limit 1;
+
+  if v_transporter is null then
+    insert into public.transporters (id, name, sage_code, sage_name, status)
+    values (gen_random_uuid(), 'E2E Test Transporter Three', 'E2E-TR-003',
+            'E2E Test Transporter Three', 'approved')
+    returning id into v_transporter;
+  end if;
+
+  -- the DEDICATED truck of the scenario: its cover is above the value of the
+  -- load, so the load never needs a grant of the GIT
+  select v.id into v_truck
+    from public.transporter_vehicles v
+   where v.registration = 'E2E-UI4-01'
+     and v.transporter_id = v_transporter
+   order by v.id
+   limit 1;
+
+  if v_truck is null then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values (gen_random_uuid(), v_transporter, 'E2E-UI4-01', 'E2E-GIT-UI4-001',
+            'E2E Test Insurer', 500000.00, current_date + 365, current_date + 900)
+    returning id into v_truck;
+  end if;
+
+  -- the DEDICATED driver of the scenario
+  select d.id into v_driver
+    from public.transporter_drivers d
+   where d.transporter_id = v_transporter
+     and d.licence_number = 'E2E-LIC-002'
+   order by d.id
+   limit 1;
+
+  if v_driver is null then
+    insert into public.transporter_drivers
+      (id, transporter_id, full_name, licence_number, licence_expiry, phone)
+    values (gen_random_uuid(), v_transporter, 'E2E Test UI4 Driver', 'E2E-LIC-002',
+            current_date + 900, null)
+    returning id into v_driver;
+  end if;
+
+  -- the load of the scenario: it is inserted only when there is none with
+  -- these notes - a closed load stays closed and the seed never touches it
+  select l.id into v_load
+    from public.loads l
+   where l.notes = 'E2E ui4 closed-leg'
+   order by l.created_at desc
+   limit 1;
+
+  if v_load is null then
+    insert into public.loads
+      (id, kind, customer_id, load_value_zar, notes, customer_reference,
+       customer_request_details, commercial_requirements, depot, controller)
+    values (gen_random_uuid(), 'LC', v_customer, 50000.00, 'E2E ui4 closed-leg',
+            'E2E-REF-UI4-CLOSED-LEG', 'E2E test ui4 closed leg request details',
+            'E2E test ui4 closed leg commercial requirements',
+            'E2E Test UI4 Closed Leg Depot', 'E2E Test UI4 Closed Leg Controller')
+    returning id into v_load;
+
+    insert into public.legs
+      (id, load_id, seq, transporter_id, vehicle_id, driver_id, delivery_date,
+       loading_address, offloading_address)
+    values (gen_random_uuid(), v_load, 1, v_transporter, v_truck, v_driver,
+            current_date + 10, 'E2E Test UI4 Closed Leg Loading Address',
+            'E2E Test UI4 Closed Leg Offloading Address')
+    returning id into v_leg;
+
+    update public.legs set status = 'active' where id = v_leg;
+
+    update public.loads set status = 'active' where id = v_load;
+
+    -- the load is cancelled: its leg is cancelled with it and the server takes
+    -- the snapshot of the truck at the close
+    update public.loads set status = 'cancelled' where id = v_load;
+  end if;
+end
+$$;
+
 commit;

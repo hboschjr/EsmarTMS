@@ -2,9 +2,14 @@
 # ---------------------------------------------------------------------------
 # scripts/test-seed.sh - the IDEMPOTENCY of the seed of the browser tests
 #
-# WHAT IT DOES - TWO SCENARIOS
+# WHAT IT DOES - THREE PHASES ON A SCRATCH DATABASE
 #
-#   SCENARIO 1 - a fresh database
+#   The seed carries MANY data scenarios - the loads of the closing of UI-1,
+#   the loads of UI-2A, the load of the money of UI-2B, the over-cover ML and
+#   the closed LC of UI-3 and the closed LEG of UI-4 - and the script proves
+#   the IDEMPOTENCY of EVERY one of them in the three phases below.
+#
+#   PHASE 1 - a fresh database
 #     1. drops and creates the database `tms_seed_test`
 #     2. applies the LOCAL ONLY supabase stubs (supabase/local/*.sql)
 #     3. applies every migration in supabase/migrations/*.sql in filename order
@@ -14,7 +19,7 @@
 #     6. marks ONE 'E2E deliver' load delivered, applies the seed a THIRD time
 #        and checks that there is again exactly ONE ACTIVE 'E2E deliver' load
 #
-#   SCENARIO 2 - a database that ALREADY holds the rows of the OLD seed
+#   PHASE 2 - a database that ALREADY holds the rows of the OLD seed
 #     7. drops and creates the database again, stubs and migrations again
 #     8. inserts the rows that the OLD (non idempotent) seed had left on the
 #        build database: TWO 'E2E Test Transporter' rows with the SAME name and
@@ -27,7 +32,7 @@
 #    10. applies web/e2e/seed.sql a SECOND time and checks that NOTHING
 #        doubled
 #
-#   SCENARIO 3 - the fixtures that AGE
+#   PHASE 3 - the fixtures that AGE
 #    11. drops and creates the database again, stubs and migrations again
 #    12. applies web/e2e/seed.sql and then AGES the fixtures of the two GIT
 #        scenarios the way the server leaves them when the days pass
@@ -35,7 +40,7 @@
 #        the scenarios hold relative to TODAY, that the refusals of the GIT
 #        are the ones that the scenarios promise and that no row went away
 #
-# WHY THE SECOND SCENARIO
+# WHY THE SECOND PHASE
 #   The seed of the browser tests runs on the build database, and that
 #   database already holds the rows of the OLD seed: the old seed was not
 #   idempotent and it left SEVERAL 'E2E Test Transporter' rows behind, each
@@ -81,7 +86,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=52
+planned=63
 passed=0
 failed=0
 number=0
@@ -214,7 +219,7 @@ apply_seed() {
 SCENARIO_NOTES_SQL="'E2E deliver', 'E2E cancel', 'E2E git-block', 'E2E leg-deliver', 'E2E leg-cancel', 'E2E detail-deliver', 'E2E detail-cancel', 'E2E mgmt-deliver'"
 
 # ===========================================================================
-# SCENARIO 1 - a fresh database
+# PHASE 1 - a fresh database
 # ===========================================================================
 
 build_database
@@ -295,6 +300,34 @@ check_number "the leg of 'E2E ui3 closed' is cancelled and carries the snapshot 
 check_number "the load 'E2E ui3 closed' carries the fields of BE-1" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed' and customer_reference is not null and customer_request_details is not null and commercial_requirements is not null and depot is not null and controller is not null")"
 
+# --- the fixtures of UI-4 ----------------------------------------------------
+#
+# THE SCENARIO OF THE CLOSED LEG
+#   A CANCELLED LC whose leg is cancelled with it, with the SNAPSHOT of the GIT
+#   of its truck, with the two ADDRESSES of the leg, with a DEDICATED truck and
+#   a DEDICATED driver of a DEDICATED transporter - the row that MANAGEMENT
+#   edits with a reason.
+echo
+echo "-- the checks of the fixtures of UI-4"
+
+check_number "there is exactly one cancelled load 'E2E ui4 closed-leg'" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg' and status = 'cancelled'")"
+
+check_number "the leg of 'E2E ui4 closed-leg' is cancelled and carries the snapshot of its truck" "1" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id where l.notes = 'E2E ui4 closed-leg' and g.status = 'cancelled' and g.git_snapshot_policy_number is not null and g.git_snapshot_cover_limit_zar is not null and g.git_snapshot_expiry is not null")"
+
+check_number "the leg of 'E2E ui4 closed-leg' carries the two addresses of BE-1" "1" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id where l.notes = 'E2E ui4 closed-leg' and g.loading_address is not null and g.offloading_address is not null")"
+
+check_number "the leg of 'E2E ui4 closed-leg' is on the dedicated truck 'E2E-UI4-01' of the dedicated transporter" "1" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id join public.transporter_vehicles v on v.id = g.vehicle_id join public.transporters t on t.id = v.transporter_id where l.notes = 'E2E ui4 closed-leg' and v.registration = 'E2E-UI4-01' and t.sage_code = 'E2E-TR-003' and g.transporter_id = t.id")"
+
+check_number "the leg of 'E2E ui4 closed-leg' has the dedicated driver of the dedicated transporter" "1" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id join public.transporter_drivers d on d.id = g.driver_id where l.notes = 'E2E ui4 closed-leg' and d.licence_number = 'E2E-LIC-002' and d.transporter_id = g.transporter_id")"
+
+check_number "the second apply did not double the load 'E2E ui4 closed-leg'" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg'")"
+
 # --- a delivered load and the third apply --------------------------------
 echo
 echo "-- marking one 'E2E deliver' load delivered"
@@ -317,11 +350,14 @@ check_number "there is again exactly one ACTIVE 'E2E ui3 over-cover' load" "1" \
 check_number "there is again exactly one 'E2E ui3 closed' load" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed'")"
 
+check_number "there is again exactly one 'E2E ui4 closed-leg' load" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg'")"
+
 check_number "the seed did not take the grant of the first leg of 'E2E ui3 over-cover' away" "1" \
   "$(count_of "select count(*) from public.git_overrides o join public.legs g on g.id = o.leg_id join public.loads l on l.id = g.load_id where l.notes = 'E2E ui3 over-cover' and g.seq = 1")"
 
 # ===========================================================================
-# SCENARIO 2 - a database that ALREADY holds the rows of the OLD seed
+# PHASE 2 - a database that ALREADY holds the rows of the OLD seed
 #
 # The build database holds what the OLD (non idempotent) seed left behind:
 # SEVERAL 'E2E Test Transporter' rows with the SAME name and the SAME
@@ -413,6 +449,12 @@ check_number "every 'E2E Test Transporter' has its own E2E-GOOD-01 and E2E-LOW-0
 check_number "the seed did not make a second customer 'E2E Test Customer'" "1" \
   "$(count_of "select count(*) from public.customers where name = 'E2E Test Customer'")"
 
+check_number "there is exactly one cancelled load 'E2E ui4 closed-leg' on the database of the old seed" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg' and status = 'cancelled'")"
+
+check_number "the leg of 'E2E ui4 closed-leg' has the two addresses on the database of the old seed" "1" \
+  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id where l.notes = 'E2E ui4 closed-leg' and g.loading_address is not null and g.offloading_address is not null")"
+
 # --- the seed, a second time ---------------------------------------------
 echo
 echo "-- applying web/e2e/seed.sql (the second time on the database of the old seed - the seed must top up)"
@@ -434,8 +476,11 @@ check_number "the second apply did not double the trucks" "4" \
 check_number "the second apply did not double the customer" "1" \
   "$(count_of "select count(*) from public.customers where name = 'E2E Test Customer'")"
 
+check_number "the second apply did not double the load 'E2E ui4 closed-leg'" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg'")"
+
 # ===========================================================================
-# SCENARIO 3 - the fixtures that AGE
+# PHASE 3 - the fixtures that AGE
 #
 # THE PROBLEM
 #   The seed created the truck E2E-SOON-01 ONCE, with the expiry
@@ -608,6 +653,9 @@ check_number "the seed did not take a truck away" "1" \
 
 check_number "the seed did not take a milestone away" "1" \
   "$(count_of "select case when (select count(*) from public.leg_milestones) >= $milestones_before then 1 else 0 end")"
+
+check_number "the load 'E2E ui4 closed-leg' is still there after the days have passed" "1" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg' and status = 'cancelled'")"
 
 # THE REFUSALS OF THE SCENARIOS: the promise of the browser tests
 #   web/e2e/ui2a.spec.ts waits for these two messages, unchanged

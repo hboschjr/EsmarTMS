@@ -470,10 +470,16 @@ test.describe('PR13 - the money of a leg', () => {
 
     await form.locator('input[name="transporter_cost"]').fill('16000.00');
 
-    // THE EDIT OF THE SAME ROW AGAIN - the form is open, so the button of the
-    // row is not there any more and the reader types the value again.
-    await moneySection(page, 1).getByRole('button', { name: /^edit$/i }).click({ force: true }).catch(
-      () => undefined,
+    // THE EDIT OF THE SAME ROW AGAIN - a REAL click on the button of the
+    // row that is still on the screen: the button of the row is not the
+    // button of the form, and the click of the reader reaches the guard of
+    // the application, which keeps the work of the reader.
+    await moneySection(page, 1).getByRole('button', { name: /^edit$/i }).click();
+
+    // THE FORM IS STILL THE FORM OF THE ROW - and it still holds the value.
+    await expect(moneyForm(page, 1, 'edit')).toHaveCount(1);
+    await expect(moneyForm(page, 1, 'edit').locator('input[name="transporter_cost"]')).toHaveValue(
+      '16000.00',
     );
 
     await moneyForm(page, 1, 'edit').getByRole('button', { name: /^save$/i }).click();

@@ -1244,8 +1244,14 @@ test.describe('the refusal of the database', () => {
     // THE REFUSAL OF THE DATABASE - 403 and the code of the permission of
     // PostgreSQL (42501).
     expect(answer.status).toBe(403);
-    expect(answer.body).toContain('42501');
-    expect(answer.body).toContain('git_overrides');
+
+    // THE WHOLE REFUSAL - the code and the words of the database, unchanged.
+    const refusal = JSON.parse(answer.body) as { code?: string; message?: string };
+
+    expect(refusal.code).toBe('42501');
+    expect(refusal.message).toBe(
+      'new row violates row-level security policy for table "git_overrides"',
+    );
 
     // AND NO GRANT WAS MADE.
     expect(state.overrides).toHaveLength(grantsBefore);

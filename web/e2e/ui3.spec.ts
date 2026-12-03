@@ -37,6 +37,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //     MANAGEMENT grants BOTH legs - the grant of ONE leg carries nothing.
 //   * 'E2E ui3 closed' - a CANCELLED LC whose leg is cancelled with it and
 //     carries the snapshot of the GIT of its truck.
+//   * 'E2E ui4 closed-leg' - a CANCELLED LC whose leg is cancelled with it,
+//     carries the snapshot of the GIT of its truck, carries the two ADDRESSES
+//     of the leg and a DEDICATED truck and a DEDICATED driver of a DEDICATED
+//     transporter - the row that MANAGEMENT edits with a reason.
 //
 // THE TESTS ARE REPEATABLE
 //   They never delete anything: the grant of a leg is a new row every time and
@@ -60,6 +64,7 @@ type Role = (typeof ROLES)[number];
 const NOTES = {
   overCover: 'E2E ui3 over-cover',
   closed: 'E2E ui3 closed',
+  closedLeg: 'E2E ui4 closed-leg',
 } as const;
 
 /**
@@ -71,6 +76,7 @@ const NOTES = {
 const STATUS = {
   overCover: 'active',
   closed: 'cancelled',
+  closedLeg: 'cancelled',
 } as const;
 
 /** The refusal of the GIT that the database really produces. */
@@ -503,5 +509,235 @@ test.describe('the edit of a closed row - UI-3', () => {
     expect(newData.controller).toBe(controller);
     expect(oldData.controller).not.toBe(controller);
     expect(String(oldData.controller ?? '')).not.toBe('');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE EDIT OF A CLOSED LEG - UI-4
+//
+//   The scenario 'E2E ui4 closed-leg' is a CANCELLED LC whose leg is
+//   cancelled with it: MANAGEMENT edits the leg with a reason - the two
+//   addresses of the leg - and the change stays.
+//
+// THE TESTS ARE REPEATABLE
+//   They never delete anything: the edit of a closed leg is a new audit row
+//   every time and the addresses carry the moment of the run.
+//
+// THE ID OF THE LEG
+//   The id of a leg is NOT in the address of the page - the address carries
+//   the id of the LOAD.  The audit row of the edit of a closed leg carries the
+//   id of the LEG in `record_id`, and the id of the leg is read from the table
+//   of the legs with the session of the reader - exactly like the audit trail
+//   is read: the token never leaves the browser.
+// ---------------------------------------------------------------------------
+
+test.describe('the edit of a closed LEG - UI-4', () => {
+  test('management edits a closed LEG with a reason and the change persists', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.closedLeg, STATUS.closedLeg);
+
+    // THE LEG - the block of the leg and the button that edits it with a
+    // reason.
+    const leg = page.locator('section.leg-block').first();
+
+    await leg.getByRole('button', { name: /^edit with reason$/i }).click();
+
+    const form = page.locator('form[data-form="leg-locked-edit"]');
+
+    await expect(form).toBeVisible();
+
+    // THE ADDRESSES CARRY THE MOMENT OF THE RUN - a second run on the same
+    // data can never pass on the row of the first one.
+    const loading = `E2E Test UI4 Loading Address ${Date.now()}`;
+    const offloading = `E2E Test UI4 Offloading Address ${Date.now()}`;
+    const reason = `E2E ui4 the customer confirmed the addresses of the second day ${Date.now()}`;
+
+    await form.locator('input[name="loading_address"]').fill(loading);
+    await form.locator('input[name="offloading_address"]').fill(offloading);
+    await form.locator('[name="edit_reason"]').fill(reason);
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form).toHaveCount(0);
+
+    // THE PAGE IS READ AGAIN - the interface never believes its own state.
+    await page.reload();
+
+    await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+
+    // THE TWO ADDRESSES ARE THERE.
+    await expect(page.getByText(loading, { exact: true })).toBeVisible();
+    await expect(page.getByText(offloading, { exact: true })).toBeVisible();
+  });
+
+  test('the roles that only read do NOT see the button that edits a closed LEG', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithout('OPERATIONS');
+
+    await login(page, 'OPERATIONS');
+    await openLoad(page, NOTES.closedLeg, STATUS.closedLeg);
+
+    // THE BUTTON OF THE LEG IS NOT THERE - and the button of the load is not
+    // there either: only MANAGEMENT edits a closed row.
+    await expect(page.getByRole('button', { name: /^edit with reason$/i })).toHaveCount(0);
+  });
+
+  test('management reads its own audit row of the edit of the LEG in its own session', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithout('MANAGEMENT');
+    skipWithoutProject();
+
+    await login(page, 'MANAGEMENT');
+    await openLoad(page, NOTES.closedLeg, STATUS.closedLeg);
+
+    // THE ID OF THE LOAD - it is in the address of the detail page.
+    const loadId = loadIdOfThePage(page);
+
+    expect(loadId).not.toBe('');
+
+    const leg = page.locator('section.leg-block').first();
+
+    await leg.getByRole('button', { name: /^edit with reason$/i }).click();
+
+    const form = page.locator('form[data-form="leg-locked-edit"]');
+
+    await expect(form).toBeVisible();
+
+    const loading = `E2E Test UI4 Loading Address ${Date.now()}`;
+    const offloading = `E2E Test UI4 Offloading Address ${Date.now()}`;
+    const reason = `E2E ui4 the customer confirmed the addresses of the second day ${Date.now()}`;
+
+    await form.locator('input[name="loading_address"]').fill(loading);
+    await form.locator('input[name="offloading_address"]').fill(offloading);
+    await form.locator('[name="edit_reason"]').fill(reason);
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form).toHaveCount(0);
+
+    // THE SESSION OF MANAGEMENT READS THE ID OF THE LEG AND THEN THE AUDIT
+    // TRAIL - the RLS of the database lets MANAGEMENT read the legs of a load
+    // and the audit trail and nobody else.  The query runs in the browser with
+    // the session of the user: the token never leaves it.
+    //
+    // THE QUERY IS PRECISE
+    //   The edit of a closed row writes TWO rows of the audit trail in the
+    //   same transaction: the row of the edit itself ('delivered_edit') and
+    //   the generic row of the update ('UPDATE') - both of them carry the same
+    //   record and the same role.  The query names the action of the edit and
+    //   the record of the LEG that was edited, and it takes the newest of those
+    //   rows only.
+    const rows = await page.evaluate(
+      async ({ url, anonKey, loadId: recordOfTheLoad }) => {
+        const key = Object.keys(window.localStorage).find(
+          (name) => name.startsWith('sb-') && name.endsWith('-auth-token'),
+        );
+
+        if (!key) return { error: 'there is no session in the browser' };
+
+        const stored = window.localStorage.getItem(key);
+
+        if (!stored) return { error: 'there is no session in the browser' };
+
+        const session = JSON.parse(stored) as { access_token?: string; user?: { id?: string } };
+        const token = session.access_token;
+
+        if (!token) return { error: 'there is no token in the session' };
+
+        const headers = { apikey: anonKey, Authorization: `Bearer ${token}` };
+
+        // THE ID OF THE LEG - it is not in the address of the page.
+        const legs = new URLSearchParams({
+          select: 'id',
+          load_id: `eq.${recordOfTheLoad}`,
+          order: 'seq.asc',
+          limit: '1',
+        });
+
+        const answer = await fetch(`${url}/rest/v1/legs?${legs.toString()}`, { headers });
+
+        if (!answer.ok) return { error: `the legs answered ${answer.status}` };
+
+        const found = (await answer.json()) as { id?: string }[];
+        const legId = found[0]?.id ?? '';
+
+        if (legId === '') return { error: 'the load has no leg' };
+
+        const query = new URLSearchParams({
+          select: 'action,actor_role,record_id,new_data,actor,old_data',
+          action: 'eq.delivered_edit',
+          record_id: `eq.${legId}`,
+          order: 'id.desc',
+          limit: '1',
+        });
+
+        const response = await fetch(`${url}/rest/v1/audit_log?${query.toString()}`, { headers });
+
+        if (!response.ok) return { error: `the audit trail answered ${response.status}` };
+
+        return { rows: (await response.json()) as unknown[], userId: session.user?.id ?? '', legId };
+      },
+      {
+        url: process.env.E2E_SUPABASE_URL as string,
+        anonKey: process.env.E2E_SUPABASE_ANON_KEY as string,
+        loadId,
+      },
+    );
+
+    expect(rows).not.toHaveProperty('error');
+
+    // THE ROW OF THE EDIT - the action, the role and the reason
+    const found = (
+      rows as {
+        rows: {
+          action: string;
+          actor_role: string;
+          record_id: string;
+          new_data: unknown;
+          actor: string;
+          old_data: unknown;
+        }[];
+        userId: string;
+        legId: string;
+      }
+    ).rows;
+
+    // THE USER OF THIS SESSION - the id of the user that is signed in now.
+    const userId = (rows as { userId: string }).userId;
+    const legId = (rows as { legId: string }).legId;
+
+    expect(userId).not.toBe('');
+    expect(legId).not.toBe('');
+
+    expect(found.length).toBeGreaterThan(0);
+    expect(found[0].action).toBe('delivered_edit');
+    expect(found[0].actor_role).toBe('management');
+    expect(JSON.stringify(found[0].new_data)).toContain(reason);
+
+    // THE RECORD OF THE ROW - the audit trail names the LEG that was edited.
+    expect(found[0].record_id).toBe(legId);
+
+    // THE MAKER OF THE EDIT - the audit trail names the user that made it, and
+    // that user is the one that is signed in here.
+    expect(found[0].actor).toBe(userId);
+
+    // THE OLD DATA AND THE NEW DATA - the row carries the addresses of the leg
+    // before the edit and the addresses of the leg after it.
+    const oldData = (found[0].old_data ?? {}) as Record<string, unknown>;
+    const newData = (found[0].new_data ?? {}) as Record<string, unknown>;
+
+    expect(newData.loading_address).toBe(loading);
+    expect(newData.offloading_address).toBe(offloading);
+    expect(oldData.loading_address).not.toBe(loading);
+    expect(oldData.offloading_address).not.toBe(offloading);
+    expect(String(oldData.loading_address ?? '')).not.toBe('');
+    expect(String(oldData.offloading_address ?? '')).not.toBe('');
   });
 });

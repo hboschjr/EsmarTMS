@@ -93,6 +93,7 @@ import {
   renderLoadDetail,
   LOCKED_LEG_FIELDS,
   LOCKED_LOAD_FIELDS,
+  LOCKED_LOAD_MOMENTS,
   type ActionMessage,
   type LoadDetailContext,
   type FinancialFormValues,
@@ -145,6 +146,47 @@ let authUserId: string | null = null;
  * the pop-up was opened is not the session of the browser any more.
  */
 let authGeneration = 0;
+
+/**
+ * The number of the changes of the PAGE that the app has seen.
+ *
+ * THE PAGE AND THE SESSION ARE TWO THINGS
+ *   The page is the route of the browser and the reader is the session: a
+ *   reader that walks away and comes back to the VERY SAME load is on the SAME
+ *   load with ANOTHER page, and the answer that comes late belongs to the page
+ *   that asked for it and to NOTHING else.
+ */
+let pageGeneration = 0;
+
+/**
+ * The screen that a question of the reader was asked for - the numbers of the
+ * changes of the session and of the page when the question was asked.
+ */
+interface ScreenStamp {
+  /** The number of the changes of the session. */
+  readonly auth: number;
+  /** The number of the changes of the page. */
+  readonly page: number;
+}
+
+/**
+ * Takes the stamp of the screen that the reader is on.
+ *
+ * @returns the stamp
+ */
+function takeScreenStamp(): ScreenStamp {
+  return { auth: authGeneration, page: pageGeneration };
+}
+
+/**
+ * Whether the screen of the reader is another one now.
+ *
+ * @param stamp the stamp of the screen that was asked for
+ * @returns true when the session or the page has moved on
+ */
+function screenMoved(stamp: ScreenStamp): boolean {
+  return authGeneration !== stamp.auth || pageGeneration !== stamp.page;
+}
 
 /** The row of app_users of the caller - null when there is none. */
 let profile: Profile | null = null;
@@ -201,6 +243,17 @@ let editingClosedLoad = false;
 let editingClosedLeg: string | null = null;
 
 /**
+ * THE REFUSAL OF THE EDIT OF A CLOSED ROW THAT IS HELD
+ *
+ * THE GRANT CARRIES THE REFUSAL THAT BROUGHT THE READER HERE
+ *   The edit of a closed load was refused by the GIT and the reader opened the
+ *   grant against that refusal: the refusal is HELD while the grant is open, so
+ *   that the grant may show it and so that it comes back to the edit when the
+ *   grant is cancelled or saved.
+ */
+let heldRefusal: ActionMessage | null = null;
+
+/**
  * The values that were typed in the form of a grant.
  *
  * A refusal may NEVER throw the work of the reader away (Dennis S9): the
@@ -237,6 +290,14 @@ interface LockedLoadDraft {
   values: LockedLoadValues | null;
   /** The fields of the business that the reader TYPED in. */
   touched: Set<string>;
+  /**
+   * THE MOMENTS THAT THE READER TYPED AS A DATE THAT IS NOT A DATE
+   *   The control of a moment is a control of the browser: a text that is not a
+   *   moment is the "bad input" of the control and its value becomes ''.  The
+   *   flag comes with the typing of the reader and it is kept here, because a
+   *   painted control has no bad input any more.
+   */
+  badInput: Set<string>;
 }
 
 /** The draft of the form of the edit of a closed load. */
@@ -280,6 +341,9 @@ function clearUi3Forms(): void {
   lockedLoadDraft = null;
   editingClosedLeg = null;
   lockedLegDraft = null;
+
+  // THE REFUSAL THAT WAS HELD - it is the refusal of a reader that is gone.
+  heldRefusal = null;
 
   // THE TRUCKS OF THE FORMS - they are the trucks of the legs of the load
   // that was on the screen, and they die with the forms that show them: the
@@ -553,6 +617,18 @@ function resetCode(): string | null {
 let resetLink: ResetLinkState = 'none';
 
 /**
+ * Whether the page is being painted at this moment.
+ *
+ * THE BROWSER COMMITS A CONTROL THAT GOES AWAY
+ *   A control of a moment that the reader typed a partial date in is committed
+ *   by the browser when the page is replaced: the browser writes a whole moment
+ *   back into the control and the control says that it has NO bad input any
+ *   more.  That commit is NOT the typing of the reader, and it may never throw
+ *   the flag of the bad input away.
+ */
+let painting = false;
+
+/**
  * Puts a page on the screen.
  *
  * A page that is ALREADY on the screen is not put on the screen again: the
@@ -581,8 +657,16 @@ function paint(node: HTMLElement): boolean {
   // row any more (KM1).
   if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return false;
 
-  clear(app);
-  app.appendChild(node);
+  // THE PAGE IS REPLACED - the browser commits the controls that go away, and
+  // that commit is NOT the typing of the reader.
+  painting = true;
+
+  try {
+    clear(app);
+    app.appendChild(node);
+  } finally {
+    painting = false;
+  }
 
   return true;
 }
@@ -915,6 +999,17 @@ function handleCancelCreate(): void {
  * database, and a text that is not a decimal is not a value.
  */
 const LOAD_VALUE_REFUSAL = 'Load value: digits and one point only, e.g. 400000.00';
+
+/**
+ * The refusal of a moment of the load that is not a moment.
+ *
+ * THE CONTROL OF THE BROWSER SAYS IT
+ *   A text that is not a day and a time is the "bad input" of the control of the
+ *   browser and its value is ''.  The reader may write the whole moment again
+ *   or clear the field on purpose - and a clear that the reader asked for is a
+ *   NULL that the contract of the load allows.
+ */
+const DATE_REFUSAL = 'Enter the date and time in full, or clear the field.';
 
 /**
  * Creates a draft load.
@@ -2068,6 +2163,11 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
  *   session that asked for it, and to NOTHING else: the form of a grant may
  *   never walk to another load.
  *
+ * THE PAGE AND THE SESSION ARE TWO THINGS
+ *   The reader that walks away and comes back to the VERY SAME load is on the
+ *   SAME load with ANOTHER page: the answer that comes late belongs to the
+ *   page that asked for it and to NOTHING else.
+ *
  * THE CASE OF THE LETTERS
  *   The column uuid of Postgres does not care about the case of its letters and
  *   the route keeps the letters of the link as they are: the id of the route
@@ -2075,12 +2175,13 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
  *   link.
  *
  * @param loadId the id of the load that opened the grant
- * @param generation the number of the changes of the session at that moment
+ * @param stamp  the screen that the grant was asked for
  * @returns true when the reader is still on that load and in that session
  */
-function grantBelongsToThePage(loadId: string, generation: number): boolean {
-  // THE SESSION - the reader of the grant is another one now.
-  if (authGeneration !== generation) return false;
+function grantBelongsToThePage(loadId: string, stamp: ScreenStamp): boolean {
+  // THE SESSION AND THE PAGE - the reader of the grant is another one now, or
+  // the reader walked away and came back to the VERY SAME load.
+  if (screenMoved(stamp)) return false;
 
   // THE LOAD - the page of the grant is another one now.
   const route = routeFromPath(window.location.pathname);
@@ -2111,13 +2212,20 @@ function grantBelongsToThePage(loadId: string, generation: number): boolean {
 async function handleGrantOpen(): Promise<void> {
   if (writing) return;
 
+  // THE REFUSAL OF THE LOCKED EDIT IS HELD - the grant is opened against the
+  // refusal of the GIT, and the grant carries it while it is open: the refusal
+  // comes back to the edit when the grant is cancelled or saved.
+  if (actionMessage !== null && actionMessage.scope === 'load-locked-edit') {
+    heldRefusal = actionMessage;
+  }
+
   actionMessage = null;
 
   // THE LOAD AND THE SESSION OF THIS GRANT - they are remembered BEFORE the
   // read of the trucks, because the read takes time and the page may be
   // another one when the answer comes.
   const loadId = loadOfTheScreen?.id ?? '';
-  const generation = authGeneration;
+  const stamp = takeScreenStamp();
 
   try {
     await readVehiclesOfTheLegs(legsOfTheScreen);
@@ -2126,7 +2234,7 @@ async function handleGrantOpen(): Promise<void> {
 
     // THE READER IS GONE - the page and the session of the grant are not the
     // ones of the reader any more: NOTHING is painted.
-    if (!grantBelongsToThePage(loadId, generation)) return;
+    if (!grantBelongsToThePage(loadId, stamp)) return;
 
     granting = true;
 
@@ -2136,7 +2244,7 @@ async function handleGrantOpen(): Promise<void> {
 
     // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
     // that is gone is not the refusal of the reader that is here.
-    if (!grantBelongsToThePage(loadId, generation)) return;
+    if (!grantBelongsToThePage(loadId, stamp)) return;
 
     actionMessage = { scope: 'git-override', text: wordsOf(error) };
 
@@ -2156,7 +2264,11 @@ function handleCancelGrant(): void {
 
   granting = false;
   overrideDraft = null;
-  actionMessage = null;
+
+  // THE REFUSAL THAT WAS HELD COMES BACK - it belongs to the edit of the
+  // closed row and not to the grant.
+  actionMessage = heldRefusal;
+  heldRefusal = null;
 
   void render();
 }
@@ -2186,6 +2298,10 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
   writing = true;
   button.disabled = true;
   actionMessage = null;
+
+  // THE SCREEN OF THIS SAVE - it is remembered BEFORE the write, because the
+  // write takes time and the reader may leave the page in the meantime.
+  const stamp = takeScreenStamp();
 
   try {
     // THE DRAFT OF THE FORM - it is kept until the grant is saved or the
@@ -2268,6 +2384,15 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // page or in another session.  The write that was sent is neither cancelled
+    // nor retried, and the page that is on the screen is read again.
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
     if (!result.ok) {
       // The refusal of the server, unchanged, and every input of the form.
       actionMessage = { scope: 'git-override', text: result.message ?? NO_CHANGE };
@@ -2282,11 +2407,36 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
     granting = false;
     overrideDraft = null;
 
+    // THE REFUSAL THAT WAS HELD COMES BACK - it belongs to the edit of the
+    // closed row and not to the grant.
+    actionMessage = heldRefusal;
+    heldRefusal = null;
+
     await render();
   } finally {
     writing = false;
     button.disabled = false;
   }
+}
+
+/**
+ * The typing of the reader in the form of a grant.
+ *
+ * THE DRAFT FOLLOWS THE TYPING
+ *   The values that were typed are the defaults of the form the next time it
+ *   is painted, so that a paint of the same screen may never throw the work of
+ *   the reader away - and the leg that is chosen fills the truck, the value and
+ *   the day of the draft too.
+ *
+ * @param values the values of the form
+ */
+function handleOverrideTyped(values: OverrideValues): void {
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
+  // whole day back into the control that went away.  That is NOT the typing of
+  // the reader and it may never throw the work of the reader away.
+  if (painting) return;
+
+  overrideDraft = { loadId: loadOfTheScreen?.id ?? '', values };
 }
 
 /**
@@ -2318,6 +2468,7 @@ function handleEditClosedLoad(): void {
     loadId: load?.id ?? '',
     values: null,
     touched: new Set<string>(),
+    badInput: new Set<string>(),
   };
 
   editingClosedLoad = true;
@@ -2350,15 +2501,37 @@ function handleCancelClosedLoad(): void {
  *   is painted, and the fields that were typed in are the fields that go out
  *   with the write.
  *
- * @param field  the field that the reader typed in
- * @param values the values of the form
+ * THE FLAG OF THE BAD INPUT OF A MOMENT
+ *   The control of a moment is a control of the browser: a text that is not a
+ *   moment is the "bad input" of the control and its value becomes ''.  The
+ *   flag is set by the typing of the moment and it is cleared by a moment that
+ *   is a moment - the typing of ANOTHER field never clears it: the moment of
+ *   the reader is still partial.
+ *
+ * @param field         the field that the reader typed in
+ * @param values        the values of the form
+ * @param momentBadInput whether the control of the moment carries no moment
  */
-function handleLockedLoadTyped(field: string, values: LockedLoadValues): void {
+function handleLockedLoadTyped(
+  field: string,
+  values: LockedLoadValues,
+  momentBadInput = false,
+): void {
   if (!lockedLoadDraft) return;
+
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
+  // whole moment back into the control that went away.  That is NOT the typing
+  // of the reader and it may never throw the work of the reader away.
+  if (painting) return;
 
   lockedLoadDraft.values = values;
 
   if (LOCKED_LOAD_FIELDS.includes(field)) lockedLoadDraft.touched.add(field);
+
+  if (LOCKED_LOAD_MOMENTS.includes(field)) {
+    if (momentBadInput) lockedLoadDraft.badInput.add(field);
+    else lockedLoadDraft.badInput.delete(field);
+  }
 }
 
 /**
@@ -2388,6 +2561,10 @@ async function handleSaveClosedLoad(
   button.disabled = true;
   actionMessage = null;
 
+  // THE SCREEN OF THIS SAVE - it is remembered BEFORE the write, because the
+  // write takes time and the reader may leave the page in the meantime.
+  const stamp = takeScreenStamp();
+
   try {
     const load = loadOfTheScreen;
 
@@ -2400,8 +2577,14 @@ async function handleSaveClosedLoad(
     }
 
     // THE DRAFT OF THE FORM - it is kept until the edit is saved or the
-    // reader cancels it.
-    lockedLoadDraft = { loadId: load.id, values, touched: new Set(touched) };
+    // reader cancels it.  The flag of the moments that are not moments comes
+    // with it: a painted control has no bad input any more.
+    lockedLoadDraft = {
+      loadId: load.id,
+      values,
+      touched: new Set(touched),
+      badInput: new Set(lockedLoadDraft?.badInput ?? []),
+    };
 
     // NO CHANGE - NO WRITE
     //   The check comes BEFORE the reason: a save that changed nothing has no
@@ -2410,6 +2593,23 @@ async function handleSaveClosedLoad(
       actionMessage = { scope: 'load-locked-edit', text: NO_CHANGE };
 
       await render();
+
+      return;
+    }
+
+    // THE MOMENT THAT IS NOT A MOMENT
+    //   The control of the browser says that the moment that was typed is not a
+    //   moment: its value is '' and a '' that the reader did not clear on
+    //   purpose is a NULL that was never asked for.  NOTHING is written and the
+    //   reader is told why.
+    //
+    //   THE READER IS TOLD AT ONCE - nothing was written, so the page that is on
+    //   the screen knows its own data already: the reader reads the refusal
+    //   without waiting for a read of the server.
+    if ([...lockedLoadDraft.badInput].some((field) => touched.has(field))) {
+      actionMessage = { scope: 'load-locked-edit', text: DATE_REFUSAL };
+
+      paintTheLoadOnTheScreen();
 
       return;
     }
@@ -2477,6 +2677,15 @@ async function handleSaveClosedLoad(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // page or in another session.  The write that was sent is neither cancelled
+    // nor retried, and the page that is on the screen is read again.
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
     if (!result.ok) {
       // The refusal of the server, unchanged, and the form keeps every value
       // that was typed.
@@ -2507,6 +2716,11 @@ async function handleSaveClosedLoad(
  *   The form of the leg is already open and the work of the reader is his:
  *   the draft and the fields that were touched stay as they are.
  *
+ * THE ANSWER THAT COMES LATE PAINTS NOTHING
+ *   The trucks of the leg are read before the form is painted, and the read
+ *   takes time: the reader may leave the load in the meantime.  The answer that
+ *   comes late belongs to the page that asked for it and to NOTHING else.
+ *
  * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
  *   A write that is on its way has to land in the form that was sent.
  *
@@ -2521,12 +2735,21 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 
   actionMessage = null;
 
+  // THE SCREEN OF THIS FORM - it is remembered BEFORE the read of the trucks,
+  // because the read takes time and the page may be another one when the
+  // answer comes.
+  const stamp = takeScreenStamp();
+
   try {
     const leg = legsOfTheScreen.find((candidate) => candidate.id === legId);
 
     if (leg) await readVehiclesOfTheLegs([leg]);
 
     if (session === null) return;
+
+    // THE READER IS GONE - the page and the session are not the ones of the
+    // reader any more: NOTHING is painted.
+    if (screenMoved(stamp)) return;
 
     lockedLegDraft = {
       loadId: loadOfTheScreen?.id ?? '',
@@ -2540,6 +2763,10 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
+    // that is gone is not the refusal of the reader that is here.
+    if (screenMoved(stamp)) return;
 
     actionMessage = { scope: `leg-locked-edit:${legId}`, text: wordsOf(error) };
 
@@ -2574,6 +2801,11 @@ function handleCancelClosedLeg(): void {
 function handleLockedLegTyped(legId: string, field: string, values: LockedLegValues): void {
   if (!lockedLegDraft || lockedLegDraft.legId !== legId) return;
 
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
+  // whole day back into the control that went away.  That is NOT the typing of
+  // the reader and it may never throw the work of the reader away.
+  if (painting) return;
+
   lockedLegDraft.values = values;
 
   if (LOCKED_LEG_FIELDS.includes(field)) lockedLegDraft.touched.add(field);
@@ -2599,6 +2831,10 @@ async function handleSaveClosedLeg(
   writing = true;
   button.disabled = true;
   actionMessage = null;
+
+  // THE SCREEN OF THIS SAVE - it is remembered BEFORE the write, because the
+  // write takes time and the reader may leave the page in the meantime.
+  const stamp = takeScreenStamp();
 
   const scope = `leg-locked-edit:${legId}`;
 
@@ -2654,6 +2890,15 @@ async function handleSaveClosedLeg(
     const result = await updateLeg(legId, payload);
 
     if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // page or in another session.  The write that was sent is neither cancelled
+    // nor retried, and the page that is on the screen is read again.
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
 
     if (!result.ok) {
       // The refusal of the server, unchanged, and the form keeps every value
@@ -3012,6 +3257,7 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
     lockedLegDraft: lockedLegDraftOfThisLoad,
     lockedLegTouched: lockedLegDraftOfThisLoad?.touched ?? new Set<string>(),
     message: actionMessage,
+    heldRefusal,
     errors,
     onClose: handleClose,
     onBack: () => navigate('/loads'),
@@ -3070,6 +3316,7 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
     onSaveOverride: (values, button) => {
       void handleSaveOverride(values, button);
     },
+    onOverrideTyped: handleOverrideTyped,
     onEditClosedLoad: handleEditClosedLoad,
     onCancelClosedLoad: handleCancelClosedLoad,
     onSaveClosedLoad: (values, touched, button) => {
@@ -3308,6 +3555,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   if (event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' || nextUserId !== authUserId) {
     authGeneration += 1;
 
+    // THE PAGE OF THE NEW READER IS ANOTHER PAGE - the numbers of the session
+    // and of the page move on together, and the answer that comes late paints
+    // NOTHING for the reader that is here.
+    pageGeneration += 1;
+
     // The pop-ups of the closing die with the session: their YES may not
     // write under the next session and they may not block the sign in.
     closeOpenConfirms();
@@ -3409,6 +3661,10 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 });
 
 onRouteChange(() => {
+  // THE PAGE IS ANOTHER PAGE - the number of the changes of the page moves on,
+  // and the answer that comes late belongs to the page that asked for it.
+  pageGeneration += 1;
+
   // THE FORMS OF UI-2A BELONG TO THE PAGE - a page that is left has no form
   // any more, and nothing is written by leaving it.
   //

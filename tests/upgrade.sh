@@ -110,9 +110,11 @@ SCRATCH_DB_CLEAN="${SCRATCH_DB_CLEAN:-tms_upgrade_c1}"
 
 # the FOURTH database of this script - the EXPECTED ABORT (M-U3 to M-U8): the
 # state of the world BEFORE the migration of the clean-up, with a legacy
-# override that carries the amount of the case.  The database is built ONCE
-# and it is reused by the six cases: every case rolls the failed migration
-# back, so the database is the same before every case.
+# override that carries the amount of the case.  The database is built SIX
+# times - once by every one of the six cases - and it is NEVER reused: every
+# case runs in a subshell (the output of the case is captured), so the flag
+# that says that the database is there does not survive the case, and the next
+# case builds the database again from the beginning.
 SCRATCH_DB_ABORT="${SCRATCH_DB_ABORT:-tms_upgrade_abort}"
 
 # the FIFTH database of this script - the FRESH INSTALL (BE1-U4): the same

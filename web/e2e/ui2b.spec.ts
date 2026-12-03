@@ -41,6 +41,16 @@ const ZAR_AMOUNT = '1234.565';
 const USD_AMOUNT = '2345.675';
 
 /**
+ * The day of the rate - a constant of the test.
+ *
+ *   The seed writes the day of the rate of the morning, and the day of the
+ *   seed is the day of the seed and NOT a day of the test: the test writes
+ *   its own day and then proves that the day that was written is the day
+ *   that came back.
+ */
+const RATE_DATE = '2030-02-03';
+
+/**
  * The credentials of a role.
  *
  * @param role the role
@@ -135,17 +145,29 @@ async function openTheMoney(page: Page): Promise<void> {
 /**
  * Edits the amount of the row of money of the leg and saves it.
  *
- * @param page   the page of the browser
- * @param seq    the number of the leg
- * @param amount the amount that is typed - a CONSTANT of the test
+ * @param page     the page of the browser
+ * @param seq      the number of the leg
+ * @param amount   the amount that is typed - a CONSTANT of the test
+ * @param rateDate the day of the rate that is typed - a CONSTANT of the test
+ *                 or nothing when the row carries no rate
  */
-async function editAmount(page: Page, seq: number, amount: string): Promise<void> {
+async function editAmount(
+  page: Page,
+  seq: number,
+  amount: string,
+  rateDate?: string,
+): Promise<void> {
   await moneySection(page, seq).getByRole('button', { name: /^edit$/i }).click();
 
   const form = moneyEditForm(page, seq);
 
   await expect(form).toBeVisible();
   await form.locator('input[name="customer_rate_share"]').fill(amount);
+
+  if (rateDate !== undefined) {
+    await form.locator('input[name="rate_date"]').fill(rateDate);
+  }
+
   await form.getByRole('button', { name: /^save$/i }).click();
 
   await expect(form).toHaveCount(0);
@@ -164,8 +186,9 @@ test.describe('the money of a leg - the live round trip', () => {
     // THE ROW IN RAND - the amount is a constant of the test
     await editAmount(page, 1, ZAR_AMOUNT);
 
-    // THE ROW IN DOLLARS - the amount is a constant of the test
-    await editAmount(page, 2, USD_AMOUNT);
+    // THE ROW IN DOLLARS - the amount is a constant of the test and the day
+    // of the rate is a constant of the test
+    await editAmount(page, 2, USD_AMOUNT, RATE_DATE);
 
     // THE PAGE IS RELOADED - what is shown is what the DATABASE stored
     await page.reload();
@@ -183,7 +206,10 @@ test.describe('the money of a leg - the live round trip', () => {
     await expect(moneySection(page, 2).locator('dl.facts')).toContainText(
       'E2E seed: the rate of the morning',
     );
-    await expect(moneySection(page, 2).locator('dl.facts')).toContainText(/\d{4}-\d{2}-\d{2}/);
+
+    // THE DAY OF THE RATE IS THE DAY THAT THE TEST WROTE - and not any day
+    // of any month of any year.
+    await expect(moneySection(page, 2).locator('dl.facts')).toContainText(RATE_DATE);
   });
 
   test('the LOCK and the UNLOCK change the state of the row and the row is left as it started', async ({

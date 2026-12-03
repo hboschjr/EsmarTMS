@@ -281,6 +281,11 @@ function clearUi3Forms(): void {
   editingClosedLeg = null;
   lockedLegDraft = null;
 
+  // THE TRUCKS OF THE FORMS - they are the trucks of the legs of the load
+  // that was on the screen, and they die with the forms that show them: the
+  // trucks of the load A are never the trucks of the load B.
+  vehiclesOfTheForm.clear();
+
   // THE REFUSAL OF UI-3 - it is the refusal of the reader that is gone.
   if (actionMessage !== null && isUi3Scope(actionMessage.scope)) actionMessage = null;
 }
@@ -2054,11 +2059,40 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
 }
 
 /**
+ * Whether the form of a grant still belongs to the page that opened it.
+ *
+ * THE ANSWER THAT COMES LATE PAINTS NOTHING
+ *   The trucks of the legs are read before the form is painted, and the read
+ *   takes time: the reader may leave the load - or sign out - in the
+ *   meantime.  The answer that comes late belongs to the load and to the
+ *   session that asked for it, and to NOTHING else: the form of a grant may
+ *   never walk to another load.
+ *
+ * @param loadId the id of the load that opened the grant
+ * @param generation the number of the changes of the session at that moment
+ * @returns true when the reader is still on that load and in that session
+ */
+function grantBelongsToThePage(loadId: string, generation: number): boolean {
+  // THE SESSION - the reader of the grant is another one now.
+  if (authGeneration !== generation) return false;
+
+  // THE LOAD - the page of the grant is another one now.
+  const route = routeFromPath(window.location.pathname);
+
+  return route.name === 'load' && route.id === loadId;
+}
+
+/**
  * Opens the form of a grant.
  *
  * THE TRUCKS ARE READ FIRST
  *   The truck of the grant is the truck of the transporter of the leg: the
  *   list is read before the form is painted.
+ *
+ * THE ANSWER THAT COMES LATE PAINTS NOTHING
+ *   The read of the trucks takes time and the reader may leave the load in the
+ *   meantime: the form of the grant belongs to the load and to the session
+ *   that asked for it, and a late answer paints NOTHING on another load.
  *
  * WHILE A WRITE IS ON ITS WAY THE FORM IS INERT
  *   A write that is on its way has to land in the form that was sent: the form
@@ -2069,16 +2103,30 @@ async function handleGrantOpen(): Promise<void> {
 
   actionMessage = null;
 
+  // THE LOAD AND THE SESSION OF THIS GRANT - they are remembered BEFORE the
+  // read of the trucks, because the read takes time and the page may be
+  // another one when the answer comes.
+  const loadId = loadOfTheScreen?.id ?? '';
+  const generation = authGeneration;
+
   try {
     await readVehiclesOfTheLegs(legsOfTheScreen);
 
     if (session === null) return;
+
+    // THE READER IS GONE - the page and the session of the grant are not the
+    // ones of the reader any more: NOTHING is painted.
+    if (!grantBelongsToThePage(loadId, generation)) return;
 
     granting = true;
 
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
+    // that is gone is not the refusal of the reader that is here.
+    if (!grantBelongsToThePage(loadId, generation)) return;
 
     actionMessage = { scope: 'git-override', text: wordsOf(error) };
 

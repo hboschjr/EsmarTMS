@@ -77,18 +77,33 @@ import {
   updateContact,
   updateCustomer,
   updatePodItem,
+  fetchTransporter,
+  fetchTransporterList,
+  fetchTrucksOfTransporter,
+  fetchDriversOfTransporter,
+  fetchTrucksOfGitWindow,
+  insertTransporter,
+  updateTransporter,
+  insertTruck,
+  updateTruck,
+  insertDriver,
+  updateDriver,
 } from './api';
 import type {
   CustomerRow,
   ContactRow,
   DriverRow,
+  DriverDetailRow,
   FinancialRow,
+  GitTruckRow,
   LegRow,
   LoadRow,
   MilestoneRow,
   OverrideRow,
   PodItemRow,
+  TransporterDetailRow,
   TransporterRow,
+  TruckDetailRow,
   VehicleRow,
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
@@ -111,6 +126,7 @@ import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import {
   canClose,
+  canReadGitExpiryList,
   canReadOverrideHistory,
   canSeeFinancials,
   canWriteCustomers,
@@ -155,6 +171,32 @@ import {
   podEditScope,
   type OpenForm,
 } from './views/customer-detail';
+import {
+  renderGitExpiryList,
+  renderTransporterDetail,
+  renderTransporterList,
+  DRIVER_CREATE_SCOPE,
+  TRANSPORTER_CREATE_SCOPE,
+  TRANSPORTER_EDIT_SCOPE,
+  TRUCK_CREATE_SCOPE,
+  driverEditScope,
+  truckEditScope,
+  type OpenChildForm,
+  type Ui5Message,
+} from './views/transporters';
+import {
+  driverInsert,
+  driverUpdate,
+  gitExpiryWindow,
+  transporterInsert,
+  transporterUpdate,
+  truckInsert,
+  truckUpdate,
+  validateDriver,
+  validateTransporter,
+  validateTruck,
+} from './transporters';
+import type { DriverValues, TransporterValues, TruckValues } from './transporters';
 
 import './styles.css';
 
@@ -168,6 +210,17 @@ const app = root as HTMLElement;
 
 /** The session of the browser - null when nobody is signed in. */
 let session: Session | null = null;
+
+/**
+ * Whether the reader of the browser has just signed in.
+ *
+ * THE SIGN IN IS NOT ASKED AGAIN
+ *   The reader that has just signed in lands on the screen of his role and
+ *   the form of the sign in is not on the screen of the office.  The flag is
+ *   false at the start of the interface: a reader that opens /login with a
+ *   session of the browser sees the form of the sign in.
+ */
+let theReaderHasSignedIn = false;
 
 /**
  * The id of the user whose session the app is working with - null when
@@ -881,6 +934,10 @@ async function handleSignIn(email: string, password: string): Promise<void> {
   if (data.session) {
     authUserId = data.session.user.id;
   }
+
+  // THE READER HAS SIGNED IN - the landing of his role takes him and the form
+  // of the sign in is not asked again.
+  theReaderHasSignedIn = true;
 
   idleNotice = null;
 
@@ -3707,6 +3764,893 @@ async function handlePodSave(
   }
 }
 
+// ---------------------------------------------------------------------------
+// THE ADDRESS BOOK OF THE OFFICE - UI-5
+//
+// THERE IS NO DELETE
+//   The interface of UI-5 has no button that takes a row away and the module
+//   of the database has no delete: the address book of the office lives for
+//   ever.
+//
+// THE WRITE IS NOT A WORKFLOW
+//   The status, the approval and the payment of a transporter are facts that
+//   the screen shows: they are never an input of a form and they never go
+//   out with a write.  Editing a transporter never approves it and never
+//   confirms a schedule.
+//
+// THE DRAFT BELONGS TO THE PAGE
+//   The values that were typed are the work of the reader on the page that he
+//   is on: a page that is left has no form any more and nothing is written
+//   by leaving it.
+// ---------------------------------------------------------------------------
+
+/** The refusal of the last action of UI-5 - it belongs to a form. */
+let ui5Message: Ui5Message | null = null;
+
+/** Whether the form of a new transporter is open. */
+let creatingTransporter = false;
+
+/** The values that were typed in the form of a new transporter. */
+let transporterCreateValues: TransporterValues | null = null;
+
+/** The fields of the form of a new transporter that the reader TYPED in. */
+let transporterCreateTouched = new Set<string>();
+
+/** Whether the form of the edit of the transporter is open. */
+let editingTransporter = false;
+
+/** The values that were typed in the form of the edit of the transporter. */
+let transporterEditValues: TransporterValues | null = null;
+
+/** The fields of the form of the edit of the transporter that the reader TYPED in. */
+let transporterEditTouched = new Set<string>();
+
+/** The form of a truck that is open - null when it is closed. */
+let truckForm: OpenChildForm | null = null;
+
+/** The values that were typed in the form of a truck. */
+let truckValues: TruckValues | null = null;
+
+/** The fields of the form of a truck that the reader TYPED in. */
+let truckTouched = new Set<string>();
+
+/** The form of a driver that is open - null when it is closed. */
+let driverForm: OpenChildForm | null = null;
+
+/** The values that were typed in the form of a driver. */
+let driverValues: DriverValues | null = null;
+
+/** The fields of the form of a driver that the reader TYPED in. */
+let driverTouched = new Set<string>();
+
+/** The transporter that is on the screen - the id of it is the id of the writes. */
+let transporterOfTheScreen: TransporterDetailRow | null = null;
+
+/**
+ * The forms of UI-5 that have sent their write already.
+ *
+ * A WRITE THAT WENT OUT IS NOT SENT AGAIN
+ *   A form that sent its write - and that the server refused - does not send
+ *   it a second time: the reader reads the refusal and NOTHING goes out until
+ *   he changes something in the form.  The scope of the form is the name of
+ *   it - and a form of another entity is another form.
+ */
+const submittedFormsOfUi5 = new Set<string>();
+
+/** The days of the calendar - a day of the office is 'YYYY-MM-DD'. */
+const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Whether a day of the form is a day of the calendar.
+ *
+ * THE DAY THAT WAS TYPED IN HALF
+ *   A day that is not a day is refused in front of the reader: a day that was
+ *   CLEARED ON PURPOSE is a NULL that the contract of the database allows and
+ *   a day that was typed in half is a day that nobody may read.
+ *
+ * @param value the value of the control of the day
+ * @returns true when the value is a day of the calendar
+ */
+function isFullDay(value: string): boolean {
+  if (FULL_DAY.test(value) !== true) return false;
+
+  const moment = Date.parse(`${value}T00:00:00Z`);
+
+  if (Number.isFinite(moment) !== true) return false;
+
+  return new Date(moment).toISOString().slice(0, 10) === value;
+}
+
+/**
+ * Whether one of the days of the form is not a day of the calendar.
+ *
+ * @param days the values of the days of the form
+ * @returns true when a day of the form is not a day
+ */
+function aDayIsNotADay(days: readonly string[]): boolean {
+  for (const day of days) {
+    if (day.trim() === '') continue;
+    if (isFullDay(day) !== true) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Throws the forms of UI-5 away.
+ *
+ * THE FORMS BELONG TO THE PAGE AND TO THE READER
+ *   A page that is left has no form any more and nothing is written by
+ *   leaving it: the values that were typed are not the values of the form of
+ *   the page that comes.
+ */
+function clearUi5Forms(): void {
+  ui5Message = null;
+
+  submittedFormsOfUi5.clear();
+
+  creatingTransporter = false;
+  transporterCreateValues = null;
+  transporterCreateTouched = new Set<string>();
+
+  editingTransporter = false;
+  transporterEditValues = null;
+  transporterEditTouched = new Set<string>();
+
+  truckForm = null;
+  truckValues = null;
+  truckTouched = new Set<string>();
+
+  driverForm = null;
+  driverValues = null;
+  driverTouched = new Set<string>();
+}
+
+/**
+ * Opens the form of a new transporter.
+ */
+function handleTransporterCreateOpen(): void {
+  if (writing) return;
+
+  creatingTransporter = true;
+  transporterCreateValues = null;
+  transporterCreateTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of a new transporter away - NOTHING is written.
+ */
+function handleTransporterCreateCancel(): void {
+  if (writing) return;
+
+  creatingTransporter = false;
+  transporterCreateValues = null;
+  transporterCreateTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of a new transporter.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleTransporterCreateTyped(values: TransporterValues, touched: Set<string>): void {
+  transporterCreateValues = values;
+  transporterCreateTouched = touched;
+
+  // THE FORM IS ARMED AGAIN - the reader changed something in it.
+  submittedFormsOfUi5.delete(TRANSPORTER_CREATE_SCOPE);
+}
+
+/**
+ * Saves the form of a new transporter.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleTransporterCreateSave(
+  values: TransporterValues,
+  _button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  ui5Message = null;
+
+  const stamp = takeScreenStamp();
+
+  try {
+    // THE NAME OF THE TRANSPORTER - the rule of the client, refused here in
+    // front of the reader: NOTHING is written.
+    const refusal = validateTransporter(values);
+
+    if (refusal !== null) {
+      ui5Message = { scope: TRANSPORTER_CREATE_SCOPE, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    // THE WRITE THAT WENT OUT IS NOT SENT AGAIN.
+    if (submittedFormsOfUi5.has(TRANSPORTER_CREATE_SCOPE)) {
+      await render();
+
+      return;
+    }
+
+    submittedFormsOfUi5.add(TRANSPORTER_CREATE_SCOPE);
+
+    const result = await insertTransporter(transporterInsert(values));
+
+    // The user may have signed out while the write was on its way.
+    if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // page or in another session.  The write that was sent is neither
+    // cancelled nor retried.
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      // The refusal of the server, unchanged, and the form keeps every value
+      // that was typed.
+      ui5Message = { scope: TRANSPORTER_CREATE_SCOPE, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const id = typeof result.row?.id === 'string' ? result.row.id : null;
+
+    if (id === null) {
+      ui5Message = { scope: TRANSPORTER_CREATE_SCOPE, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE TRANSPORTER WAS MADE - the draft of the form goes with it.
+    creatingTransporter = false;
+    transporterCreateValues = null;
+    transporterCreateTouched = new Set<string>();
+
+    // THE SCREEN OPENS THE TRANSPORTER THAT THE DATABASE MADE - the page of
+    // the transporter reads it again from the server.
+    await openTheTransporter(id);
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Opens the form of the edit of the transporter.
+ */
+function handleTransporterEditOpen(): void {
+  if (writing) return;
+
+  editingTransporter = true;
+  transporterEditValues = null;
+  transporterEditTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of the edit of the transporter away - NOTHING is written.
+ */
+function handleTransporterEditCancel(): void {
+  if (writing) return;
+
+  editingTransporter = false;
+  transporterEditValues = null;
+  transporterEditTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the edit of the transporter.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleTransporterEditTyped(values: TransporterValues, touched: Set<string>): void {
+  transporterEditValues = values;
+  transporterEditTouched = touched;
+
+  // THE FORM IS ARMED AGAIN - the reader changed something in it.
+  submittedFormsOfUi5.delete(TRANSPORTER_EDIT_SCOPE);
+}
+
+/**
+ * Saves the form of the edit of the transporter.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleTransporterEditSave(
+  values: TransporterValues,
+  _button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  ui5Message = null;
+
+  const stamp = takeScreenStamp();
+
+  try {
+    const refusal = validateTransporter(values);
+
+    if (refusal !== null) {
+      ui5Message = { scope: TRANSPORTER_EDIT_SCOPE, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    // THE BODY CARRIES THE FIELDS THAT THE READER TOUCHED - a field that was
+    // not touched is ABSENT from the body and not a NULL.
+    const body = transporterUpdate(values, transporterEditTouched);
+
+    if (Object.keys(body).length === 0) {
+      ui5Message = { scope: TRANSPORTER_EDIT_SCOPE, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE WRITE THAT WENT OUT IS NOT SENT AGAIN.
+    if (submittedFormsOfUi5.has(TRANSPORTER_EDIT_SCOPE)) {
+      await render();
+
+      return;
+    }
+
+    submittedFormsOfUi5.add(TRANSPORTER_EDIT_SCOPE);
+
+    const transporterId = transporterOfTheScreen?.id ?? '';
+    const result = await updateTransporter(transporterId, body);
+
+    if (session === null) return;
+
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      ui5Message = { scope: TRANSPORTER_EDIT_SCOPE, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE EDIT WAS SAVED - the form closes and the draft goes with it.
+    editingTransporter = false;
+    transporterEditValues = null;
+    transporterEditTouched = new Set<string>();
+
+    // THE READ AGAIN - the screen shows what the server has now.
+    await render();
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Opens the form of a new truck.
+ */
+function handleTruckAdd(): void {
+  if (writing) return;
+
+  truckForm = { scope: TRUCK_CREATE_SCOPE, id: null };
+  truckValues = null;
+  truckTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * Opens the form of the edit of a truck.
+ *
+ * @param truckId the id of the truck
+ */
+function handleTruckEdit(truckId: string): void {
+  if (writing) return;
+
+  truckForm = { scope: truckEditScope(truckId), id: truckId };
+  truckValues = null;
+  truckTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of a truck away - NOTHING is written.
+ */
+function handleTruckCancel(): void {
+  if (writing) return;
+
+  truckForm = null;
+  truckValues = null;
+  truckTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of a truck.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleTruckTyped(values: TruckValues, touched: Set<string>): void {
+  truckValues = values;
+  truckTouched = touched;
+
+  // THE FORM IS ARMED AGAIN - the reader changed something in it.
+  submittedFormsOfUi5.delete(truckForm?.scope ?? TRUCK_CREATE_SCOPE);
+}
+
+/**
+ * Saves the form of a truck.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleTruckSave(values: TruckValues, _button: HTMLButtonElement): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  ui5Message = null;
+
+  const stamp = takeScreenStamp();
+
+  const scope = truckForm?.scope ?? TRUCK_CREATE_SCOPE;
+  const truckId = truckForm?.id ?? null;
+
+  try {
+    // THE REGISTRATION AND THE POLICY NUMBER - the rules of the client,
+    // refused here in front of the reader: NOTHING is written.
+    const refusal = validateTruck(values);
+
+    if (refusal !== null) {
+      ui5Message = { scope, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    // THE DAY THAT WAS TYPED IN HALF - a day that was cleared on purpose is a
+    // NULL and a day that was typed in half is refused here.
+    if (aDayIsNotADay([values.git_expiry, values.git_contingent_expiry])) {
+      ui5Message = { scope, text: DAY_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE WRITE THAT WENT OUT IS NOT SENT AGAIN.
+    if (submittedFormsOfUi5.has(scope)) {
+      await render();
+
+      return;
+    }
+
+    submittedFormsOfUi5.add(scope);
+
+    const transporterId = transporterOfTheScreen?.id ?? '';
+
+    // A NEW TRUCK carries the transporter and every field of the business; an
+    // edit carries ONLY the fields that the reader touched and NEVER the
+    // transporter.
+    const body =
+      truckId === null ? truckInsert(transporterId, values) : truckUpdate(values, truckTouched);
+
+    if (truckId !== null && Object.keys(body).length === 0) {
+      ui5Message = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = truckId === null ? await insertTruck(body) : await updateTruck(truckId, body);
+
+    if (session === null) return;
+
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      ui5Message = { scope, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE TRUCK WAS WRITTEN - the form closes and the draft goes with it.
+    truckForm = null;
+    truckValues = null;
+    truckTouched = new Set<string>();
+
+    // THE READ AGAIN - the screen shows what the server has now.
+    await render();
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Opens the form of a new driver.
+ */
+function handleDriverAdd(): void {
+  if (writing) return;
+
+  driverForm = { scope: DRIVER_CREATE_SCOPE, id: null };
+  driverValues = null;
+  driverTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * Opens the form of the edit of a driver.
+ *
+ * @param driverId the id of the driver
+ */
+function handleDriverEdit(driverId: string): void {
+  if (writing) return;
+
+  driverForm = { scope: driverEditScope(driverId), id: driverId };
+  driverValues = null;
+  driverTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of a driver away - NOTHING is written.
+ */
+function handleDriverCancel(): void {
+  if (writing) return;
+
+  driverForm = null;
+  driverValues = null;
+  driverTouched = new Set<string>();
+  ui5Message = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of a driver.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleDriverTyped(values: DriverValues, touched: Set<string>): void {
+  driverValues = values;
+  driverTouched = touched;
+
+  // THE FORM IS ARMED AGAIN - the reader changed something in it.
+  submittedFormsOfUi5.delete(driverForm?.scope ?? DRIVER_CREATE_SCOPE);
+}
+
+/**
+ * Saves the form of a driver.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleDriverSave(values: DriverValues, _button: HTMLButtonElement): Promise<void> {
+  if (writing) return;
+
+  writing = true;
+  ui5Message = null;
+
+  const stamp = takeScreenStamp();
+
+  const scope = driverForm?.scope ?? DRIVER_CREATE_SCOPE;
+  const driverId = driverForm?.id ?? null;
+
+  try {
+    // THE FULL NAME - the rule of the client, refused here in front of the
+    // reader: NOTHING is written.
+    const refusal = validateDriver(values);
+
+    if (refusal !== null) {
+      ui5Message = { scope, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    // THE DAY THAT WAS TYPED IN HALF - a day that was cleared on purpose is a
+    // NULL and a day that was typed in half is refused here.
+    if (aDayIsNotADay([values.licence_expiry])) {
+      ui5Message = { scope, text: DAY_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
+    // THE WRITE THAT WENT OUT IS NOT SENT AGAIN.
+    if (submittedFormsOfUi5.has(scope)) {
+      await render();
+
+      return;
+    }
+
+    submittedFormsOfUi5.add(scope);
+
+    const transporterId = transporterOfTheScreen?.id ?? '';
+
+    // A NEW DRIVER carries the transporter and every field of the business;
+    // an edit carries ONLY the fields that the reader touched and NEVER the
+    // transporter.
+    const body =
+      driverId === null ? driverInsert(transporterId, values) : driverUpdate(values, driverTouched);
+
+    if (driverId !== null && Object.keys(body).length === 0) {
+      ui5Message = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result = driverId === null ? await insertDriver(body) : await updateDriver(driverId, body);
+
+    if (session === null) return;
+
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      ui5Message = { scope, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE DRIVER WAS WRITTEN - the form closes and the draft goes with it.
+    driverForm = null;
+    driverValues = null;
+    driverTouched = new Set<string>();
+
+    // THE READ AGAIN - the screen shows what the server has now.
+    await render();
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Opens the transporter of the screen.
+ *
+ * THE SCREEN BEFORE THE ADDRESS
+ *   The transporter is painted BEFORE the address of the browser changes: the
+ *   reader sees the transporter with its trucks and its drivers and the
+ *   address of the browser follows it.
+ *
+ * @param transporterId the id of the transporter
+ */
+async function openTheTransporter(transporterId: string): Promise<void> {
+  const stamp = beginRender();
+
+  await paintTransporterDetail(transporterId, stamp);
+
+  navigate(`/transporters/${transporterId}`);
+}
+
+/**
+ * Paints the list of the transporters.
+ *
+ * @param stamp the stamp of the render
+ */
+async function paintTransporterList(stamp: RenderStamp): Promise<void> {
+  let transporters: TransporterDetailRow[];
+
+  try {
+    transporters = await fetchTransporterList();
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
+
+    paintFailure(error);
+
+    return;
+  }
+
+  // The read took time.  The render may not be the current one any more and
+  // the user may have signed out in the meantime: then NOTHING is painted.
+  if (!isCurrent(stamp)) return;
+
+  paint(
+    renderTransporterList({
+      role: profile?.role ?? null,
+      transporters,
+      message: ui5Message,
+      creating: creatingTransporter,
+      draft: transporterCreateValues,
+      touched: transporterCreateTouched,
+      onCreate: handleTransporterCreateOpen,
+      onCancelCreate: handleTransporterCreateCancel,
+      onTyped: handleTransporterCreateTyped,
+      onSave: (values, button) => {
+        void handleTransporterCreateSave(values, button);
+      },
+      onOpen: (id) => {
+        void openTheTransporter(id);
+      },
+      onNavigate: (path) => {
+        navigate(path);
+      },
+    }),
+  );
+}
+
+/**
+ * Paints the detail of a transporter - with its trucks and its drivers.
+ *
+ * @param transporterId the id of the transporter
+ * @param stamp         the stamp of the render
+ */
+async function paintTransporterDetail(transporterId: string, stamp: RenderStamp): Promise<void> {
+  let transporter: TransporterDetailRow | null;
+  let trucks: TruckDetailRow[];
+  let drivers: DriverDetailRow[];
+
+  try {
+    const read = await Promise.all([
+      fetchTransporter(transporterId),
+      fetchTrucksOfTransporter(transporterId),
+      fetchDriversOfTransporter(transporterId),
+    ]);
+
+    transporter = read[0];
+    trucks = read[1];
+    drivers = read[2];
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
+
+    paintFailure(error);
+
+    return;
+  }
+
+  if (!isCurrent(stamp)) return;
+
+  if (transporter === null) {
+    navigate('/transporters');
+
+    return;
+  }
+
+  // THE TRANSPORTER THAT IS ON THE SCREEN - the id of the transporter is the
+  // id of the writes of its forms.
+  transporterOfTheScreen = transporter;
+
+  paint(
+    renderTransporterDetail({
+      role: profile?.role ?? null,
+      transporter,
+      trucks,
+      drivers,
+      message: ui5Message,
+      editing: editingTransporter,
+      editDraft: transporterEditValues,
+      editTouched: transporterEditTouched,
+      truckForm,
+      truckDraft: truckValues,
+      truckTouched,
+      driverForm,
+      driverDraft: driverValues,
+      driverTouched,
+      onEdit: handleTransporterEditOpen,
+      onCancelEdit: handleTransporterEditCancel,
+      onEditTyped: handleTransporterEditTyped,
+      onSaveEdit: (values, button) => {
+        void handleTransporterEditSave(values, button);
+      },
+      onAddTruck: handleTruckAdd,
+      onEditTruck: handleTruckEdit,
+      onCancelTruck: handleTruckCancel,
+      onTruckTyped: handleTruckTyped,
+      onSaveTruck: (values, button) => {
+        void handleTruckSave(values, button);
+      },
+      onAddDriver: handleDriverAdd,
+      onEditDriver: handleDriverEdit,
+      onCancelDriver: handleDriverCancel,
+      onDriverTyped: handleDriverTyped,
+      onSaveDriver: (values, button) => {
+        void handleDriverSave(values, button);
+      },
+      onBack: () => {
+        navigate('/transporters');
+      },
+      onNavigate: (path) => {
+        navigate(path);
+      },
+    }),
+  );
+}
+
+/**
+ * Paints the list of the GIT of the next thirty days.
+ *
+ * @param stamp the stamp of the render
+ */
+async function paintGitExpiryList(stamp: RenderStamp): Promise<void> {
+  // THE WINDOW OF THE BROWSER - the days of the office, read from the instant
+  // of the reader.
+  const window = gitExpiryWindow(new Date());
+
+  let trucks: GitTruckRow[];
+
+  try {
+    trucks = await fetchTrucksOfGitWindow(window.from, window.to);
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
+
+    paintFailure(error);
+
+    return;
+  }
+
+  if (!isCurrent(stamp)) return;
+
+  paint(
+    renderGitExpiryList({
+      window,
+      trucks,
+      onOpen: (id) => {
+        void openTheTransporter(id);
+      },
+      onNavigate: (path) => {
+        navigate(path);
+      },
+    }),
+  );
+}
+
 /**
  * Opens the customer of the screen.
  *
@@ -4371,29 +5315,49 @@ async function render(): Promise<void> {
     return;
   }
 
+  // THE SCREEN OF THE SIGN IN
+  //   The form of the sign in is shown when nobody is signed in - and it is
+  //   shown to a reader that is signed in and that walks to /login as well:
+  //   a reader may sign in again and another account of the office may take
+  //   the browser.
+  //
+  //   THE READER THAT HAS JUST SIGNED IN IS NOT ASKED AGAIN - the landing of
+  //   his role takes him and the form of the sign in is not on the screen of
+  //   the office.
+  if (route.name === 'login' && (session === null || theReaderHasSignedIn === false)) {
+    if (session === null) {
+      stopIdle();
+      profile = null;
+      profileLoaded = false;
+      profileFailed = false;
+    } else {
+      // THE READER IS SIGNED IN - the timer of the idle logout runs and the
+      // activity of this tab is an activity of the browser.
+      startIdle();
+    }
+
+    paint(
+      renderLogin({
+        notice: idleNotice,
+        error: loginError,
+        message: forgotMessage,
+        onSignIn: (email, password) => {
+          void handleSignIn(email, password);
+        },
+        onForgot: (email) => {
+          void handleForgot(email);
+        },
+      }),
+    );
+
+    return;
+  }
+
   if (!session) {
     stopIdle();
     profile = null;
     profileLoaded = false;
     profileFailed = false;
-
-    if (route.name === 'login') {
-      paint(
-        renderLogin({
-          notice: idleNotice,
-          error: loginError,
-          message: forgotMessage,
-          onSignIn: (email, password) => {
-            void handleSignIn(email, password);
-          },
-          onForgot: (email) => {
-            void handleForgot(email);
-          },
-        }),
-      );
-
-      return;
-    }
 
     navigate('/login');
 
@@ -4488,6 +5452,33 @@ async function render(): Promise<void> {
 
   if (route.name === 'customer') {
     await paintCustomer(route.id, stamp);
+
+    return;
+  }
+
+  if (route.name === 'transporters') {
+    await paintTransporterList(stamp);
+
+    return;
+  }
+
+  if (route.name === 'transporter') {
+    await paintTransporterDetail(route.id, stamp);
+
+    return;
+  }
+
+  // THE LIST OF THE GIT OF THE NEXT THIRTY DAYS IS FOR OPERATIONS ALONE
+  //   The other office roles are sent to the list of the transporters and
+  //   NO question of the window of the GIT is asked of the database.
+  if (route.name === 'git-expiry') {
+    if (!canReadGitExpiryList(profile?.role ?? null)) {
+      navigate('/transporters');
+
+      return;
+    }
+
+    await paintGitExpiryList(stamp);
 
     return;
   }
@@ -4587,6 +5578,10 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // THE FORMS OF UI-4B DIE WITH THE SESSION - the customers, the contacts
     // and the checklist are the work of the reader that opened them.
     clearUi4bForms();
+
+    // THE FORMS OF UI-5 DIE WITH THE SESSION - the transporters, the trucks
+    // and the drivers are the work of the reader that opened them.
+    clearUi5Forms();
   }
 
   authUserId = nextUserId;
@@ -4687,6 +5682,12 @@ onRouteChange(() => {
   // of the page that comes.
   clearUi4bForms();
 
+  // THE FORMS OF UI-5 BELONG TO THE PAGE - the transporters, the trucks and
+  // the drivers belong to the page that is left, and the draft of the form of
+  // the page that was left is not the draft of the form of the page that
+  // comes.
+  clearUi5Forms();
+
   actionMessage = null;
 
   void render();
@@ -4696,6 +5697,10 @@ onRouteChange(() => {
  * Starts the interface.
  */
 async function start(): Promise<void> {
+  // THE READER OF THIS BROWSER HAS NOT SIGNED IN YET - a reader that opens
+  // /login with a session of the browser sees the form of the sign in.
+  theReaderHasSignedIn = false;
+
   // The code of the link of the reset is read BEFORE the SDK looks at the
   // address of the browser: a link that is exchanged well takes its code
   // out of the address.

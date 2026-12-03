@@ -35,6 +35,7 @@
 import { supabase } from './supabase';
 import { messageFor, type ServerError } from './errors';
 import { CONTACT_COLUMNS, CUSTOMER_COLUMNS, POD_ITEM_COLUMNS } from './customers';
+import { DRIVER_COLUMNS, TRANSPORTER_COLUMNS, TRUCK_COLUMNS } from './transporters';
 import { isPlainUnsignedDecimal, isPositiveUnsignedDecimal, parseLoadValue } from './decimal';
 import type { Profile } from './roles';
 
@@ -1984,6 +1985,279 @@ export async function updatePodItem(podItemId: string, payload: Row): Promise<Wr
       .update(payload)
       .eq('id', podItemId)
       .select(POD_ITEM_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// THE ADDRESS BOOK OF THE OFFICE - UI-5
+//
+// THE READS
+//   The list of the transporters is read with its name and its id as the
+//   order, and the trucks and the drivers of a transporter are read with the
+//   transporter as the filter of them.  The list of the GIT of the next thirty
+//   days is read with the two ends of the window on the column of the expiry.
+//
+// THE WRITES
+//   The body of a write carries the fields of the business and nothing else.
+//   There is NO delete in this module: the address book of the office lives
+//   for ever.
+// ---------------------------------------------------------------------------
+
+/** A row of the transporters of the list and of the detail. */
+export interface TransporterDetailRow {
+  id: string;
+  name: string | null;
+  sage_code: string | null;
+  sage_name: string | null;
+  registration_number: string | null;
+  vat_number: string | null;
+  address: string | null;
+  status: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  payment_schedule: string | null;
+  payment_schedule_confirmed_by: string | null;
+  payment_schedule_confirmed_at: string | null;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+/** A row of the trucks of a transporter. */
+export interface TruckDetailRow {
+  id: string;
+  transporter_id: string | null;
+  registration: string | null;
+  git_policy_number: string | null;
+  git_insurer: string | null;
+  /** The cover of the truck - the TEXT of the database, never a number. */
+  git_cover_limit_zar: string | null;
+  git_expiry: string | null;
+  git_contingent_expiry: string | null;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+/** A row of the drivers of a transporter. */
+export interface DriverDetailRow {
+  id: string;
+  transporter_id: string | null;
+  full_name: string | null;
+  licence_number: string | null;
+  licence_expiry: string | null;
+  phone: string | null;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+/** A truck of the list of the GIT - with the name of its transporter. */
+export interface GitTruckRow extends TruckDetailRow {
+  transporter: { name: string | null } | null;
+}
+
+/**
+ * The list of the transporters - the name and then the id.
+ *
+ * @returns the transporters of the office
+ */
+export async function fetchTransporterList(): Promise<TransporterDetailRow[]> {
+  const { data, error } = await supabase
+    .from('transporters')
+    .select(TRANSPORTER_COLUMNS)
+    .order('name', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as unknown as TransporterDetailRow[] | null) ?? [];
+}
+
+/**
+ * The detail of ONE transporter.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the transporter, or null when there is none
+ */
+export async function fetchTransporter(
+  transporterId: string,
+): Promise<TransporterDetailRow | null> {
+  const { data, error } = await supabase
+    .from('transporters')
+    .select(TRANSPORTER_COLUMNS)
+    .eq('id', transporterId)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  return (data as TransporterDetailRow | null) ?? null;
+}
+
+/**
+ * The trucks of ONE transporter - the transporter is the filter of them.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the trucks of the transporter
+ */
+export async function fetchTrucksOfTransporter(
+  transporterId: string,
+): Promise<TruckDetailRow[]> {
+  if (typeof transporterId !== 'string' || transporterId === '') return [];
+
+  const { data, error } = await supabase
+    .from('transporter_vehicles')
+    .select(TRUCK_COLUMNS)
+    .eq('transporter_id', transporterId)
+    .order('registration', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as unknown as TruckDetailRow[] | null) ?? [];
+}
+
+/**
+ * The drivers of ONE transporter - the transporter is the filter of them.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the drivers of the transporter
+ */
+export async function fetchDriversOfTransporter(
+  transporterId: string,
+): Promise<DriverDetailRow[]> {
+  if (typeof transporterId !== 'string' || transporterId === '') return [];
+
+  const { data, error } = await supabase
+    .from('transporter_drivers')
+    .select(DRIVER_COLUMNS)
+    .eq('transporter_id', transporterId)
+    .order('full_name', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as unknown as DriverDetailRow[] | null) ?? [];
+}
+
+/**
+ * The trucks whose GIT cover expires in the window of the next thirty days.
+ *
+ * THE WINDOW HAS TWO ENDS
+ *   The window is asked for with the two ends of it on the column of the
+ *   expiry - "gte" on the first day and "lte" on the last day - and both ends
+ *   are inside it.
+ *
+ * @param from the first day of the window
+ * @param to   the last day of the window
+ * @returns the trucks of the window
+ */
+export async function fetchTrucksOfGitWindow(
+  from: string,
+  to: string,
+): Promise<GitTruckRow[]> {
+  const { data, error } = await supabase
+    .from('transporter_vehicles')
+    .select(`${TRUCK_COLUMNS}, transporter:transporters(name)`)
+    .filter('git_expiry', 'gte', from)
+    .filter('git_expiry', 'lte', to)
+    .order('git_expiry', { ascending: true })
+    .order('registration', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as unknown as GitTruckRow[] | null) ?? [];
+}
+
+/**
+ * The INSERT of a transporter.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertTransporter(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('transporters').insert(payload).select(TRANSPORTER_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of a transporter - the fields of the business that the reader
+ * touched and never the status, the approval or the payment.
+ *
+ * @param transporterId the id of the transporter
+ * @param payload       the body
+ * @returns the answer of the write
+ */
+export async function updateTransporter(
+  transporterId: string,
+  payload: Row,
+): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('transporters')
+      .update(payload)
+      .eq('id', transporterId)
+      .select(TRANSPORTER_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The INSERT of a truck.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertTruck(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('transporter_vehicles').insert(payload).select(TRUCK_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of a truck - the fields of the business that the reader touched
+ * and never the transporter.
+ *
+ * @param truckId the id of the truck
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function updateTruck(truckId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('transporter_vehicles')
+      .update(payload)
+      .eq('id', truckId)
+      .select(TRUCK_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The INSERT of a driver.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertDriver(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('transporter_drivers').insert(payload).select(DRIVER_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of a driver - the fields of the business that the reader touched
+ * and never the transporter.
+ *
+ * @param driverId the id of the driver
+ * @param payload  the body
+ * @returns the answer of the write
+ */
+export async function updateDriver(driverId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('transporter_drivers')
+      .update(payload)
+      .eq('id', driverId)
+      .select(DRIVER_COLUMNS)
       .maybeSingle(),
   );
 }

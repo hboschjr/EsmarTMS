@@ -73,6 +73,7 @@ import {
 import {
   FORM,
   GIT_COVER,
+  LEG_UI3_CLOSED,
   LEG_UI3_TWO,
   LOAD_UI3,
   LOAD_UI3_CLOSED,
@@ -572,7 +573,7 @@ test.describe('the refusal of the GIT and the forms that carry it', () => {
 
     await expect(theFormOfTheGrant(page)).toHaveCount(1);
 
-    await theFormOfTheGrant(page).getByLabel('Leg', { exact: true }).selectOption(LEG_UI3_TWO.id);
+    await theFormOfTheGrant(page).getByLabel('Leg', { exact: true }).selectOption(LEG_UI3_CLOSED.id);
     await theFormOfTheGrant(page).getByLabel('Value of the grant (ZAR)').fill('900000.00');
     await theFormOfTheGrant(page).getByLabel('Delivery date', { exact: true }).fill('2030-02-03');
 
@@ -598,7 +599,7 @@ test.describe('the refusal of the GIT and the forms that carry it', () => {
 
     await expect(theFormOfTheGrant(page)).toHaveCount(1);
 
-    await theFormOfTheGrant(page).getByLabel('Leg', { exact: true }).selectOption(LEG_UI3_TWO.id);
+    await theFormOfTheGrant(page).getByLabel('Leg', { exact: true }).selectOption(LEG_UI3_CLOSED.id);
     await theFormOfTheGrant(page).getByLabel('Value of the grant (ZAR)').fill('900000.00');
     await theFormOfTheGrant(page).getByLabel('Delivery date', { exact: true }).fill('2030-02-03');
     await theFormOfTheGrant(page).getByLabel('Reason of the grant').fill(REASON);

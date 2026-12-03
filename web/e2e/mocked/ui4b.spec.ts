@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE MOCKED TESTS OF UI-4b - THE CUSTOMERS, THE CONTACTS AND THE CHECKLIST.
@@ -67,6 +67,7 @@ import {
   DASH,
   FORM,
   POD_ITEM_UI4B_ONE,
+  POD_ITEM_UI4B_TWO,
   contactEditForm,
   openCustomer,
   podEditForm,
@@ -1610,5 +1611,591 @@ test.describe('the texts of UI-4b', () => {
       await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
       'the message of the server ran a script',
     ).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE FORMS THAT ARE NO LONGER OPEN - M1
+//
+// THE DEFECT (the review of Dennis, the must-fix of the PR)
+//   The reader opens the edit of a contact on the page of a customer, walks to
+//   the loads while the read of the loads is still on its way - the page of the
+//   customer is still on the screen - and saves the form that is still there.
+//   The walk cleared the form of the state, so the save believes that the form
+//   is the form of a NEW contact: the stale edit becomes an INSERT and the
+//   customer gets a second row.  The same holds for the checklist item and for
+//   the forms of the create.
+//
+// THE PROOF
+//   The read of the loads is HELD: the walk changes the address of the browser
+//   and the page of the customer stays on the screen.  The Save of the stale
+//   form must send NOTHING - no POST and no PATCH.
+// ---------------------------------------------------------------------------
+
+/**
+ * Waits for a write of the browser to a table of the fake and tells whether it
+ * came.  A red run fails fast: the write of the defect arrives at once and the
+ * answer of the fake is the barrier of the log that is read afterwards.
+ *
+ * @param page    the page of the browser
+ * @param table   the table of the write
+ * @param timeout how long the barrier waits for a write that must never come
+ * @returns true when a POST or a PATCH of the table came
+ */
+function aWriteCameTo(page: Page, table: string, timeout = 4000): Promise<boolean> {
+  return page
+    .waitForResponse(
+      (answer) =>
+        answer.url().includes(`/rest/v1/${table}`) &&
+        ['POST', 'PATCH'].includes(answer.request().method()),
+      { timeout },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+/**
+ * The number of the requests of one method to one table of the fake - the
+ * requests are in the log BEFORE the answer is held, so a held read is
+ * counted here and not in the counters of the answers.
+ *
+ * @param state  the state of the fake
+ * @param table  the table
+ * @param method the method of the request
+ * @returns the number of the requests
+ */
+function requestsToTheTable(state: MockState, table: string, method: string): number {
+  return state.requests.filter(
+    (request) => request.table === table && request.method === method,
+  ).length;
+}
+
+test.describe('M1: a form of a customer that is no longer open', () => {
+  test('M1: the stale EDIT form of a contact sends NOTHING when it is saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: CONTACT_UI4B_TWO.full_name })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(contactEditForm(CONTACT_UI4B_TWO.id));
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="phone"]').fill('0800009999');
+
+    // THE WALK TO THE LOADS - the read of the loads is held, so the page of
+    // the customer is still on the screen after the walk.
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the contact sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+
+      // THE ROW OF THE CONTACT IS THE ONLY ONE.
+      expect(
+        state.contacts.filter((contact) => contact.full_name === CONTACT_UI4B_TWO.full_name),
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
+
+  test('M1: the stale EDIT form of a document sends NOTHING when it is saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: POD_ITEM_UI4B_TWO.document_type })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(podEditForm(POD_ITEM_UI4B_TWO.id));
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="mandatory"]').check();
+
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the document sent a write').toBe(false);
+      expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+    } finally {
+      release();
+    }
+  });
+
+  test('M1: the stale CREATE form of a contact sends NOTHING when it is saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact Stale');
+
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new contact sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+    } finally {
+      release();
+    }
+  });
+
+  test('M1: the stale CREATE form of a document sends NOTHING when it is saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD Stale');
+
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new document sent a write').toBe(false);
+      expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+    } finally {
+      release();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DETAIL READ THAT COMES LATE - S1
+//
+// THE DEFECT
+//   The reader opens a customer, the read of the detail is on its way, the
+//   reader walks to the loads and the read of the detail comes after the walk:
+//   the paint of the customer is stale and paints nothing - and the address of
+//   the browser still walks to /customers/<id>.
+// ---------------------------------------------------------------------------
+
+test.describe('S1: the detail read that comes after the walk', () => {
+  test('S1: the answer of the detail that comes after the walk does NOT move the address', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    const row = page.getByRole('row').filter({ hasText: CUSTOMER_UI4B_ONE.sage_code ?? '' });
+
+    await expect(row).toHaveCount(1);
+
+    // THE READ OF THE DETAIL IS HELD - the click of Open asks for the customer.
+    const release = holdTable(state, 'customers');
+
+    await row.getByRole('button', { name: /^open$/i }).click();
+
+    await expect.poll(() => state.heldReads).toBeGreaterThan(0);
+
+    // THE READER WALKS TO THE LOADS - the detail is still on its way.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // THE ANSWER CAME - and the address of the browser is still the loads.
+    await expect(page).toHaveURL(/\/loads$/);
+  });
+
+  test('S1: the detail read that follows a create does NOT move the address after the walk', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI4 Customer Late Detail');
+    await form.locator('input[name="sage_code"]').fill('E2EUI4LATEDETAIL');
+
+    // THE ANSWER OF THE INSERT IS HELD.
+    const releaseTheWrite = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'customers').length).toBe(1);
+
+    // THE READ OF THE DETAIL THAT FOLLOWS THE INSERT IS HELD TOO.
+    const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+    const releaseTheRead = holdTable(state, 'customers');
+
+    releaseTheWrite();
+
+    // THE BARRIER - the read of the detail is on its way.
+    await expect
+      .poll(() => requestsToTheTable(state, 'customers', 'GET'))
+      .toBeGreaterThan(readsBefore);
+
+    // THE READER WALKS TO THE LOADS - the detail is still on its way.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      releaseTheRead();
+    });
+
+    await expect(page).toHaveURL(/\/loads$/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE HANDOFF OF THE CREATE FROM THE LOADS - S2
+//
+// THE DEFECT
+//   The loads hand the create of a customer over to the customers with a flag
+//   of the state.  The flag is not cleared when the forms are cleared - the
+//   reader of another session, or the reader who walked away and came back,
+//   gets the form of a create that he never asked for.
+// ---------------------------------------------------------------------------
+
+test.describe('S2: the handoff of the create from the loads', () => {
+  test('S2: the handoff opens the form of the create on the customers', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    // THE NORMAL HANDOFF - the reader asked for the form and he gets it.
+    await expect(page.locator(FORM.customerCreate)).toBeVisible();
+    await expect(page.locator(FORM.customerCreate).locator('input[name="name"]')).toBeVisible();
+  });
+
+  test('S2: the handoff does NOT survive another user', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await listenForSessions(page);
+
+    // THE READ OF THE LIST IS HELD - the handoff is on its way.
+    const release = holdTable(state, 'customers');
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    await expect(page).toHaveURL(/\/customers$/);
+    await expect.poll(() => state.heldReads).toBeGreaterThan(0);
+
+    // ANOTHER USER - the session of a browser belongs to its tabs.
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+    await waitForTheSessionOf(page, USER_ID_TWO);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // THE READER OF THE NEW SESSION ASKED FOR NOTHING.
+    await expect(page).toHaveURL(/\/customers$/);
+    await expect(page.locator(FORM.customerCreate)).toHaveCount(0);
+  });
+
+  test('S2: the handoff does NOT survive the walk away and back', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // THE READ OF THE LIST IS HELD - the handoff is on its way.
+    const release = holdTable(state, 'customers');
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    await expect(page).toHaveURL(/\/customers$/);
+    await expect.poll(() => state.heldReads).toBeGreaterThan(0);
+
+    // THE READER LEAVES BEFORE THE READ LANDS.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // THE READER COMES BACK - he asked for nothing.
+    await page.getByRole('link', { name: 'Customers' }).click();
+
+    await expect(page).toHaveURL(/\/customers$/);
+    await expect(
+      page.getByRole('row').filter({ hasText: CUSTOMER_UI4B_ONE.sage_code ?? '' }),
+    ).toHaveCount(
+      1,
+    );
+    await expect(page.locator(FORM.customerCreate)).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE ID OF THE CUSTOMER ON THE DETAIL - S5
+// ---------------------------------------------------------------------------
+
+test.describe('S5: the facts of the customer', () => {
+  test('S5: the facts carry the id of the customer and it is read only', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const facts = page.locator('dl.facts');
+
+    await expect(facts).toBeVisible();
+
+    const terms = await facts.locator('dt').allTextContents();
+    const values = await facts.locator('dd').allTextContents();
+    const index = terms.findIndex((term) => term.trim().toLowerCase() === 'id');
+
+    expect(index, `the facts carry no term 'Id' - the terms are: ${terms.join(' | ')}`).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect((values[index] ?? '').trim().toLowerCase()).toBe(CUSTOMER_UI4B_ONE.id.toLowerCase());
+
+    // THE ID IS A FACT - it is never a field that the reader may change.
+    expect(await facts.locator('input, textarea, select, button').count()).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE FAKE KEEPS THE REFUSED WRITE - S6
+//
+// THE DEFECT
+//   The fake writes the new values of the row BEFORE it checks the unique
+//   index and it never rolls the row back: a refused edit of the checklist is
+//   on the screen and in the "database" of the fake.
+// ---------------------------------------------------------------------------
+
+test.describe('S6: the edit of the checklist that the unique index refuses', () => {
+  test('S6: the refused document type does NOT stay on the row', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const row = page.locator(`tr[data-id="${POD_ITEM_UI4B_TWO.id}"]`);
+
+    await expect(row).toBeVisible();
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(podEditForm(POD_ITEM_UI4B_TWO.id));
+
+    await expect(form).toBeVisible();
+
+    // THE DOCUMENT TYPE OF ANOTHER ITEM OF THE SAME CUSTOMER.
+    await form.locator('input[name="document_type"]').fill(POD_ITEM_UI4B_ONE.document_type);
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL OF THE SERVER - its own words.
+    await expect(form.getByRole('alert')).toHaveText(DUPLICATE_DOCUMENT_TYPE);
+
+    // THE ROW STILL CARRIES THE DOCUMENT TYPE THAT IT HAD.
+    await expect(
+      row.getByRole('cell', { name: POD_ITEM_UI4B_TWO.document_type, exact: true }),
+    ).toBeVisible();
+
+    // AND THE "DATABASE" OF THE FAKE DID NOT CHANGE EITHER.
+    const stored = state.podItems.find((item) => item.id === POD_ITEM_UI4B_TWO.id);
+
+    expect(stored?.document_type).toBe(POD_ITEM_UI4B_TWO.document_type);
+
+    await page.reload();
+
+    const rowAfter = page.locator(`tr[data-id="${POD_ITEM_UI4B_TWO.id}"]`);
+
+    await expect(rowAfter).toBeVisible();
+    await expect(
+      rowAfter.getByRole('cell', { name: POD_ITEM_UI4B_TWO.document_type, exact: true }),
+    ).toBeVisible();
+  });
+
+  test('S6: the refused display order does NOT stay on the row', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const row = page.locator(`tr[data-id="${POD_ITEM_UI4B_TWO.id}"]`);
+
+    await expect(row).toBeVisible();
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(podEditForm(POD_ITEM_UI4B_TWO.id));
+
+    await expect(form).toBeVisible();
+
+    // THE DISPLAY ORDER OF ANOTHER ITEM OF THE SAME CUSTOMER.
+    await form
+      .locator('input[name="display_order"]')
+      .fill(String(POD_ITEM_UI4B_ONE.display_order));
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(DUPLICATE_DISPLAY_ORDER);
+
+    // THE ROW STILL CARRIES THE DISPLAY ORDER THAT IT HAD.
+    await expect(
+      row.getByRole('cell', { name: String(POD_ITEM_UI4B_TWO.display_order), exact: true }),
+    ).toBeVisible();
+
+    const stored = state.podItems.find((item) => item.id === POD_ITEM_UI4B_TWO.id);
+
+    expect(stored?.display_order).toBe(POD_ITEM_UI4B_TWO.display_order);
+
+    await page.reload();
+
+    const rowAfter = page.locator(`tr[data-id="${POD_ITEM_UI4B_TWO.id}"]`);
+
+    await expect(rowAfter).toBeVisible();
+    await expect(
+      rowAfter.getByRole('cell', { name: String(POD_ITEM_UI4B_TWO.display_order), exact: true }),
+    ).toBeVisible();
   });
 });

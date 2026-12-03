@@ -682,9 +682,7 @@ test.describe('the edit of a closed LEG - UI-4', () => {
 
         if (!response.ok) return { error: `the audit trail answered ${response.status}` };
 
-        const body = (await response.json()) as { rows?: unknown[] };
-
-        return { rows: body.rows ?? [], userId: session.user?.id ?? '', legId };
+        return { rows: (await response.json()) as unknown[], userId: session.user?.id ?? '', legId };
       },
       {
         url: process.env.E2E_SUPABASE_URL as string,

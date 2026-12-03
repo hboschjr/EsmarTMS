@@ -2875,6 +2875,12 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 
     editingClosedLeg = legId;
 
+    // THE REFUSAL THAT WAS HELD BELONGS TO THE EDIT THAT BROUGHT IT - the
+    // refusal of the closed leg A is not the refusal of the closed leg B: the
+    // grant that is still open may not show the refusal of an edit that is
+    // not behind it any more.
+    if (heldRefusal !== null && !theOriginOfTheHeldRefusalIsOpen()) heldRefusal = null;
+
     await render();
   } catch (error) {
     if (session === null) return;
@@ -3181,17 +3187,50 @@ function clearUi4bForms(): void {
   podForm = null;
   podValues = null;
   podTouched = new Set<string>();
+
+  // THE HANDOFF OF THE LOADS DIES WITH THE FORMS - the flag belongs to the
+  // reader who clicked the button of the loads and to the page he was on:
+  // a reader of another session, or a reader who walked away, asked for
+  // nothing and he gets no form.
+  openTheCustomerFormOnTheCustomersScreen = false;
+}
+
+/**
+ * The scope of the form that was sent - the form that the button belongs to.
+ *
+ * A FORM THAT IS STILL ON THE SCREEN IS NOT A FORM THAT IS OPEN
+ *   The forms of UI-4b belong to the page and to the reader: a route change
+ *   or a change of the user throws them away, but the page that was left
+ *   stays on the screen until the next screen is painted.  The form that is
+ *   still in the DOM is then a form that the state does NOT have any more,
+ *   and the save of that form may never write.
+ *
+ * @param button the button that saved the form
+ * @returns the scope of the form, or null when the button is in no form
+ */
+function scopeOfTheSubmittedForm(button: HTMLButtonElement): string | null {
+  const form = button.closest('form');
+
+  if (form === null) return null;
+
+  return form.getAttribute('data-form');
 }
 
 /**
  * Walks to the customers and opens the form of a new customer there.
+ *
+ * THE FLAG IS SET AFTER THE WALK
+ *   The walk to the customers is a route change, and a route change throws
+ *   the forms of UI-4b away - the flag of the handoff with them.  The flag is
+ *   therefore set AFTER the walk: the paint of the customers that this walk
+ *   starts reads it when its own read comes back.
  */
 function handleCustomerCreateFromTheLoads(): void {
   if (writing) return;
 
-  openTheCustomerFormOnTheCustomersScreen = true;
-
   navigate('/customers');
+
+  openTheCustomerFormOnTheCustomersScreen = true;
 }
 
 /**
@@ -3487,6 +3526,12 @@ function handleContactTyped(values: ContactValues, touched: Set<string>): void {
 /**
  * Saves the form of a contact.
  *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left is NOT a form
+ *   any more: the state has no form of that scope and NOTHING is written.  A
+ *   save of a stale form may never fall back to an INSERT - an edit that is
+ *   sent as a create stores a second row.
+ *
  * @param values the values of the form
  * @param button the button that saves
  */
@@ -3496,14 +3541,21 @@ async function handleContactSave(
 ): Promise<void> {
   if (writing) return;
 
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  const submitted = scopeOfTheSubmittedForm(button);
+  const open = contactForm;
+
+  if (open === null || open.scope !== submitted) return;
+
   writing = true;
   button.disabled = true;
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
 
-  const scope = contactForm?.scope ?? CONTACT_CREATE_SCOPE;
-  const contactId = contactForm?.id ?? null;
+  const scope = open.scope;
+  const contactId = open.id;
 
   try {
     // THE FULL NAME OF THE CONTACT - the rule of the client, refused here in
@@ -3628,6 +3680,11 @@ function handlePodTyped(values: PodItemValues, touched: Set<string>): void {
 /**
  * Saves the form of an item of the checklist.
  *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left is NOT a form
+ *   any more: the state has no form of that scope and NOTHING is written.  A
+ *   save of a stale form may never fall back to an INSERT.
+ *
  * @param values the values of the form
  * @param button the button that saves
  */
@@ -3637,14 +3694,21 @@ async function handlePodSave(
 ): Promise<void> {
   if (writing) return;
 
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  const submitted = scopeOfTheSubmittedForm(button);
+  const open = podForm;
+
+  if (open === null || open.scope !== submitted) return;
+
   writing = true;
   button.disabled = true;
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
 
-  const scope = podForm?.scope ?? POD_CREATE_SCOPE;
-  const podItemId = podForm?.id ?? null;
+  const scope = open.scope;
+  const podItemId = open.id;
 
   try {
     // THE DOCUMENT TYPE AND THE ORDER - the rules of the client, refused here
@@ -3721,6 +3785,11 @@ async function openTheCustomer(customerId: string): Promise<void> {
   const stamp = beginRender();
 
   await paintCustomer(customerId, stamp);
+
+  // THE ANSWER THAT COMES LATE MOVES NOTHING - the reader walked away while
+  // the detail was on its way: the paint of the customer is stale and paints
+  // nothing, and the address of the browser stays where the reader walked.
+  if (!isCurrent(stamp)) return;
 
   navigate(`/customers/${customerId}`);
 }

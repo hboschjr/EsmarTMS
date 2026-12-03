@@ -374,6 +374,10 @@ export function renderCustomerDetail(context: CustomerDetailContext): HTMLElemen
     el('dd', {}, optionalText(customer?.created_at ?? null)),
     el('dt', {}, 'Created by'),
     el('dd', {}, optionalText(customer?.created_by ?? null)),
+    // THE ID OF THE CUSTOMER - it is a fact of the row and it is READ ONLY:
+    // the reader may never change it and there is no control for it.
+    el('dt', {}, 'Id'),
+    el('dd', {}, optionalText(customer?.id ?? null)),
   );
 
   const contactRows = context.contacts.map((contact) => {

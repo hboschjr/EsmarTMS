@@ -311,6 +311,13 @@ export interface LoadDetailContext {
   lockedLegTouched: ReadonlySet<string>;
   /** The refusal of the last action - and the place where it belongs. */
   message: ActionMessage | null;
+  /**
+   * THE REFUSAL OF THE EDIT OF A CLOSED ROW THAT IS HELD
+   *   The grant of the GIT is opened against the refusal of the GIT, and the
+   *   refusal of the edit is HELD while the grant is open: the grant carries it
+   *   and it comes back to the edit when the grant is done.
+   */
+  heldRefusal: ActionMessage | null;
   errors: Map<string, string>;
   onClose: LoadsContext['onClose'];
   onBack: () => void;
@@ -380,6 +387,16 @@ export interface LoadDetailContext {
   onCancelGrant: () => void;
   /** Saves a grant. */
   onSaveOverride: (values: OverrideValues, button: HTMLButtonElement) => void;
+  /**
+   * Called when the reader TYPES in the form of a grant - and when the leg
+   * that is chosen fills the truck, the value and the day.
+   *
+   * THE DRAFT FOLLOWS THE TYPING
+   *   The values that were typed are the defaults of the form the next time it
+   *   is painted, so that a paint of the same screen may never throw the work
+   *   of the reader away.
+   */
+  onOverrideTyped: (values: OverrideValues) => void;
   /** Opens the form of the edit of a closed load. */
   onEditClosedLoad: () => void;
   /** Throws the form of the edit of a closed load away. */
@@ -405,8 +422,15 @@ export interface LoadDetailContext {
    * Called when the reader TYPES in a field of the form of the edit of a closed
    * load - the draft follows the typing and the fields that were typed in are
    * the fields that go out with the write.
+   *
+   * THE MOMENT THAT IS NOT A MOMENT
+   *   The control of a moment is a control of the browser: a text that is not a
+   *   moment is the "bad input" of the control and its value becomes ''.  The
+   *   flag of that bad input comes with the typing of the moment - and it is
+   *   kept with the draft of the form, because a painted control has no bad
+   *   input any more.
    */
-  onLockedLoadTyped: (field: string, values: LockedLoadValues) => void;
+  onLockedLoadTyped: (field: string, values: LockedLoadValues, momentBadInput?: boolean) => void;
   /**
    * Called when the reader TYPES in a field of the form of the edit of a
    * closed leg.
@@ -846,6 +870,25 @@ export const LOCKED_LOAD_FIELDS = [
   'load_value_zar',
 ];
 
+/**
+ * The moments of the form of the edit of a closed load - the controls of the
+ * browser that hold a day AND a time.
+ *
+ * A text that is not a moment is the "bad input" of the control and its value
+ * becomes '' - and the flag of that bad input comes with the typing of the
+ * reader, because a painted control has no bad input any more.
+ */
+export const LOCKED_LOAD_MOMENTS = ['loadcon_sent_to_transporter_at', 'loadcon_sent_to_customer_at'];
+
+/** The fields of the form of a grant. */
+export const OVERRIDE_FIELDS = [
+  'leg_id',
+  'granted_vehicle_id',
+  'granted_value_zar',
+  'granted_delivery_date',
+  'reason',
+];
+
 /** The fields of the business of the form of the edit of a closed leg. */
 export const LOCKED_LEG_FIELDS = [
   'loading_address',
@@ -899,6 +942,13 @@ function gitRefusalOf(context: LoadDetailContext): string | null {
   // THE REFUSAL OF THE EDIT OF A CLOSED ROW - the edit of a closed load and
   // the edit of a closed leg.
   if (context.message && isGitRefusal(context.message.text)) return context.message.text;
+
+  // THE REFUSAL THAT IS HELD - the edit of a closed row was refused by the GIT
+  // and the grant that is opened against it carries the refusal while it is
+  // open.
+  if (context.heldRefusal && isGitRefusal(context.heldRefusal.text)) {
+    return context.heldRefusal.text;
+  }
 
   return null;
 }
@@ -1117,6 +1167,19 @@ function overrideForm(context: LoadDetailContext): HTMLElement {
   const dayControl = dayField.querySelector('input');
 
   /**
+   * The values of the form of the grant.
+   *
+   * @returns the values
+   */
+  const valuesOf = (): OverrideValues => ({
+    legId: valueOf(form, 'leg_id'),
+    reason: valueOf(form, 'reason'),
+    grantedVehicleId: valueOf(form, 'granted_vehicle_id'),
+    grantedValueZar: valueOf(form, 'granted_value_zar'),
+    grantedDeliveryDate: valueOf(form, 'granted_delivery_date'),
+  });
+
+  /**
    * Fills the form with the state of the leg that is chosen.
    *
    * @param leg the leg - null when there is none
@@ -1132,13 +1195,32 @@ function overrideForm(context: LoadDetailContext): HTMLElement {
     if (dayControl) dayControl.value = leg.delivery_date ?? '';
   };
 
-  // THE LEG CHANGES - the truck, the value and the day follow the leg.
+  // THE LEG CHANGES - the truck, the value and the day follow the leg, and
+  // the draft of the grant follows them too.
   if (legControl) {
     legControl.addEventListener('change', () => {
       const chosen = context.legs.find((leg) => leg.id === legControl.value);
 
       fillForLeg(chosen ?? null);
+
+      context.onOverrideTyped(valuesOf());
     });
+  }
+
+  // THE TYPING OF THE READER - the draft of the grant follows the typing, so
+  // that a paint of the same screen may never throw the work of the reader
+  // away.
+  for (const name of OVERRIDE_FIELDS) {
+    const control = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null;
+
+    if (!control) continue;
+
+    const report = (): void => {
+      context.onOverrideTyped(valuesOf());
+    };
+
+    control.addEventListener('input', report);
+    control.addEventListener('change', report);
   }
 
   // THE FORM OPENS WITH THE STATE OF THE LEG - but a form that was refused
@@ -1148,16 +1230,7 @@ function overrideForm(context: LoadDetailContext): HTMLElement {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
 
-    context.onSaveOverride(
-      {
-        legId: valueOf(form, 'leg_id'),
-        reason: valueOf(form, 'reason'),
-        grantedVehicleId: valueOf(form, 'granted_vehicle_id'),
-        grantedValueZar: valueOf(form, 'granted_value_zar'),
-        grantedDeliveryDate: valueOf(form, 'granted_delivery_date'),
-      },
-      save,
-    );
+    context.onSaveOverride(valuesOf(), save);
   });
 
   return form;
@@ -1248,7 +1321,11 @@ function lockedLoadEditForm(context: LoadDetailContext): HTMLElement {
     if (!control) continue;
 
     const report = (): void => {
-      context.onLockedLoadTyped(name, lockedLoadValuesOf(form));
+      context.onLockedLoadTyped(
+        name,
+        lockedLoadValuesOf(form),
+        LOCKED_LOAD_MOMENTS.includes(name) ? dayIsNotADay(control) : false,
+      );
     };
 
     control.addEventListener('input', report);
@@ -1542,10 +1619,12 @@ function financialValuesOfForm(form: HTMLFormElement): FinancialFormValues {
  *   that is refused, it is a clear that the contract of the money allows - the
  *   rate and the day of a row of ZAR only may be NULL.
  *
- * @param control the control of the day
+ * @param control the control of the day or of the moment
  * @returns true when the control does not carry a day of the calendar
  */
-function dayIsNotADay(control: HTMLInputElement | HTMLSelectElement): boolean {
+function dayIsNotADay(
+  control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+): boolean {
   return control.validity.badInput;
 }
 

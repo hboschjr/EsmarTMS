@@ -1189,6 +1189,27 @@ function idOf(filter: string | null): string | null {
 }
 
 /**
+ * Whether two ids are the same id.
+ *
+ * THE UUID OF POSTGRES DOES NOT CARE ABOUT THE CASE
+ *   The column uuid of PostgreSQL compares the ids without the case of their
+ *   letters: '11111111-1111-4111-8111-0000000000a6' and
+ *   '11111111-1111-4111-8111-0000000000A6' are ONE id and not two.  The fake
+ *   compares the ids of its rows and the ids of the calls in the same way, so
+ *   a deep link that carries the id in upper case finds the row that it is
+ *   the link of - like the database and not like a string.
+ *
+ * @param left  the id of the row
+ * @param right the id of the call
+ * @returns true when they are the same id
+ */
+function sameId(left: unknown, right: unknown): boolean {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+/**
  * The answer of the fake: a JSON body with the status.
  *
  * @param route  the way of the browser
@@ -1535,7 +1556,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     const rows = table === 'loads' ? state.loads : state.legs;
-    const row = rows.find((candidate) => candidate.id === id);
+    const row = rows.find((candidate) => sameId(candidate.id, id));
 
     if (!row) {
       await json(route, 200, []);
@@ -1665,7 +1686,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     if (id) {
-      const row = state.loads.find((candidate) => candidate.id === id);
+      const row = state.loads.find((candidate) => sameId(candidate.id, id));
 
       await json(route, 200, row ? [row] : []);
 
@@ -1684,7 +1705,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     const loadId = idOf(url.searchParams.get('load_id'));
-    const rows = state.legs.filter((leg) => !loadId || leg.load_id === loadId);
+    const rows = state.legs.filter((leg) => !loadId || sameId(leg.load_id, loadId));
 
     await json(route, 200, rows);
 
@@ -1707,7 +1728,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     // another transporter are never in it
     const rows = state.vehicles.filter(
       (vehicle) =>
-        (!wanted || vehicle.id === wanted || wanted.includes(vehicle.id)) &&
+        (!wanted || sameId(vehicle.id, wanted) || wanted.includes(vehicle.id)) &&
         (!transporter || vehicle.transporter_id === transporter),
     );
 
@@ -2033,7 +2054,7 @@ async function insertOverride(
     return;
   }
 
-  const leg = state.legs.find((candidate) => candidate.id === payload.leg_id);
+  const leg = state.legs.find((candidate) => sameId(candidate.id, payload.leg_id));
 
   if (!leg) {
     await json(route, 409, {
@@ -2047,7 +2068,7 @@ async function insertOverride(
   }
 
   const vehicleId = (textOf(payload.granted_vehicle_id) ?? leg.vehicle_id) as string | null;
-  const vehicle = state.vehicles.find((candidate) => candidate.id === vehicleId);
+  const vehicle = state.vehicles.find((candidate) => sameId(candidate.id, vehicleId));
 
   if (!vehicle) {
     await json(route, 409, {
@@ -2071,7 +2092,7 @@ async function insertOverride(
     return;
   }
 
-  const load = state.loads.find((candidate) => candidate.id === leg.load_id);
+  const load = state.loads.find((candidate) => sameId(candidate.id, leg.load_id));
 
   const row: MockOverride = {
     id: INSERTED_OVERRIDE_ID,

@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE ROUND 2 OF THE REVIEW OF UI-3 - THE MOCKED TESTS.
@@ -44,16 +44,15 @@ import {
   insertCallsOf,
   installMock,
   patchCallsOf,
-  STORAGE_KEY,
   USER_EMAIL,
   USER_EMAIL_TWO,
   USER_ID,
   USER_ID_TWO,
-  writeSession,
   type MockState,
 } from './support/supabase-mock';
 import {
   FORM,
+  GIT_COVER,
   LEG_UI3_CLOSED,
   LEG_UI3_ONE,
   LOAD_UI3,
@@ -62,12 +61,17 @@ import {
   closedLegEditButton,
   closedLoadEditButton,
   grantButton,
+  notesOfTheLoad,
+  openLoad,
+  refuseDelivery,
   signIn,
   withUi3Rows,
 } from './support/ui3';
-
-/** The refusal of the GIT - the bytes of the database. */
-const GIT_COVER = 'GIT: load value exceeds cover';
+import {
+  listenForSessions,
+  otherTabSignsIn,
+  waitForTheSessionOf,
+} from './support/sessions';
 
 /** A reason that the rule of the server accepts. */
 const REASON = 'The customer confirmed the value by phone';
@@ -88,62 +92,6 @@ const READERS = ['operations', 'finance', 'administration'];
 // the screen of the interface is small.  The timeout is short so that a test
 // that waits for a thing that is not there fails fast.
 test.setTimeout(40_000);
-
-/**
- * The card of the load that is on the screen.
- *
- * @param page the page of the browser
- * @returns the card
- */
-function loadCard(page: Page) {
-  return page
-    .locator('section.card')
-    .filter({ has: page.getByRole('heading', { name: 'The load', exact: true }) });
-}
-
-/**
- * The notes of the load that is on the screen.
- *
- * @param page the page of the browser
- * @returns the notes
- */
-function notesOfTheLoad(page: Page) {
-  return loadCard(page)
-    .locator('dl.facts > dt', { hasText: /^Notes$/ })
-    .locator('xpath=following-sibling::dd[1]');
-}
-
-/**
- * Opens a load of the fake from the list of the loads.
- *
- * THE ROW OPENS THE LOAD - it is a CLICK of the interface and NOT a reload
- * of the page: the state of the interface belongs to the page, and a reload
- * of the page would hide the leaks that this file is about.
- *
- * @param page the page of the browser
- * @param load the load of the fake - its loadcon tells the rows of the list
- *             apart and its notes tell the detail apart
- */
-async function openLoad(
-  page: Page,
-  load: { loadcon: string | null; notes: string | null },
-): Promise<void> {
-  const wanted = load.loadcon ?? '';
-
-  if (wanted === '') throw new Error('the load of the tests has no loadcon');
-
-  await page
-    .getByRole('row')
-    .filter({ hasText: wanted })
-    .getByRole('button', { name: /^open$/i })
-    .click();
-
-  await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}$/);
-
-  // THE DETAIL IS ON THE SCREEN - and not only the address of it.
-  await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
-  await expect(notesOfTheLoad(page)).toHaveText(load.notes ?? '');
-}
 
 /**
  * Goes back to the list of the loads - a CLICK and NOT a reload.
@@ -171,118 +119,6 @@ async function backToTheLoads(page: Page): Promise<void> {
 function forgetWrites(state: MockState): void {
   state.patchCalls = [];
   state.insertCalls = [];
-}
-
-/**
- * The probe of the session - what this tab heard of.
- *
- *   The SDK of Supabase tells the other tabs of a browser of a session that
- *   changed on the channel of the storage of that browser, and the app of
- *   this tab hears the very same message.  The probe listens on that channel:
- *   it is the way to prove that this tab heard of the session BEFORE the test
- *   goes on - a test that waits for a thing that may not happen proves
- *   nothing.
- *
- * @param page the page of the browser
- */
-async function listenForSessions(page: Page): Promise<void> {
-  await page.evaluate((name) => {
-    const win = window as unknown as { __sessions?: string[] };
-
-    win.__sessions = [];
-
-    const probe = new BroadcastChannel(name);
-
-    probe.addEventListener('message', (event) => {
-      const data = event.data as { session?: { user?: { id?: string } } } | null;
-
-      win.__sessions?.push(data?.session?.user?.id ?? '');
-    });
-  }, STORAGE_KEY);
-}
-
-/**
- * The users whose sessions this tab heard.
- *
- * @param page the page of the browser
- * @returns the ids of the users
- */
-async function heardUsers(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const win = window as unknown as { __sessions?: string[] };
-
-    return win.__sessions ?? [];
-  });
-}
-
-/**
- * The other tab of the same browser signs in - the session of a browser is
- * SHARED by its tabs.
- *
- * @param context the browser
- * @param page    the page that waits for the session
- * @param userId  the id of the user of the session
- * @param email   the e-mail of the user of the session
- */
-async function otherTabSignsIn(
-  context: BrowserContext,
-  page: Page,
-  userId: string,
-  email: string,
-): Promise<void> {
-  const other = await context.newPage();
-
-  // THE ORIGIN OF THE APP - the storage of the session belongs to the origin
-  // and to nothing else.
-  await other.goto('/loads');
-
-  // THE SESSION OF THE USER - into the storage of the browser, which every
-  // tab of that browser reads.
-  await writeSession(other, 3600, userId, email);
-
-  // ONLY THE SESSIONS FROM HERE ON COUNT
-  await page.evaluate(() => {
-    const win = window as unknown as { __sessions?: string[] };
-
-    win.__sessions = [];
-  });
-
-  // THE TAB READS THE SESSION AGAIN - the SDK of that tab reads the storage
-  // when it starts and it tells the other tabs of the session that it found.
-  await other.reload();
-}
-
-/**
- * Waits until this tab heard of a session of a user.
- *
- * @param page   the page of the browser
- * @param userId the id of the user of the session
- */
-async function waitForTheSessionOf(page: Page, userId: string): Promise<void> {
-  await expect.poll(() => heardUsers(page), { timeout: 20_000 }).toContain(userId);
-
-  // at the pace of a human
-  await page.waitForTimeout(2000);
-}
-
-/**
- * Delivers the load of the tests and the server refuses it - the refusal of
- * the GIT is what opens the way to the grant.
- *
- * @param page  the page of the browser
- * @param state the state of the fake
- */
-async function refuseDelivery(page: Page, state: MockState): Promise<void> {
-  // THE SERVER REFUSES THE DELIVERY - the GIT invariant of the cover
-  state.patchRefusal = GIT_COVER;
-
-  await page.getByRole('button', { name: /^deliver$/i }).first().click();
-
-  await expect(page.getByRole('dialog')).toBeVisible();
-
-  await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
-
-  await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 }
 
 /**
@@ -1009,11 +845,17 @@ test.describe('the answer that is late', () => {
 
     await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}$/);
 
+    // THE NUMBER OF THE READS OF THE TRUCKS - the paint of the detail of a
+    // load reads the trucks of its legs, so the count of the reads is ALREADY
+    // bigger than nothing here: only an INCREASE of that count proves that
+    // the answer of the server landed.
+    const readsBefore = state.vehicleReads;
+
     // THE ANSWER OF THE SERVER LANDS NOW - it belongs to the load that asked
     // for it and to nothing else.
     release();
 
-    await expect.poll(() => state.vehicleReads).toBeGreaterThan(0);
+    await expect.poll(() => state.vehicleReads).toBeGreaterThan(readsBefore);
 
     // THE OTHER LOAD IS ON THE SCREEN - the paint of it happened.
     await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();

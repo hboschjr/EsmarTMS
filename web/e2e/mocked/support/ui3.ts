@@ -45,7 +45,19 @@ import {
 //                    management may edit with a reason
 //   LOAD_UI3_CLOSED_B a SECOND CLOSED load - the other side of the route: a
 //                    form that is open on the first one may not walk to it
+//
+// THE HELPERS OF THE SPECS
+//   The card of the load and its notes, the way a load of the fake is opened
+//   from the list of the loads and the refusal of the GIT live here and not
+//   in a spec: the specs of the rounds of UI-3 need the very same helpers,
+//   and a helper that is written twice is a helper that one day answers
+//   something else.
 // ---------------------------------------------------------------------------
+
+/**
+ * The refusal of the GIT - the bytes of the database.
+ */
+export const GIT_COVER = 'GIT: load value exceeds cover';
 
 /** The name of every form of UI-3. */
 export const FORM = {
@@ -54,9 +66,19 @@ export const FORM = {
   lockedLeg: 'form[data-form="leg-locked-edit"]',
 } as const;
 
-/** The load of the tests - an active ML with two legs. */
+/**
+ * The load of the tests - an active ML with two legs.
+ *
+ * THE ID CARRIES LETTERS
+ *   The uuid of Postgres compares the ids without the case of their letters,
+ *   and the case of the letters of an id is a thing that only an id with
+ *   letters in it may show: the id of this load ends with an 'a', so the
+ *   deep link of it may carry it in upper case - like a link that a reader
+ *   copied from somewhere else and that a machine wrote with the letters of
+ *   its own.
+ */
 export const LOAD_UI3: MockLoad = {
-  id: '11111111-1111-4111-8111-000000000016',
+  id: '11111111-1111-4111-8111-0000000000a6',
   loadcon: 'E2E-MOCK-0016',
   kind: 'ML',
   status: 'active',
@@ -294,4 +316,80 @@ export function closedLegEditButton(page: Page, seq: number) {
     .locator('section.leg-block')
     .filter({ has: page.getByRole('heading', { name: `Leg ${seq}`, exact: true }) })
     .getByRole('button', { name: /^edit with reason$/i });
+}
+
+/**
+ * The card of the load that is on the screen.
+ *
+ * @param page the page of the browser
+ * @returns the card
+ */
+export function loadCard(page: Page) {
+  return page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'The load', exact: true }) });
+}
+
+/**
+ * The notes of the load that is on the screen.
+ *
+ * @param page the page of the browser
+ * @returns the notes
+ */
+export function notesOfTheLoad(page: Page) {
+  return loadCard(page)
+    .locator('dl.facts > dt', { hasText: /^Notes$/ })
+    .locator('xpath=following-sibling::dd[1]');
+}
+
+/**
+ * Opens a load of the fake from the list of the loads.
+ *
+ * THE ROW OPENS THE LOAD - it is a CLICK of the interface and NOT a reload
+ * of the page: the state of the interface belongs to the page, and a reload
+ * of the page would hide the leaks that the specs are about.
+ *
+ * @param page the page of the browser
+ * @param load the load of the fake - its loadcon tells the rows of the list
+ *             apart and its notes tell the detail apart
+ */
+export async function openLoad(
+  page: Page,
+  load: { loadcon: string | null; notes: string | null },
+): Promise<void> {
+  const wanted = load.loadcon ?? '';
+
+  if (wanted === '') throw new Error('the load of the tests has no loadcon');
+
+  await page
+    .getByRole('row')
+    .filter({ hasText: wanted })
+    .getByRole('button', { name: /^open$/i })
+    .click();
+
+  await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}$/);
+
+  // THE DETAIL IS ON THE SCREEN - and not only the address of it.
+  await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+  await expect(notesOfTheLoad(page)).toHaveText(load.notes ?? '');
+}
+
+/**
+ * Delivers the load of the tests and the server refuses it - the refusal of
+ * the GIT is what opens the way to the grant.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ */
+export async function refuseDelivery(page: Page, state: MockState): Promise<void> {
+  // THE SERVER REFUSES THE DELIVERY - the GIT invariant of the cover
+  state.patchRefusal = GIT_COVER;
+
+  await page.getByRole('button', { name: /^deliver$/i }).first().click();
+
+  await expect(page.getByRole('dialog')).toBeVisible();
+
+  await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+
+  await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 }

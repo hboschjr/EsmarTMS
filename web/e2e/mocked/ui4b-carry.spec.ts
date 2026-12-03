@@ -513,7 +513,7 @@ test.describe('the refusal that was HELD and the form that brought it', () => {
     await expect(theFormOfTheGrant(page)).toHaveCount(0);
   });
 
-  test('C3: the refusal that was held does not outlive the edit of ANOTHER closed leg', async ({
+  test('S3 (C3): the refusal that was held does not outlive the edit of ANOTHER closed leg', async ({
     context,
     page,
   }) => {
@@ -539,6 +539,23 @@ test.describe('the refusal that was HELD and the form that brought it', () => {
     await closedLegEditButton(page, 2).click();
 
     await expect(theFormOfTheLeg(page)).toHaveCount(1);
+
+    // THE BARRIER OF THE PAINT - the form of the SECOND leg is the form that
+    // is open: the click of the edit reads the trucks of the leg before it
+    // paints, and the form of the first leg is on the screen until then.
+    const secondLeg = page
+      .locator('section.leg-block')
+      .filter({ has: page.getByRole('heading', { name: 'Leg 2', exact: true }) });
+
+    await expect(secondLeg.locator(FORM.lockedLeg)).toHaveCount(1);
+
+    // S3 - THE REFUSAL OF THE FIRST CLOSED LEG IS NOT THE REFUSAL OF THE
+    // SECOND ONE: the grant that is still open shows NOTHING of it while the
+    // reader edits another closed leg.
+    expect(
+      await theFormOfTheGrant(page).getByRole('alert').allTextContents(),
+      'the open grant shows the refusal of another closed leg',
+    ).not.toContain(GIT_COVER);
 
     // THE CANCEL OF THE GRANT - and the refusal that was held is GONE with
     // the edit that brought it.

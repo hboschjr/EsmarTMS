@@ -3542,29 +3542,35 @@ async function patchOfUi4b(
     }
   }
 
+  // THE ROW THAT THE WRITE WOULD MAKE - the values are computed BEFORE the
+  // two unique indexes are looked at, and the stored row is touched ONLY when
+  // the write is accepted: a refused edit leaves the row exactly as it was,
+  // like the real database does.
+  const next: MockPodItem = { ...row };
+
   for (const column of WRITABLE_POD_ITEM_COLUMNS) {
     if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
 
     if (column === 'mandatory') {
-      row.mandatory = booleanOf(body.mandatory, row.mandatory);
+      next.mandatory = booleanOf(body.mandatory, row.mandatory);
       continue;
     }
 
     if (column === 'display_order') {
-      row.display_order = wholeNumberOf(body.display_order) ?? row.display_order;
+      next.display_order = wholeNumberOf(body.display_order) ?? row.display_order;
       continue;
     }
 
-    (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+    (next as unknown as Record<string, unknown>)[column] = textOf(body[column]);
   }
 
   // THE TWO UNIQUE INDEXES - the row that is written may not make a
   // duplicate of the document type or of the order of ANOTHER row.
   const sameType = state.podItems.some(
     (item) =>
-      !sameId(item.id, row.id) &&
-      sameId(item.customer_id, row.customer_id) &&
-      item.document_type === row.document_type,
+      !sameId(item.id, next.id) &&
+      sameId(item.customer_id, next.customer_id) &&
+      item.document_type === next.document_type,
   );
 
   if (sameType) {
@@ -3575,9 +3581,9 @@ async function patchOfUi4b(
 
   const sameOrder = state.podItems.some(
     (item) =>
-      !sameId(item.id, row.id) &&
-      sameId(item.customer_id, row.customer_id) &&
-      item.display_order === row.display_order,
+      !sameId(item.id, next.id) &&
+      sameId(item.customer_id, next.customer_id) &&
+      item.display_order === next.display_order,
   );
 
   if (sameOrder) {
@@ -3585,6 +3591,9 @@ async function patchOfUi4b(
 
     return;
   }
+
+  // THE WRITE IS ACCEPTED - the stored row takes the values NOW.
+  Object.assign(row, next);
 
   await answerWithTheRow(route, 200, prefer, { ...row });
 }

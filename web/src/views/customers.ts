@@ -203,8 +203,9 @@ export interface CustomersContext {
  */
 export function renderCustomers(context: CustomersContext): HTMLElement {
   const actions = el('div', { class: 'actions' });
+  const mayWrite = canWriteCustomers(context.role);
 
-  if (canWriteCustomers(context.role)) {
+  if (mayWrite) {
     const create = el(
       'button',
       { type: 'button', class: 'button button-primary' },
@@ -267,7 +268,9 @@ export function renderCustomers(context: CustomersContext): HTMLElement {
     { class: 'page' },
     renderNav({ current: 'customers', onNavigate: context.onNavigate }),
     el('div', { class: 'page-head' }, el('h1', {}, 'Customers'), actions),
-    context.creating
+    // THE FORM BELONGS TO A READER WHO MAY WRITE - a reader who may only read
+    // the list never gets the form of a create, whatever the state says.
+    context.creating && mayWrite
       ? customerForm('customer-create', {
           message: context.message,
           values: context.draft ?? {},

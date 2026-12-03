@@ -795,3 +795,150 @@ test.describe('there is no checklist of a leg - UI-4b', () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// THE EDIT OF A CONTACT AND OF A DOCUMENT - THE PROOF THAT THE EDIT IS STORED
+//
+//   The rows of the run carry the moment of the run in their names, so that a
+//   later run finds its own rows and nobody deletes anything.  The proof of
+//   the edit is on the screen after the reload AND in the database, read with
+//   the session of the reader.
+// ---------------------------------------------------------------------------
+
+test.describe('the edit of a contact and of a document of UI-4b', () => {
+  for (const role of WRITERS) {
+    test(`S4: ${role} edits a contact and a document of the checklist and reads them again`, async ({
+      page,
+    }) => {
+      skipWithoutPreview();
+      skipWithout(role);
+      skipWithoutProject();
+
+      await login(page, role);
+
+      await openTheCustomerOfTheSeed(page);
+
+      const customerId = /\/customers\/([0-9a-f-]{36})/i.exec(page.url())?.[1] ?? '';
+
+      expect(customerId).not.toBe('');
+
+      const stamp = Date.now();
+
+      // THE CONTACT - the row carries the moment of the run.
+      const fullName = `E2E UI4 Contact ${stamp}`;
+
+      await page.getByRole('button', { name: /^add contact$/i }).click();
+
+      const contact = theFormOfTheContact(page);
+
+      await expect(contact).toBeVisible();
+
+      await contact.locator('input[name="full_name"]').fill(fullName);
+      await contact.locator('input[name="email"]').fill('e2e-ui4-contact@example.test');
+      await contact.getByRole('button', { name: /^save$/i }).click();
+
+      await expect(contact).toHaveCount(0);
+
+      // THE DOCUMENT OF THE CHECKLIST - the order that is not used yet.
+      const documentType = `E2E UI4 POD ${stamp}`;
+
+      await page.getByRole('button', { name: /^add document$/i }).click();
+
+      const document = theFormOfTheDocument(page);
+
+      await expect(document).toBeVisible();
+
+      await document.locator('input[name="document_type"]').fill(documentType);
+      await document.getByRole('button', { name: /^save$/i }).click();
+
+      await expect(document).toHaveCount(0);
+
+      // THE EDIT OF THE CONTACT - the phone of the row of the run.
+      const phone = `08${stamp}`;
+
+      const contactRow = page
+        .getByRole('row')
+        .filter({ has: page.getByRole('cell', { name: fullName, exact: true }) });
+
+      await expect(contactRow).toHaveCount(1);
+
+      await contactRow.getByRole('button', { name: /^edit$/i }).click();
+
+      const editOfTheContact = page.locator('form[data-form^="contact-edit:"]');
+
+      await expect(editOfTheContact).toBeVisible();
+
+      await editOfTheContact.locator('input[name="phone"]').fill(phone);
+      await editOfTheContact.getByRole('button', { name: /^save$/i }).click();
+
+      await expect(editOfTheContact).toHaveCount(0);
+
+      // THE EDIT OF THE DOCUMENT - a document type of the run and no mandatory.
+      const editedType = `E2E UI4 POD edited ${stamp}`;
+
+      const documentRow = page
+        .getByRole('row')
+        .filter({ has: page.getByRole('cell', { name: documentType, exact: true }) });
+
+      await expect(documentRow).toHaveCount(1);
+
+      await documentRow.getByRole('button', { name: /^edit$/i }).click();
+
+      const editOfTheDocument = page.locator('form[data-form^="pod-edit:"]');
+
+      await expect(editOfTheDocument).toBeVisible();
+
+      await editOfTheDocument.locator('input[name="document_type"]').fill(editedType);
+      await editOfTheDocument.locator('input[name="mandatory"]').uncheck();
+      await editOfTheDocument.getByRole('button', { name: /^save$/i }).click();
+
+      await expect(editOfTheDocument).toHaveCount(0);
+
+      // THE EDITED VALUES ARE ON THE SCREEN AFTER THE PAGE WAS READ AGAIN.
+      await page.reload();
+
+      const contactRowAfter = page
+        .getByRole('row')
+        .filter({ has: page.getByRole('cell', { name: fullName, exact: true }) });
+
+      await expect(contactRowAfter).toHaveCount(1);
+      await expect(contactRowAfter.getByRole('cell', { name: phone, exact: true })).toBeVisible();
+
+      const documentRowAfter = page
+        .getByRole('row')
+        .filter({ has: page.getByRole('cell', { name: editedType, exact: true }) });
+
+      await expect(documentRowAfter).toHaveCount(1);
+      await expect(documentRowAfter.getByRole('cell', { name: 'No', exact: true })).toBeVisible();
+
+      // THE DATABASE - the edit is stored and the row of the contact is ONE.
+      const contacts = await rowsOfTheDatabase(
+        page,
+        'customer_contacts',
+        `?customer_id=eq.${customerId}&full_name=eq.${encodeURIComponent(fullName)}&select=id,full_name,phone`,
+      );
+
+      expect(contacts).toHaveLength(1);
+      expect(contacts[0].phone).toBe(phone);
+
+      const documents = await rowsOfTheDatabase(
+        page,
+        'pod_checklist_items',
+        `?customer_id=eq.${customerId}&document_type=eq.${encodeURIComponent(editedType)}&select=id,document_type,mandatory`,
+      );
+
+      expect(documents).toHaveLength(1);
+      expect(documents[0].mandatory).toBe(false);
+
+      // THE DOCUMENT TYPE OF THE CREATE IS GONE - the edit replaced it and it
+      // made no second row.
+      const gone = await rowsOfTheDatabase(
+        page,
+        'pod_checklist_items',
+        `?customer_id=eq.${customerId}&document_type=eq.${encodeURIComponent(documentType)}&select=id`,
+      );
+
+      expect(gone).toHaveLength(0);
+    });
+  }
+});

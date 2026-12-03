@@ -256,6 +256,42 @@ export function withUi3ClosedLoadB(state: MockState): MockState {
 }
 
 /**
+ * The SECOND closed leg of the closed load of the tests.
+ *
+ *   A closed load with TWO closed legs: the form of the edit of a closed leg
+ *   may be closed by the form of the edit of ANOTHER closed leg - and the
+ *   refusal that was HELD belongs to the leg that brought it and to no other.
+ */
+export const LEG_UI3_CLOSED_TWO: MockLeg = {
+  id: '22222222-2222-4222-8222-000000000030',
+  load_id: LOAD_UI3_CLOSED.id,
+  seq: 2,
+  status: 'delivered',
+  delivery_date: '2030-01-02',
+  vehicle_id: '33333333-3333-4333-8333-000000000037',
+  transporter_id: TRANSPORTER_ONE.id,
+  loading_address: 'E2E ui3 closed loading address two',
+  offloading_address: 'E2E ui3 closed offloading address two',
+  driver_id: DRIVER_ONE.id,
+};
+
+/**
+ * Puts the SECOND closed leg of the closed load of the tests into the state
+ * of the fake.
+ *
+ *   It is a leg of its own and a test that needs it asks for it - the rows of
+ *   the tests of UI-3 stay exactly as they are for the tests that do not need
+ *   a second closed leg.
+ *
+ * @param state the state of the fake
+ */
+export function withUi3SecondClosedLeg(state: MockState): MockState {
+  state.legs = [...state.legs, { ...LEG_UI3_CLOSED_TWO }];
+
+  return state;
+}
+
+/**
  * Signs in with the fake user of the fake project.
  *
  * THE LANDING OF THE READER

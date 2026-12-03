@@ -6,8 +6,9 @@ import { expect, test, type Page } from '@playwright/test';
 // WHAT IS PROVED HERE
 //   * the refusal of the GIT belongs to the edit of a closed LEG and to the
 //     grant that it opens (C2);
-//   * the refusal that was HELD does not outlive the form that brought it
-//     (C3);
+//   * the refusal that was HELD does not outlive the form that brought it -
+//     not when the reader cancels it, not when the server saves it and not
+//     when the edit of ANOTHER closed leg takes its place (C3);
 //   * the date of a closed LEG that is not a date is not a NULL (C4);
 //   * the fake of the database reads the ids of a list the way PostgreSQL
 //     reads them (C5).
@@ -74,6 +75,7 @@ import {
   openLoad,
   signIn,
   withUi3Rows,
+  withUi3SecondClosedLeg,
 } from './support/ui3';
 import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
 import { switchTab } from './support/redraw';
@@ -412,6 +414,11 @@ test.describe('the refusal of the GIT and the edit of a closed LEG', () => {
 
     // NOTHING WAS RETRIED - the write of the leg happened ONCE and the grant
     // was written ONCE.
+    //
+    // THE BARRIER OF THE NOTHING - a retry that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     expect(patchCallsOf(state, 'legs')).toHaveLength(1);
     expect(insertCallsOf(state, 'git_overrides')).toHaveLength(1);
   });
@@ -504,6 +511,48 @@ test.describe('the refusal that was HELD and the form that brought it', () => {
       .not.toContain(GIT_COVER);
 
     await expect(theFormOfTheGrant(page)).toHaveCount(0);
+  });
+
+  test('C3: the refusal that was held does not outlive the edit of ANOTHER closed leg', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi3SecondClosedLeg(withUi3Rows(freshState()));
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openLoad(page, LOAD_UI3_CLOSED);
+
+    await refuseTheEditOfTheClosedLeg(page, state);
+
+    // THE READER OPENS THE GRANT - the refusal is HELD while the grant is
+    // open.
+    await grantButton(page).click();
+
+    await expect(theFormOfTheGrant(page)).toHaveCount(1);
+
+    // THE READER OPENS THE EDIT OF ANOTHER CLOSED LEG - the edit that brought
+    // the refusal is closed and the grant still HOLDS the refusal.
+    await closedLegEditButton(page, 2).click();
+
+    await expect(theFormOfTheLeg(page)).toHaveCount(1);
+
+    // THE CANCEL OF THE GRANT - and the refusal that was held is GONE with
+    // the edit that brought it.
+    await theFormOfTheGrant(page).getByRole('button', { name: /^cancel$/i }).click();
+
+    await expect(theFormOfTheGrant(page)).toHaveCount(0);
+
+    await expect
+      .soft(grantButton(page), 'the way to the grant stayed after its origin was closed')
+      .toHaveCount(0, SOFT);
+
+    expect
+      .soft(await theAlerts(page), 'a refusal stayed after its origin was closed')
+      .not.toContain(GIT_COVER);
   });
 
   test('C3: a saved closed load leaves NO way to the grant behind', async ({ context, page }) => {
@@ -612,6 +661,11 @@ test.describe('the edit of a closed LEG and the date that is not a date', () => 
     await theFormOfTheLeg(page).getByRole('button', { name: /^save$/i }).click();
 
     // NOTHING GOES OUT - a date that is not a date is not a NULL.
+    //
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     expect(patchCallsOf(state, 'legs'), 'the date that is not a date went out').toHaveLength(0);
 
     // THE FORM IS STILL OPEN - with the reason that was typed.

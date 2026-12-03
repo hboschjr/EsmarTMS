@@ -13,10 +13,11 @@ import { expect, test } from '@playwright/test';
 //   * the order of the contacts and of the checklist;
 //   * the refusals of the server, shown UNCHANGED, with the draft of the
 //     reader kept beside them;
-//   * the write that changed no row, the double submit, the retry that never
-//     happens, the draft that survives a redraw and the draft that dies with
-//     the route or with the reader;
-//   * the late answer of the server that paints nothing;
+//   * the write that changed no row, the double submit of EVERY form of UI-4b,
+//     the retry that never happens, the draft that survives a redraw and the
+//     draft that dies with the route or with the reader;
+//   * the late answer of the server that paints nothing - and that does NOT
+//     open the customer that the database made late;
 //   * the four refusals of the form and the text that goes as it was typed;
 //   * the XSS of the texts and of the message of the server.
 //
@@ -173,6 +174,10 @@ test.describe('the landing of the roles of UI-4b', () => {
 
       await expect(page).toHaveURL(/\/no-access$/);
 
+      // THE BARRIER OF THE NOTHING - a request of the business that is on its
+      // way has the time to arrive before the log of the fake is read.
+      await page.waitForTimeout(500);
+
       expect(businessRequests(state)).toEqual([]);
       expect(requestsOf(state, 'loads')).toEqual([]);
     });
@@ -191,6 +196,10 @@ test.describe('the landing of the roles of UI-4b', () => {
     await signIn(page);
 
     await expect(page).toHaveURL(/\/no-access$/);
+
+    // THE BARRIER OF THE NOTHING - a request of the business that is on its
+    // way has the time to arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
 
     expect(businessRequests(state)).toEqual([]);
     expect(requestsOf(state, 'loads')).toEqual([]);
@@ -438,6 +447,11 @@ test.describe('the edit of a customer', () => {
     await form.getByRole('button', { name: /^cancel$/i }).click();
 
     await expect(form).toHaveCount(0);
+
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     expect(patchCallsOf(state, 'customers')).toHaveLength(0);
   });
 
@@ -837,12 +851,21 @@ test.describe('the checklist of a customer', () => {
     await form.locator('input[name="document_type"]').fill('E2E UI4 POD New');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE BARRIER OF THE ANSWER - the row of the item that was inserted is on
+    // the screen ONLY when the answer of the server painted it, and the rows
+    // of the fake are the rows that that answer made.
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI4 POD New' })).toHaveCount(1);
+
     // THE ORDER OF THE OTHER ITEMS IS THE ORDER THAT WAS THERE.
     expect(
       state.podItems
         .filter((item) => item.id !== INSERTED_POD_ITEM_ID)
         .map((item) => item.display_order),
     ).toEqual([1, 0, 0]);
+
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
 
     expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
   });
@@ -863,6 +886,16 @@ test.describe('the checklist of a customer', () => {
 
     await form.locator('input[name="document_type"]').fill('E2E UI4 POD New');
     await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the log of it is read.
+    await expect.poll(() => insertCallsOf(state, 'pod_checklist_items').length).toBe(1);
+
+    // THE BARRIER OF THE ANSWER - the write is over and the app is quiet: the
+    // log of the fake is the whole log of the write and of nothing else.
+    await expect(page.getByRole('row').filter({ hasText: 'E2E UI4 POD New' })).toHaveCount(1);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {});
 
     const writes = state.requests.filter(
       (request) => request.method === 'POST' || request.method === 'PATCH',
@@ -895,6 +928,10 @@ test.describe('the checklist of a customer', () => {
     ).toHaveCount(0);
 
     // NO REQUEST OF A CHECKLIST OF A LEG.
+    // THE BARRIER OF THE NOTHING - a request that is on its way has the time
+    // to arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     const tables = state.requests.map((request) => request.table);
 
     expect(tables.filter((table) => table.includes('pod') && table !== 'pod_checklist_items')).toEqual(
@@ -969,6 +1006,123 @@ test.describe('the write of UI-4b', () => {
     expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(1);
   });
 
+  test('sends ONE request when the reader submits the edit of a customer twice', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI4TWICE');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE IS ON ITS WAY - the button is disabled, but the FORM is not.
+    await expect.poll(() => patchCallsOf(state, 'customers').length).toBe(1);
+
+    // A SECOND SUBMIT OF THE FORM - the disabled button is no barrier for it.
+    await form.evaluate((element) => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+
+    await page.waitForTimeout(500);
+
+    release();
+
+    // EXACTLY ONE WRITE WENT OUT.
+    expect(patchCallsOf(state, 'customers')).toHaveLength(1);
+  });
+
+  test('sends ONE request when the reader submits the form of a new customer twice', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI4 Customer Twice');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE IS ON ITS WAY - the button is disabled, but the FORM is not.
+    await expect.poll(() => insertCallsOf(state, 'customers').length).toBe(1);
+
+    // A SECOND SUBMIT OF THE FORM - the disabled button is no barrier for it.
+    await form.evaluate((element) => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+
+    await page.waitForTimeout(500);
+
+    release();
+
+    // EXACTLY ONE WRITE WENT OUT.
+    expect(insertCallsOf(state, 'customers')).toHaveLength(1);
+  });
+
+  test('sends ONE request when the reader submits the form of the checklist twice', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD Twice');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE IS ON ITS WAY - the button is disabled, but the FORM is not.
+    await expect.poll(() => insertCallsOf(state, 'pod_checklist_items').length).toBe(1);
+
+    // A SECOND SUBMIT OF THE FORM - the disabled button is no barrier for it.
+    await form.evaluate((element) => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+
+    await page.waitForTimeout(500);
+
+    release();
+
+    // EXACTLY ONE WRITE WENT OUT.
+    expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(1);
+  });
+
   test('never retries a write that was refused', async ({ context, page }) => {
     const state = withUi4bRows(freshState());
 
@@ -987,6 +1141,10 @@ test.describe('the write of UI-4b', () => {
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect(form.getByRole('alert')).toHaveText(DUPLICATE_DOCUMENT_TYPE);
+
+    // THE BARRIER OF THE NOTHING - a retry that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
 
     expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(1);
   });
@@ -1110,6 +1268,50 @@ test.describe('the write of UI-4b', () => {
     await expect(page.getByText('the late refusal of the server')).toHaveCount(0);
   });
 
+  test('the create of a customer that comes late does NOT open the customer', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI4 Customer Late');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE IS ON ITS WAY - the request is in the log of the fake.
+    await expect.poll(() => insertCallsOf(state, 'customers').length).toBe(1);
+
+    // THE READER WALKS AWAY - the answer of the write is on its way.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // THE BARRIER OF THE ANSWER - the answer comes and the app is quiet.
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // THE PAGE STAYS ON THE LOADS - the customer that the database made is NOT
+    // opened under the reader that walked away.
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // AND NOTHING IS PAINTED - a late answer paints nothing.
+    expect(await theAlerts(page)).toEqual([]);
+  });
+
   test('paints NOTHING when the answer of a write comes after the reader came back', async ({
     context,
     page,
@@ -1214,6 +1416,10 @@ test.describe('the refusals of the forms of UI-4b', () => {
 
     await expect(form.getByRole('alert')).toHaveText(CUSTOMER_NAME_REFUSAL);
 
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     expect(patchCallsOf(state, 'customers')).toHaveLength(0);
   });
 
@@ -1239,6 +1445,10 @@ test.describe('the refusals of the forms of UI-4b', () => {
 
     await expect(form.getByRole('alert')).toHaveText(CONTACT_NAME_REFUSAL);
 
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
   });
 
@@ -1260,6 +1470,10 @@ test.describe('the refusals of the forms of UI-4b', () => {
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect(form.getByRole('alert')).toHaveText(DOCUMENT_TYPE_REFUSAL);
+
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
 
     expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
   });
@@ -1290,6 +1504,10 @@ test.describe('the refusals of the forms of UI-4b', () => {
       );
     }
 
+    // THE BARRIER OF THE NOTHING - a write that is on its way has the time to
+    // arrive before the log of the fake is read.
+    await page.waitForTimeout(500);
+
     expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
   });
 
@@ -1310,6 +1528,10 @@ test.describe('the refusals of the forms of UI-4b', () => {
 
     await form.locator('input[name="name"]').fill('Ünïcödé Ñ 9');
     await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => insertCallsOf(state, 'customers').length).toBe(1);
 
     const inserts = insertCallsOf(state, 'customers');
 

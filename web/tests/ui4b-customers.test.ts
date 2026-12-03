@@ -509,6 +509,20 @@ describe('podItemInsert - the INSERT of an item of the checklist', () => {
     expect(body.mandatory).toBe(false);
   });
 
+  it('sends an item that has NO mandatory value as MANDATORY', async () => {
+    const customers = await moduleOfTheCustomers();
+
+    // THE DEFAULT OF THE FORM - the control of the mandatory is CHECKED when
+    // the form opens, so an item that comes without a value of the mandatory
+    // is a MANDATORY item and never an optional one.
+    const body = customers.podItemInsert(CUSTOMER_ID, {
+      document_type: 'E2E UI4 POD baseline',
+      display_order: '0',
+    });
+
+    expect(body.mandatory).toBe(true);
+  });
+
   it('never sends the fields that belong to the server', async () => {
     const customers = await moduleOfTheCustomers();
 

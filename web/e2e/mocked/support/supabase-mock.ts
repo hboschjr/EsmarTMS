@@ -573,6 +573,12 @@ export interface MockState {
   userUpdates: number;
   /** The number of the reads of the list of the loads. */
   loadReads: number;
+  /**
+   * The number of the reads of the trucks that the fake ANSWERED - a read that
+   * waited for its release is counted when it goes out, so that a test may
+   * prove that a late answer has left the server (S4).
+   */
+  vehicleReads: number;
   /** The gate of the held answer of the reads of the loads - null when none. */
   holdLoads: Promise<void> | null;
   /** The gate of the held answer of the reads of the legs - null when none. */
@@ -966,6 +972,7 @@ export function freshState(): MockState {
     pkceBodies: [],
     userUpdates: 0,
     loadReads: 0,
+    vehicleReads: 0,
     holdLoads: null,
     holdLegs: null,
     holdVehicles: null,
@@ -1703,6 +1710,10 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
         (!wanted || vehicle.id === wanted || wanted.includes(vehicle.id)) &&
         (!transporter || vehicle.transporter_id === transporter),
     );
+
+    // THE ANSWER GOES OUT NOW - a test may prove that the late answer has
+    // left the server.
+    state.vehicleReads += 1;
 
     await json(route, 200, rows);
 

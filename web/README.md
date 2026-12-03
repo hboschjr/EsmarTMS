@@ -214,14 +214,16 @@ The seed must be **idempotent**: it has to top up and not double.
   the seed adds a NEW load for the scenario instead of touching the closed
   one - so the tests find their rows by the notes and take the open one.
 
-There are **two seed-test scenarios**: the seed of a **fresh** database (the
-rows are inserted) and the seed of a **legacy** database (the rows are
-already there - the seed tops them up and changes nothing).  The script
-`scripts/test-seed.sh` (from the root of the repository) applies the seed of
-the browser tests three times to a scratch database and says so:
+There are **three seed-test scenarios**: the seed of a **fresh** database (the
+rows are inserted), the seed of a **legacy** database (the rows are already
+there - the seed tops them up and changes nothing) and the seed of a
+database whose **fixtures have aged** (the dates of the scenarios of the GIT
+hold relative to today).  The script `scripts/test-seed.sh` (from the root of
+the repository) applies the seed of the browser tests three times to a
+scratch database and says so:
 
 ```
-scripts/test-seed.sh      # the summary is "SUMMARY: planned=29 passed=29 failed=0"
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=63 passed=63 failed=0"
 ```
 
 ---

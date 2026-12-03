@@ -1594,7 +1594,9 @@ fi
 #   * the MILESTONE side does not ESCAPE the deadlock: the write of the
 #     milestone ends with the ORDINARY refusal of the locked parent
 #     ('refused: the load <id> is locked and may not carry a milestone') and
-#     never with the raw error of the server;
+#     never with the raw error of the server; the refusal is judged on ONE
+#     error line and that line IS the refusal - nothing around it that is not
+#     the refusal;
 #   * the CLOSE committed: the session C has no error and the load is
 #     'cancelled';
 #   * NO milestone is stored: the two sides of the race are never both and
@@ -1771,6 +1773,26 @@ be1_c3_deadlocks_after="$("${PSQL[@]}" -c "
   select deadlocks from pg_stat_database where datname = current_database();" \
   2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
+# THE OUTPUT OF THE TWO SESSIONS
+#
+#   The milestone side is judged on the WHOLE of its error line and on the
+#   NUMBER of its error lines: the refusal of the locked parent is ONE line
+#   and that line IS the refusal - nothing around it that is not the refusal
+#   (the detail of a deadlock, a second error, a hint) may be in the line.
+#
+#   THE MARKER OF PSQL IS NOT PART OF THE REFUSAL
+#     psql writes the place of the error in front of it ("psql:<file>:<line>:
+#     ERROR:  ..."), and that place changes with the scratch directory of the
+#     run.  The marker and the place are taken away and what is left has to be
+#     the refusal - the WHOLE of it and nothing else.
+be1_c3_m_error_lines="$(grep -c -i 'error' "$work/be1_c3_m.out" || true)"
+be1_c3_m_error="$(grep -i 'error' "$work/be1_c3_m.out" | head -n 1 | awk '{
+  line = $0
+  at = index(line, "ERROR:")
+  if (at > 0) line = substr(line, at + 6)
+  sub(/^[ \t]+/, "", line)
+  print line
+}' | tr -d '\r')"
 be1_c3_m_out="$(grep -i 'error' "$work/be1_c3_m.out" | head -n 2 | tr '\n' ' ')"
 be1_c3_c_out="$(grep -i 'error' "$work/be1_c3_c.out" | head -n 2 | tr '\n' ' ')"
 be1_c3_mile="$("${PSQL[@]}" -c "
@@ -1811,15 +1833,18 @@ fi
 #   The deadlock may never escape to the caller and the milestone may never be
 #   stored.
 if [ -z "${BE1_C3_FAILURE:-}" ]; then
-  case "$be1_c3_m_out" in
+  case "$be1_c3_m_error" in
     *"deadlock detected"*)
       BE1_C3_FAILURE="the deadlock escaped on the milestone side - the write of the milestone ended with the error of the server"
       ;;
-    *"refused: the load ${BE1_C3_LOAD_ID} is locked and may not carry a milestone"*)
-      : # the exact refusal of the locked parent
-      ;;
     *)
-      BE1_C3_FAILURE="the milestone session did not get the refusal of the locked parent - it had to get exactly [refused: the load ${BE1_C3_LOAD_ID} is locked and may not carry a milestone]"
+      # ONE error line and that line IS the refusal - not a part of it and
+      # not a part of something else.
+      if [ "${be1_c3_m_error_lines:-0}" != "1" ]; then
+        BE1_C3_FAILURE="the milestone session had ${be1_c3_m_error_lines:-0} error lines - it had to have exactly ONE"
+      elif [ "$be1_c3_m_error" != "refused: the load ${BE1_C3_LOAD_ID} is locked and may not carry a milestone" ]; then
+        BE1_C3_FAILURE="the milestone session did not get the refusal of the locked parent - it had to get exactly [refused: the load ${BE1_C3_LOAD_ID} is locked and may not carry a milestone] and it got [${be1_c3_m_error:-no error}]"
+      fi
       ;;
   esac
 fi

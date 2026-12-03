@@ -563,6 +563,18 @@ export interface MockState {
    * A read that is broken is an ERROR and never an empty list.
    */
   readFailures: Record<string, number>;
+  /**
+   * The reads that are broken WHEN THEY ARE RELEASED - the table and the
+   * status of the answer.
+   *
+   *   The table is the table of the read, exactly as it is in the address of
+   *   the call: "loads", "legs" or "transporter_vehicles".
+   *
+   *   A read that waits for the release of the test may END with an error:
+   *   the failure happens at the moment of the release and not before it.
+   *   A test may then prove that a late ERROR paints nothing (G1).
+   */
+  heldReadFailures: Record<string, number>;
   /** The URLs of the calls of the refresh of the token. */
   refreshCalls: string[];
   /** The URLs of the calls of the exchange of the code of the reset. */
@@ -967,6 +979,7 @@ export function freshState(): MockState {
     postChangesNoRow: false,
     managementSwitchOff: false,
     readFailures: {},
+    heldReadFailures: {},
     refreshCalls: [],
     pkceCalls: [],
     pkceBodies: [],
@@ -1210,6 +1223,23 @@ function sameId(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * Whether a list of ids holds an id.
+ *
+ * THE CASE OF THE LETTERS
+ *   The ids of a query and the ids of the rows are compared without the case
+ *   of their letters, exactly like the column uuid of PostgreSQL does: the
+ *   list of the ids of a query ("in.(a,b)") holds an id when it holds it
+ *   without the case of its letters.
+ *
+ * @param ids  the ids of the query
+ * @param id   the id of the row
+ * @returns true when the list holds the id
+ */
+function includesId(ids: readonly string[], id: unknown): boolean {
+  return ids.some((candidate) => sameId(candidate, id));
+}
+
+/**
  * The answer of the fake: a JSON body with the status.
  *
  * @param route  the way of the browser
@@ -1363,6 +1393,35 @@ async function answerAuth(route: Route, state: MockState): Promise<void> {
   }
 
   await json(route, 404, { message: 'not found', code: '404' });
+}
+
+/**
+ * The failure of a read that was HELD - the answer of a read that waited for
+ * the release of the test may END with an error.
+ *
+ * THE FAILURE IS AT THE MOMENT OF THE RELEASE
+ *   A read that is broken before it is held never reaches the gate: the
+ *   failure of a held read happens when the test releases it, and that is the
+ *   moment of the answer that comes late.
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ * @param table the table that was read
+ * @returns true when the answer was the failure
+ */
+async function answerHeldFailure(route: Route, state: MockState, table: string): Promise<boolean> {
+  const failure = state.heldReadFailures[table];
+
+  if (failure === undefined) return false;
+
+  await json(route, failure, {
+    code: 'XX000',
+    message: 'the fake database is broken',
+    details: null,
+    hint: null,
+  });
+
+  return true;
 }
 
 /**
@@ -1538,7 +1597,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     if (table === 'leg_milestones') {
-      const row = state.milestones.find((candidate) => candidate.id === id);
+      const row = state.milestones.find((candidate) => sameId(candidate.id, id));
 
       if (!row) {
         await json(route, 200, []);
@@ -1673,6 +1732,9 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     if (state.holdLoads) {
       state.heldReads += 1;
       await state.holdLoads;
+
+      // THE HELD READ MAY END WITH AN ERROR.
+      if (await answerHeldFailure(route, state, table)) return;
     }
 
     // EVERY read of the list is counted: a test may prove that a render
@@ -1702,6 +1764,9 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     if (state.holdLegs) {
       state.heldReads += 1;
       await state.holdLegs;
+
+      // THE HELD READ MAY END WITH AN ERROR.
+      if (await answerHeldFailure(route, state, table)) return;
     }
 
     const loadId = idOf(url.searchParams.get('load_id'));
@@ -1716,6 +1781,10 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     if (state.holdVehicles) {
       state.heldReads += 1;
       await state.holdVehicles;
+
+      // THE HELD READ MAY END WITH AN ERROR - and the error that comes late
+      // paints nothing (G1).
+      if (await answerHeldFailure(route, state, table)) return;
     }
 
     const wanted = idOf(url.searchParams.get('id'));
@@ -1728,8 +1797,10 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     // another transporter are never in it
     const rows = state.vehicles.filter(
       (vehicle) =>
-        (!wanted || sameId(vehicle.id, wanted) || wanted.includes(vehicle.id)) &&
-        (!transporter || vehicle.transporter_id === transporter),
+        (!wanted ||
+          sameId(vehicle.id, wanted) ||
+          wanted.toLowerCase().includes(vehicle.id.toLowerCase())) &&
+        (!transporter || sameId(vehicle.transporter_id, transporter)),
     );
 
     // THE ANSWER GOES OUT NOW - a test may prove that the late answer has
@@ -1749,7 +1820,9 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
     // the list of the drivers is FILTERED on the transporter - the drivers of
     // another transporter are never in it
-    const rows = state.drivers.filter((driver) => !transporter || driver.transporter_id === transporter);
+    const rows = state.drivers.filter(
+      (driver) => !transporter || sameId(driver.transporter_id, transporter),
+    );
 
     await json(route, 200, rows);
 
@@ -1770,7 +1843,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
   if (table === 'leg_milestones') {
     const legId = idOf(url.searchParams.get('leg_id'));
-    const rows = state.milestones.filter((row) => !legId || row.leg_id === legId);
+    const rows = state.milestones.filter((row) => !legId || sameId(row.leg_id, legId));
 
     await json(route, 200, rows);
 
@@ -1795,7 +1868,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     const wanted = idsOf(url.searchParams.get('leg_id'));
 
     const rows = state.financials.filter((row) => {
-      if (wanted.length > 0 && !wanted.includes(row.leg_id)) return false;
+      if (wanted.length > 0 && !includesId(wanted, row.leg_id)) return false;
       if (role === 'operations') return row.entered_by === sub;
 
       return true;
@@ -1820,7 +1893,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     const wanted = idsOf(url.searchParams.get('leg_id'));
 
     const rows = state.overrides.filter(
-      (row) => wanted.length === 0 || wanted.includes(row.leg_id),
+      (row) => wanted.length === 0 || includesId(wanted, row.leg_id),
     );
 
     await json(route, 200, rows);
@@ -2081,7 +2154,7 @@ async function insertOverride(
     return;
   }
 
-  if (leg.transporter_id && vehicle.transporter_id !== leg.transporter_id) {
+  if (leg.transporter_id && !sameId(vehicle.transporter_id, leg.transporter_id)) {
     await json(route, 409, {
       code: 'P0001',
       message: 'refused: the truck of the grant belongs to another transporter',
@@ -2130,7 +2203,7 @@ async function insertOverride(
  * @returns the grants of the leg
  */
 export function overridesOf(state: MockState, legId: string): MockOverride[] {
-  return state.overrides.filter((row) => row.leg_id === legId);
+  return state.overrides.filter((row) => sameId(row.leg_id, legId));
 }
 
 /**
@@ -2210,7 +2283,7 @@ async function insertFinancial(
   const payload = (body ?? {}) as Record<string, unknown>;
   const legId = typeof payload.leg_id === 'string' ? payload.leg_id : '';
 
-  if (state.financials.some((row) => row.leg_id === legId)) {
+  if (state.financials.some((row) => sameId(row.leg_id, legId))) {
     await json(route, 409, {
       code: '23505',
       message: 'duplicate key value violates unique constraint "leg_financials_pkey"',
@@ -2264,7 +2337,7 @@ async function patchFinancial(
   sub: string | null,
 ): Promise<void> {
   const wanted = idsOf(url.searchParams.get('leg_id'));
-  const row = state.financials.find((candidate) => wanted.includes(candidate.leg_id));
+  const row = state.financials.find((candidate) => includesId(wanted, candidate.leg_id));
 
   // A WRITE THAT MATCHED NO ROW - the server answers 200 with an empty list
   // and the interface must not call that a success.
@@ -2562,5 +2635,5 @@ export function loadWithNotes(state: MockState, notes: string): MockLoad | null 
  * @returns the row of the money, or null when the leg has none
  */
 export function financialOf(state: MockState, legId: string): MockFinancial | null {
-  return state.financials.find((row) => row.leg_id === legId) ?? null;
+  return state.financials.find((row) => sameId(row.leg_id, legId)) ?? null;
 }

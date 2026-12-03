@@ -1094,7 +1094,12 @@ export function holdPickList(state: MockState, transporterId: string): () => voi
 async function holdPickListOf(state: MockState, transporter: string | null): Promise<void> {
   if (transporter === null) return;
   if (state.holdPickListGate === null) return;
-  if (state.holdPickListTransporterId !== transporter) return;
+
+  // THE CASE OF THE LETTERS - the column uuid of PostgreSQL compares the ids
+  // without the case of their letters: the pick-list of the transporter of the
+  // query is the pick-list of that transporter and not of another one that
+  // carries the same id in another case.
+  if (!sameId(state.holdPickListTransporterId, transporter)) return;
 
   const gate = state.holdPickListGate;
 
@@ -1718,8 +1723,10 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     // The row of the caller - the second user of the fake project is
-    // MANAGEMENT, the first one is the role of the state of the test.
-    const role = state.currentUserId === USER_ID_TWO ? ROLE_TWO : state.role;
+    // MANAGEMENT, the first one is the role of the state of the test.  The
+    // column uuid of PostgreSQL compares the ids without the case of their
+    // letters.
+    const role = sameId(state.currentUserId, USER_ID_TWO) ? ROLE_TWO : state.role;
 
     await json(route, 200, [{ role, active: state.active }]);
 
@@ -1737,25 +1744,30 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       if (await answerHeldFailure(route, state, table)) return;
     }
 
-    // EVERY read of the list is counted: a test may prove that a render
-    // really happened while the pop-up was open (C3, C4, C5).
-    state.loadReads += 1;
+    // THE BODY OF THE ANSWER - the rows that the reader asked for.
+    let body: unknown;
 
     if (state.zeroRows) {
-      await json(route, 200, []);
-
-      return;
-    }
-
-    if (id) {
+      body = [];
+    } else if (id) {
       const row = state.loads.find((candidate) => sameId(candidate.id, id));
 
-      await json(route, 200, row ? [row] : []);
-
-      return;
+      body = row ? [row] : [];
+    } else {
+      body = state.loads;
     }
 
-    await json(route, 200, state.loads);
+    await json(route, 200, body);
+
+    // EVERY read of the list is counted: a test may prove that a render
+    // really happened while the pop-up was open (C3, C4, C5).
+    //
+    // THE COUNT IS THE COUNT OF THE ANSWERED READS
+    //   The read is counted when its answer has LEFT the server and not when
+    //   it was asked for: a test that waits for the count and that looks at
+    //   the screen after it looks at the screen of THAT answer - and not at
+    //   the screen that was there before it (C6).
+    state.loadReads += 1;
 
     return;
   }
@@ -1787,7 +1799,12 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       if (await answerHeldFailure(route, state, table)) return;
     }
 
-    const wanted = idOf(url.searchParams.get('id'));
+    // THE LIST OF THE TRUCKS - "id=eq.<id>" is ONE id and "id=in.(<a>,<b>)"
+    // is the list of the ids of the query.  EVERY id of the list is used and
+    // every id is compared without the case of its letters, exactly like the
+    // column uuid of PostgreSQL does: a truck of the list is a truck of the
+    // list and not a truck whose id is PART of the id of another one.
+    const wanted = idsOf(url.searchParams.get('id'));
     const transporter = idOf(url.searchParams.get('transporter_id'));
 
     // THE ANSWER OF THE PICK-LIST MAY BE LATE - a test holds it (S2).
@@ -1797,17 +1814,20 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     // another transporter are never in it
     const rows = state.vehicles.filter(
       (vehicle) =>
-        (!wanted ||
-          sameId(vehicle.id, wanted) ||
-          wanted.toLowerCase().includes(vehicle.id.toLowerCase())) &&
+        (wanted.length === 0 || includesId(wanted, vehicle.id)) &&
         (!transporter || sameId(vehicle.transporter_id, transporter)),
     );
 
     // THE ANSWER GOES OUT NOW - a test may prove that the late answer has
     // left the server.
-    state.vehicleReads += 1;
-
     await json(route, 200, rows);
+
+    // THE COUNT IS THE COUNT OF THE ANSWERED READS
+    //   The read of the trucks is counted when its answer has LEFT the server
+    //   and not when it was asked for: a test that waits for the count and
+    //   that looks at the screen after it looks at the screen of THAT answer
+    //   - and not at the screen that was there before it (C6).
+    state.vehicleReads += 1;
 
     return;
   }
@@ -1869,7 +1889,12 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
     const rows = state.financials.filter((row) => {
       if (wanted.length > 0 && !includesId(wanted, row.leg_id)) return false;
-      if (role === 'operations') return row.entered_by === sub;
+
+      // THE OWNERSHIP - the column uuid of PostgreSQL compares the ids without
+      // the case of their letters: the row of the caller is the row of the
+      // caller and not of another one that carries the same id in another
+      // case.
+      if (role === 'operations') return sameId(row.entered_by, sub);
 
       return true;
     });
@@ -2238,7 +2263,12 @@ function idsOf(filter: string | null): string[] {
  */
 function roleOfCaller(state: MockState, sub: string | null): string {
   if (!sub) return 'anonymous';
-  if (sub === USER_ID_TWO) return ROLE_TWO;
+
+  // THE CASE OF THE LETTERS - the column uuid of PostgreSQL compares the ids
+  // without the case of their letters: the caller that is the second user is
+  // the second user and not another one that carries the same id in another
+  // case.
+  if (sameId(sub, USER_ID_TWO)) return ROLE_TWO;
 
   return state.role;
 }
@@ -2362,8 +2392,10 @@ async function patchFinancial(
   }
 
   if (role === 'operations') {
-    // THE RLS - the row of another user is not visible to the writer.
-    if (row.entered_by !== sub) {
+    // THE RLS - the row of another user is not visible to the writer.  The
+    // column uuid of PostgreSQL compares the ids without the case of their
+    // letters: the row of the caller is the row of the caller.
+    if (!sameId(row.entered_by, sub)) {
       await json(route, 200, []);
 
       return;

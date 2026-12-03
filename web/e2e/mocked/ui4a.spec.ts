@@ -87,6 +87,7 @@ import {
   withUi3Rows,
 } from './support/ui3';
 import { switchTab } from './support/redraw';
+import { waitForThePaint, waitForTheQuiet } from './support/paint';
 
 /** The reason that the reader of the tests types. */
 const REASON = 'E2E ui4a the customer confirmed it';
@@ -416,11 +417,17 @@ test.describe('the grant of the GIT and the work of the reader', () => {
 
     // THE SAME READER PAINTS THE PAGE AGAIN - the tab goes away and comes
     // back.
+    //
+    // THE BARRIER - the test looks at the form only when the paint of the
+    // answer of the server is over: a test that looks at the form that was
+    // on the screen before the paint proves nothing (C6).
     const readsBefore = state.loadReads;
 
-    await switchTab(page);
+    await waitForThePaint(page, theFormOfTheGrant(page), async () => {
+      await switchTab(page);
 
-    await expect.poll(() => state.loadReads).toBeGreaterThan(readsBefore);
+      await expect.poll(() => state.loadReads).toBeGreaterThan(readsBefore);
+    });
 
     // EVERY FIELD KEEPS WHAT THE READER HAD.
     await expect
@@ -463,11 +470,17 @@ test.describe('the grant of the GIT and the work of the reader', () => {
     await theFormOfTheGrant(page).getByLabel('Leg', { exact: true }).selectOption(LEG_UI3_TWO.id);
 
     // THE SAME READER PAINTS THE PAGE AGAIN.
+    //
+    // THE BARRIER - the test looks at the form only when the paint of the
+    // answer of the server is over: a test that looks at the form that was
+    // on the screen before the paint proves nothing (C6).
     const readsBefore = state.loadReads;
 
-    await switchTab(page);
+    await waitForThePaint(page, theFormOfTheGrant(page), async () => {
+      await switchTab(page);
 
-    await expect.poll(() => state.loadReads).toBeGreaterThan(readsBefore);
+      await expect.poll(() => state.loadReads).toBeGreaterThan(readsBefore);
+    });
 
     // THE LEG IS STILL CHOSEN.
     await expect(theFormOfTheGrant(page).getByLabel('Leg', { exact: true })).toHaveValue(
@@ -590,7 +603,13 @@ test.describe('the refusal of the GIT and the forms that carry it', () => {
     await theFormOfTheGrant(page).getByRole('button', { name: /^save$/i }).click();
 
     // THE REFUSAL OF THE GRANT IS IN THE GRANT.
-    await expect(theFormOfTheGrant(page).getByRole('alert')).toBeVisible();
+    //   The words of the refusal of the grant - and NOT the alert of the
+    //   refusal that was HELD: that one is already on the screen before the
+    //   save, and a Cancel that lands while the write is on its way does
+    //   NOTHING at all.
+    await expect(
+      theFormOfTheGrant(page).getByText('The reason needs ten visible characters and a letter or a digit.'),
+    ).toBeVisible();
 
     await theFormOfTheGrant(page).getByRole('button', { name: /^cancel$/i }).click();
 
@@ -670,10 +689,17 @@ test.describe('the answer that comes late and the page that the reader came back
 
     const readsBefore = state.vehicleReads;
 
-    // THE ANSWER OF THE SERVER LANDS NOW.
-    release();
+    // THE ANSWER OF THE SERVER LANDS NOW - and the page has its chance to
+    // paint it.
+    //
+    // THE BARRIER - a paint of a late answer reads the load again: the test
+    // waits until the reads of the fake stand still and proves afterwards
+    // that the form of the grant was NOT painted (C6).
+    await waitForTheQuiet(page, () => state.loadReads, async () => {
+      release();
 
-    await expect.poll(() => state.vehicleReads).toBeGreaterThan(readsBefore);
+      await expect.poll(() => state.vehicleReads).toBeGreaterThan(readsBefore);
+    });
 
     // THE FORM OF THE GRANT IS NOT ON THE PAGE - the form belongs to the
     // page that opened it.
@@ -708,10 +734,17 @@ test.describe('the answer that comes late and the page that the reader came back
 
     const readsBefore = state.vehicleReads;
 
-    // THE ANSWER OF THE SERVER LANDS NOW.
-    release();
+    // THE ANSWER OF THE SERVER LANDS NOW - and the page has its chance to
+    // paint it.
+    //
+    // THE BARRIER - a paint of a late answer reads the load again: the test
+    // waits until the reads of the fake stand still and proves afterwards
+    // that the form of the leg was NOT painted (C6).
+    await waitForTheQuiet(page, () => state.loadReads, async () => {
+      release();
 
-    await expect.poll(() => state.vehicleReads).toBeGreaterThan(readsBefore);
+      await expect.poll(() => state.vehicleReads).toBeGreaterThan(readsBefore);
+    });
 
     // THE FORM OF THE LEG IS NOT ON THE PAGE.
     await expect(page.locator(FORM.lockedLeg)).toHaveCount(0);
@@ -754,9 +787,21 @@ test.describe('the answer that comes late and the page that the reader came back
 
     // THE REFUSAL LANDS NOW - it belongs to the write that was made and to
     // NOTHING else.
-    release();
+    //
+    // THE BARRIER - the wait is for the ANSWER of the write and not for the
+    // write itself: the number of the writes is the same before the answer
+    // and after it, and a test that waits for the number waits for nothing
+    // (C6).
+    const answered = page.waitForResponse(
+      (response) =>
+        response.url().includes('/rest/v1/loads') && response.request().method() === 'PATCH',
+    );
 
-    await expect.poll(() => state.patchCalls.length).toBe(1);
+    await waitForTheQuiet(page, () => state.loadReads, async () => {
+      release();
+
+      await answered;
+    });
 
     // NOTHING OF THE REFUSAL IS ON THE PAGE - no alert of it and no form.
     expect(await theAlerts(page)).not.toContain(GIT_COVER);

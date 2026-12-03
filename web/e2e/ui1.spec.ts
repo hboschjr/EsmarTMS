@@ -34,7 +34,16 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 //   * the refusal of the database is shown in a box with the role "alert";
 //   * the control that logs out says "Log out";
 //   * the page that sets a new password is /reset-password;
-//   * a user without a usable app_users row sees the text "No access".
+//   * a user without a usable app_users row sees the text "No access";
+//   * the landing of the reader is the landing of HIS role: administration
+//     lands on /customers and the other office roles land on /loads.
+//
+// THE LANDING OF THE READER:
+//   administration lands on the customers (UI-4b) and the other office roles
+//   land on the loads.  The helpers of this file follow that landing: the
+//   helper of the loads takes both landings and walks a reader that landed on
+//   the customers to the loads through the nav, and the test of the roles
+//   proves the landing of administration itself.
 //
 // THE WRITES - THE TESTS WAIT FOR THEM:
 //   the answer "yes" starts the write of the interface: a PATCH to the table
@@ -85,12 +94,14 @@ type Role = (typeof ROLES)[number];
  * S8 of the review of Dennis: the name of the test of the user without a
  * usable app_users row said that it lands on the loads - it lands on the
  * page of NO ACCESS.
+ *
+ * The landing of administration is the CUSTOMERS (UI-4b) and not the loads.
  */
 const ROLE_TITLES: Record<Role, string> = {
   OPERATIONS: 'OPERATIONS signs in and lands on the loads',
   MANAGEMENT: 'MANAGEMENT signs in and lands on the loads',
   FINANCE: 'FINANCE signs in and lands on the loads',
-  ADMINISTRATION: 'ADMINISTRATION signs in and lands on the loads',
+  ADMINISTRATION: 'ADMINISTRATION signs in and lands on the customers',
   NOACCESS: 'NOACCESS signs in and lands on the no-access page',
 };
 
@@ -115,14 +126,51 @@ function skipWithoutPreview(): void {
   test.skip(!process.env.E2E_BASE_URL, 'E2E_BASE_URL is not set');
 }
 
-/** Signs a test user in. */
-async function login(page: Page, role: Role): Promise<void> {
+/**
+ * Signs a test user in - and says NOTHING about the screen that follows.
+ *
+ * The user without a usable app_users row lands on the page of NO ACCESS and
+ * the helper of the tests must not wait for a landing that will never come:
+ * that is why the sign in and the wait for the landing are two helpers.
+ *
+ * @param page the page of the browser
+ * @param role the role
+ */
+async function signIn(page: Page, role: Role): Promise<void> {
   const { email, password } = credentials(role);
 
   await page.goto('/login');
   await page.locator('input[name="email"]').fill(email);
   await page.locator('input[name="password"]').fill(password);
   await page.getByRole('button', { name: /sign in|log in/i }).click();
+}
+
+/**
+ * Signs a test user in and leaves the reader on the LIST OF THE LOADS.
+ *
+ * THE LANDING OF THE READER
+ *   Administration lands on the customers (UI-4b) and the other office roles
+ *   land on the loads.  The helper takes both landings - and ONLY those two:
+ *   the page of no access and the login page FAIL the wait - and it leaves
+ *   every caller on the list of the loads: a reader that landed on the
+ *   customers walks to the loads through the nav of the office screens.
+ *
+ * @param page the page of the browser
+ * @param role the role
+ */
+async function login(page: Page, role: Role): Promise<void> {
+  await signIn(page, role);
+
+  // THE LANDING IS THE ONE OF THE ROLE - the loads or the customers.
+  await expect(page).toHaveURL(/\/(loads|customers)/);
+
+  // THE CALLERS OF THIS HELPER WANT THE LIST OF THE LOADS.
+  if (new URL(page.url()).pathname !== '/loads') {
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+    await expect(page.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+  }
 }
 
 /** Every row of the loads list that carries the given notes. */
@@ -363,8 +411,31 @@ test.describe('the roles', () => {
 
       if (role === 'NOACCESS') {
         // a user without a usable app_users row lands on the no-access page
-        await login(page, role);
+        await signIn(page, role);
         await expectNoAccess(page, test.info());
+        return;
+      }
+
+      if (role === 'ADMINISTRATION') {
+        // ADMINISTRATION LANDS ON THE CUSTOMERS - the customers and not the
+        // loads.  The sign in is NOT the helper of the loads here: the
+        // landing of the reader is the thing that this test proves.
+        await signIn(page, role);
+
+        await expect(page).toHaveURL(/\/customers$/);
+        await expect(page.getByRole('heading', { name: 'Customers', exact: true })).toBeVisible();
+
+        // THE CUSTOMERS TABLE IS ON THE SCREEN - a row of it.
+        await expect(page.getByRole('row', { name: /E2E/ }).first()).toBeVisible();
+
+        // AND THE LOADS ARE REACHED THROUGH THE NAV - the administration may
+        // open the loads as well, and the way there is the nav of the office.
+        await page.getByRole('link', { name: 'Loads' }).click();
+
+        await expect(page).toHaveURL(/\/loads$/);
+        await expect(page.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+        await expect(page.getByRole('row', { name: /E2E / }).first()).toBeVisible();
+
         return;
       }
 
@@ -380,7 +451,7 @@ test.describe('the roles', () => {
   }, testInfo) => {
     skipWithout('NOACCESS');
 
-    await login(page, 'NOACCESS');
+    await signIn(page, 'NOACCESS');
 
     await expectNoAccess(page, testInfo);
     await expect(page.getByRole('row', { name: /E2E / })).toHaveCount(0);

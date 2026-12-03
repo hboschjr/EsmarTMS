@@ -57,6 +57,7 @@ import type {
 } from '../api';
 import { FINANCIAL_CURRENCIES, MILESTONE_TYPES, localInputValue, orderMilestones } from '../api';
 import { alertBox, closeButton, isOpen, type LoadsContext } from './loads';
+import { renderNav } from './nav';
 import {
   cancelButton,
   saveButton,
@@ -321,6 +322,8 @@ export interface LoadDetailContext {
   errors: Map<string, string>;
   onClose: LoadsContext['onClose'];
   onBack: () => void;
+  /** The reader walks to another screen. */
+  onNavigate: (path: string) => void;
   onEdit: () => void;
   onCancelEdit: () => void;
   /**
@@ -434,8 +437,20 @@ export interface LoadDetailContext {
   /**
    * Called when the reader TYPES in a field of the form of the edit of a
    * closed leg.
+   *
+   * THE FLAG OF THE BAD INPUT OF A DAY
+   *   The day of a leg is a control of the browser: a text that is not a day is
+   *   the "bad input" of the control and its value becomes ''.  The flag of
+   *   that bad input comes with the typing of the reader - and it is kept
+   *   with the draft of the form, because a painted control has no bad input
+   *   any more.
    */
-  onLockedLegTyped: (legId: string, field: string, values: LockedLegValues) => void;
+  onLockedLegTyped: (
+    legId: string,
+    field: string,
+    values: LockedLegValues,
+    momentBadInput?: boolean,
+  ) => void;
 }
 
 /** The words of the six types of a milestone. */
@@ -897,6 +912,17 @@ export const LOCKED_LEG_FIELDS = [
   'vehicle_id',
   'delivery_date',
 ];
+
+/**
+ * The fields of the edit of a closed leg that are a DAY of the browser.
+ *
+ * THE DAY OF THE LEG IS A DAY AND NOT A MOMENT
+ *   The control of the day of a leg is a control of the browser: a text that is
+ *   not a day is the "bad input" of the control and its value becomes ''.  The
+ *   flag comes with the typing of the reader and it is kept in the draft,
+ *   because a painted control has no bad input any more.
+ */
+export const LOCKED_LEG_MOMENTS = ['delivery_date'];
 
 /**
  * Whether a refusal is the refusal of the GIT.
@@ -1421,7 +1447,12 @@ function lockedLegEditForm(context: LoadDetailContext, leg: LegRow): HTMLElement
     if (!control) continue;
 
     const report = (): void => {
-      context.onLockedLegTyped(leg.id, name, lockedLegValuesOf(form));
+      context.onLockedLegTyped(
+        leg.id,
+        name,
+        lockedLegValuesOf(form),
+        LOCKED_LEG_MOMENTS.includes(name) ? dayIsNotADay(control) : false,
+      );
     };
 
     control.addEventListener('input', report);
@@ -2106,6 +2137,7 @@ export function renderLoadDetail(context: LoadDetailContext): HTMLElement {
   const page = el(
     'main',
     { class: 'page' },
+    renderNav({ current: 'loads', onNavigate: context.onNavigate }),
     el('div', { class: 'page-head' }, el('h1', {}, 'The load'), el('div', { class: 'actions' }, back)),
   );
 

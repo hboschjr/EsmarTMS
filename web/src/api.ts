@@ -34,6 +34,7 @@
 
 import { supabase } from './supabase';
 import { messageFor, type ServerError } from './errors';
+import { CONTACT_COLUMNS, CUSTOMER_COLUMNS, POD_ITEM_COLUMNS } from './customers';
 import { isPlainUnsignedDecimal, isPositiveUnsignedDecimal, parseLoadValue } from './decimal';
 import type { Profile } from './roles';
 
@@ -139,6 +140,19 @@ export interface MilestoneRow {
 export interface CustomerRow {
   id: string;
   name: string | null;
+  /**
+   * The six fields of the business of a customer of UI-4b.
+   *
+   * The form of a new load asks for the id and the name alone, so these
+   * fields are only there when the DETAIL of a customer was read.
+   */
+  sage_code?: string | null;
+  sage_name?: string | null;
+  registration_number?: string | null;
+  vat_number?: string | null;
+  address?: string | null;
+  created_by?: string | null;
+  created_at?: string | null;
 }
 
 /** A row of the address book - a transporter of the pick-list. */
@@ -1755,6 +1769,221 @@ export async function updateFinancial(legId: string, payload: Row): Promise<Writ
       .update(payload)
       .eq('leg_id', legId)
       .select(FINANCIAL_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// THE CUSTOMERS, THE CONTACTS AND THE CHECKLIST - UI-4b
+//
+// THE READS ASK FOR THE COLUMNS THAT THE SCREEN SHOWS
+//   The list of the customers is read in the order of the name and of the id;
+//   the contacts of a customer are read with the primary one first and then
+//   with the full name and the id; the items of the checklist are read with
+//   the display order and then with the id.
+//
+// THE WRITES ANSWER THE SAME WAY AS EVERY OTHER WRITE
+//   { ok, message, row }: the refusal of the server is shown UNCHANGED and a
+//   write that changed no row says exactly "No change was saved.".  A write
+//   goes out ONCE and it is never retried.
+//
+// THERE IS NO DELETE
+//   The database grants no Delete and there is no delete in this module: the
+//   rows of the onboarding of a customer live for ever.
+// ---------------------------------------------------------------------------
+
+/** A row of a contact of a customer. */
+export interface ContactRow {
+  id: string;
+  customer_id: string;
+  full_name: string | null;
+  email?: string | null;
+  phone?: string | null;
+  job_title?: string | null;
+  is_primary?: boolean | null;
+  created_by?: string | null;
+  created_at?: string | null;
+}
+
+/** A row of an item of the checklist of a customer. */
+export interface PodItemRow {
+  id: string;
+  customer_id: string;
+  document_type: string | null;
+  mandatory?: boolean | null;
+  display_order?: number | null;
+  created_by?: string | null;
+  created_at?: string | null;
+}
+
+/**
+ * The list of the customers - in the order of the name and of the id.
+ *
+ * @returns the customers
+ */
+export async function fetchCustomerList(): Promise<CustomerRow[]> {
+  const { data, error } = await supabase
+    .from('customers')
+    .select(CUSTOMER_COLUMNS)
+    .order('name', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as CustomerRow[] | null) ?? [];
+}
+
+/**
+ * ONE customer.
+ *
+ * @param customerId the id of the customer
+ * @returns the customer, or null when there is none
+ */
+export async function fetchCustomer(customerId: string): Promise<CustomerRow | null> {
+  const { data, error } = await supabase
+    .from('customers')
+    .select(CUSTOMER_COLUMNS)
+    .eq('id', customerId)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  return (data as CustomerRow | null) ?? null;
+}
+
+/**
+ * The INSERT of a customer.  The body carries the fields of the business and
+ * nothing else.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertCustomer(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('customers').insert(payload).select(CUSTOMER_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of a customer - the fields of the business that the reader
+ * touched.
+ *
+ * @param customerId the id of the customer
+ * @param payload    the body
+ * @returns the answer of the write
+ */
+export async function updateCustomer(customerId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('customers')
+      .update(payload)
+      .eq('id', customerId)
+      .select(CUSTOMER_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The contacts of ONE customer - the primary one first and then the full name
+ * and the id.
+ *
+ * @param customerId the id of the customer
+ * @returns the contacts
+ */
+export async function fetchContacts(customerId: string): Promise<ContactRow[]> {
+  const { data, error } = await supabase
+    .from('customer_contacts')
+    .select(CONTACT_COLUMNS)
+    .eq('customer_id', customerId)
+    .order('is_primary', { ascending: false })
+    .order('full_name', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as ContactRow[] | null) ?? [];
+}
+
+/**
+ * The INSERT of a contact.  The body carries the customer and the fields of
+ * the business and nothing else.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertContact(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('customer_contacts').insert(payload).select(CONTACT_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of a contact - the fields of the business that the reader
+ * touched and never the customer.
+ *
+ * @param contactId the id of the contact
+ * @param payload   the body
+ * @returns the answer of the write
+ */
+export async function updateContact(contactId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('customer_contacts')
+      .update(payload)
+      .eq('id', contactId)
+      .select(CONTACT_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The items of the checklist of ONE customer - the display order and then the
+ * id.
+ *
+ * @param customerId the id of the customer
+ * @returns the items of the checklist
+ */
+export async function fetchPodItems(customerId: string): Promise<PodItemRow[]> {
+  const { data, error } = await supabase
+    .from('pod_checklist_items')
+    .select(POD_ITEM_COLUMNS)
+    .eq('customer_id', customerId)
+    .order('display_order', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as PodItemRow[] | null) ?? [];
+}
+
+/**
+ * The INSERT of an item of the checklist.  The body carries the customer and
+ * the fields of the business and nothing else.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertPodItem(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase.from('pod_checklist_items').insert(payload).select(POD_ITEM_COLUMNS).maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of an item of the checklist - the fields of the business that the
+ * reader touched and never the customer.
+ *
+ * @param podItemId the id of the item
+ * @param payload   the body
+ * @returns the answer of the write
+ */
+export async function updatePodItem(podItemId: string, payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('pod_checklist_items')
+      .update(payload)
+      .eq('id', podItemId)
+      .select(POD_ITEM_COLUMNS)
       .maybeSingle(),
   );
 }

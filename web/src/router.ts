@@ -1,12 +1,14 @@
 // ---------------------------------------------------------------------------
 // src/router.ts - the routes of the interface.
 //
-// The interface has four screens:
+// The interface has six screens:
 //
 //   /login            the sign in
 //   /reset-password   the new password, after the link of the reset
 //   /loads            the list of the loads
 //   /loads/<uuid>     a load with its legs
+//   /customers        the list of the customers
+//   /customers/<uuid> a customer with its contacts and its checklist
 //   /no-access        the screen of a user without a usable app_users row
 //
 // The routes live in the history of the browser: a deep link that Pages
@@ -20,10 +22,15 @@ export type Route =
   | { name: 'no-access' }
   | { name: 'loads' }
   | { name: 'load'; id: string }
+  | { name: 'customers' }
+  | { name: 'customer'; id: string }
   | { name: 'not-found' };
 
 /** The event that tells the interface that the route changed. */
 export const ROUTE_EVENT = 'tms:route';
+
+/** The shape of the uuid of PostgreSQL - the case of its letters does not matter. */
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 
 /**
  * The route of an address.
@@ -37,11 +44,16 @@ export function routeFromPath(path: string): Route {
   if (clean === '/login') return { name: 'login' };
   if (clean === '/reset-password') return { name: 'reset-password' };
   if (clean === '/no-access') return { name: 'no-access' };
+  if (clean === '/customers') return { name: 'customers' };
   if (clean === '/' || clean === '/loads') return { name: 'loads' };
 
-  const load = /^\/loads\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.exec(clean);
+  const load = new RegExp(`^/loads/(${UUID})$`).exec(clean);
 
   if (load) return { name: 'load', id: load[1] };
+
+  const customer = new RegExp(`^/customers/(${UUID})$`).exec(clean);
+
+  if (customer) return { name: 'customer', id: customer[1] };
 
   return { name: 'not-found' };
 }
@@ -64,6 +76,10 @@ export function pathFor(route: Route): string {
       return '/loads';
     case 'load':
       return `/loads/${route.id}`;
+    case 'customers':
+      return '/customers';
+    case 'customer':
+      return `/customers/${route.id}`;
     default:
       return '/loads';
   }

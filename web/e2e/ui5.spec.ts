@@ -1,4 +1,10 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-5 - the transporters, the trucks and the drivers.
@@ -143,6 +149,37 @@ async function login(page: Page, role: Role): Promise<void> {
   await page.getByRole('button', { name: /sign in|log in/i }).click();
 
   await expect(page).toHaveURL(/\/(loads|customers)/);
+}
+
+/**
+ * A FRESH BROWSER FOR A ROLE - and what the reader of that role does in it.
+ *
+ *   /login sends a reader that is ALREADY signed in to the landing of his
+ *   role: a role that follows another role on the SAME page would never see
+ *   the form of the sign in.  Every role of a loop gets its own context of the
+ *   browser, signs in there and goes away with it - no role inherits the
+ *   session of another role.
+ *
+ * @param context the browser of the test
+ * @param role    the role of the reader
+ * @param body    what the reader of that role does
+ */
+async function withAFreshReaderOf(
+  context: BrowserContext,
+  role: Role,
+  body: (page: Page) => Promise<void>,
+): Promise<void> {
+  const fresh = await context.browser()!.newContext({ baseURL: process.env.E2E_BASE_URL });
+
+  try {
+    const page = await fresh.newPage();
+
+    await login(page, role);
+
+    await body(page);
+  } finally {
+    await fresh.close();
+  }
 }
 
 /**
@@ -326,38 +363,38 @@ test.describe('the list of the transporters', () => {
   });
 
   test('gives the button of the create to administration and to management alone', async ({
-    page,
+    context,
   }) => {
     skipWithoutPreview();
 
     for (const role of WRITERS) {
       skipWithout(role);
 
-      await login(page, role);
+      await withAFreshReaderOf(context, role, async (page) => {
+        await page.goto('/transporters');
 
-      await page.goto('/transporters');
-
-      await expect(page.getByRole('button', { name: /^create transporter$/i })).toHaveCount(1);
+        await expect(page.getByRole('button', { name: /^create transporter$/i })).toHaveCount(1);
+      });
     }
   });
 
-  test('gives NO button of a write to the roles that only read', async ({ page }) => {
+  test('gives NO button of a write to the roles that only read', async ({ context }) => {
     skipWithoutPreview();
 
     for (const role of READERS) {
       skipWithout(role);
 
-      await login(page, role);
+      await withAFreshReaderOf(context, role, async (page) => {
+        await page.goto('/transporters');
 
-      await page.goto('/transporters');
+        await expect(page.getByRole('button', { name: /^create transporter$/i })).toHaveCount(0);
 
-      await expect(page.getByRole('button', { name: /^create transporter$/i })).toHaveCount(0);
+        await openTheTransporterOfTheSeed(page);
 
-      await openTheTransporterOfTheSeed(page);
-
-      await expect(page.getByRole('button', { name: /^add truck$/i })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: /^add driver$/i })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: /^edit$/i })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /^add truck$/i })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /^add driver$/i })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: /^edit$/i })).toHaveCount(0);
+      });
     }
   });
 });
@@ -430,18 +467,18 @@ test.describe('the detail of a transporter', () => {
 
 test.describe('the list of the GIT of the next thirty days', () => {
   test('is for operations ALONE - the office roles are sent to the list of the transporters', async ({
-    page,
+    context,
   }) => {
     skipWithoutPreview();
 
     for (const role of ['FINANCE', 'ADMINISTRATION', 'MANAGEMENT'] as Role[]) {
       skipWithout(role);
 
-      await login(page, role);
+      await withAFreshReaderOf(context, role, async (page) => {
+        await page.goto('/transporters/git-expiry');
 
-      await page.goto('/transporters/git-expiry');
-
-      await expect(page).toHaveURL(/\/transporters$/);
+        await expect(page).toHaveURL(/\/transporters$/);
+      });
     }
   });
 
@@ -476,29 +513,29 @@ test.describe('the list of the GIT of the next thirty days', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('the guard of the database', () => {
-  test('refuses the INSERT of a reader with 403 and with 42501', async ({ page }) => {
+  test('refuses the INSERT of a reader with 403 and with 42501', async ({ context }) => {
     skipWithoutPreview();
     skipWithoutProject();
 
     for (const role of READERS) {
       skipWithout(role);
 
-      await login(page, role);
+      await withAFreshReaderOf(context, role, async (page) => {
+        const answer = await callTheDatabase(
+          page,
+          'transporters',
+          'POST',
+          '',
+          { name: `E2E UI5 Forbidden ${Date.now()}` },
+        );
 
-      const answer = await callTheDatabase(
-        page,
-        'transporters',
-        'POST',
-        '',
-        { name: `E2E UI5 Forbidden ${Date.now()}` },
-      );
+        expect(answer.status, `the insert of ${role} answered ${answer.status}`).toBe(403);
 
-      expect(answer.status, `the insert of ${role} answered ${answer.status}`).toBe(403);
+        const body = bodyOfTheAnswer(answer) as { code?: string; message?: string };
 
-      const body = bodyOfTheAnswer(answer) as { code?: string; message?: string };
-
-      expect(body.code).toBe('42501');
-      expect(body.message).toContain(REFUSAL_OF_THE_INSERT);
+        expect(body.code).toBe('42501');
+        expect(body.message).toContain(REFUSAL_OF_THE_INSERT);
+      });
     }
   });
 

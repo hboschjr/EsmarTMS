@@ -212,17 +212,6 @@ const app = root as HTMLElement;
 let session: Session | null = null;
 
 /**
- * Whether the reader of the browser has just signed in.
- *
- * THE SIGN IN IS NOT ASKED AGAIN
- *   The reader that has just signed in lands on the screen of his role and
- *   the form of the sign in is not on the screen of the office.  The flag is
- *   false at the start of the interface: a reader that opens /login with a
- *   session of the browser sees the form of the sign in.
- */
-let theReaderHasSignedIn = false;
-
-/**
  * The id of the user whose session the app is working with - null when
  * nobody is signed in.
  *
@@ -934,10 +923,6 @@ async function handleSignIn(email: string, password: string): Promise<void> {
   if (data.session) {
     authUserId = data.session.user.id;
   }
-
-  // THE READER HAS SIGNED IN - the landing of his role takes him and the form
-  // of the sign in is not asked again.
-  theReaderHasSignedIn = true;
 
   idleNotice = null;
 
@@ -5315,49 +5300,29 @@ async function render(): Promise<void> {
     return;
   }
 
-  // THE SCREEN OF THE SIGN IN
-  //   The form of the sign in is shown when nobody is signed in - and it is
-  //   shown to a reader that is signed in and that walks to /login as well:
-  //   a reader may sign in again and another account of the office may take
-  //   the browser.
-  //
-  //   THE READER THAT HAS JUST SIGNED IN IS NOT ASKED AGAIN - the landing of
-  //   his role takes him and the form of the sign in is not on the screen of
-  //   the office.
-  if (route.name === 'login' && (session === null || theReaderHasSignedIn === false)) {
-    if (session === null) {
-      stopIdle();
-      profile = null;
-      profileLoaded = false;
-      profileFailed = false;
-    } else {
-      // THE READER IS SIGNED IN - the timer of the idle logout runs and the
-      // activity of this tab is an activity of the browser.
-      startIdle();
-    }
-
-    paint(
-      renderLogin({
-        notice: idleNotice,
-        error: loginError,
-        message: forgotMessage,
-        onSignIn: (email, password) => {
-          void handleSignIn(email, password);
-        },
-        onForgot: (email) => {
-          void handleForgot(email);
-        },
-      }),
-    );
-
-    return;
-  }
-
   if (!session) {
     stopIdle();
     profile = null;
     profileLoaded = false;
     profileFailed = false;
+
+    if (route.name === 'login') {
+      paint(
+        renderLogin({
+          notice: idleNotice,
+          error: loginError,
+          message: forgotMessage,
+          onSignIn: (email, password) => {
+            void handleSignIn(email, password);
+          },
+          onForgot: (email) => {
+            void handleForgot(email);
+          },
+        }),
+      );
+
+      return;
+    }
 
     navigate('/login');
 
@@ -5697,10 +5662,6 @@ onRouteChange(() => {
  * Starts the interface.
  */
 async function start(): Promise<void> {
-  // THE READER OF THIS BROWSER HAS NOT SIGNED IN YET - a reader that opens
-  // /login with a session of the browser sees the form of the sign in.
-  theReaderHasSignedIn = false;
-
   // The code of the link of the reset is read BEFORE the SDK looks at the
   // address of the browser: a link that is exchanged well takes its code
   // out of the address.

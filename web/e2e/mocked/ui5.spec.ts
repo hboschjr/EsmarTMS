@@ -118,14 +118,39 @@ const THE_FIRST_DAY = '2026-12-04';
 const THE_LAST_DAY = '2027-01-03';
 
 /**
- * The requests of the business of the transporters - every write of them.
+ * The methods that WRITE - a read is never one of them.
+ */
+const METHODS_OF_A_WRITE = ['POST', 'PATCH', 'PUT', 'DELETE'];
+
+/**
+ * The WRITES of the business of the transporters - every write of them.
+ *
+ * THE READS ARE NOT IN THIS LIST
+ *   A role that only reads READS: the list and the detail of the transporters
+ *   are the reads of the fake.  What such a role must never send is a WRITE -
+ *   and the list of the writes is empty only when it is the list of the
+ *   writes.
  *
  * @param state the state of the fake
- * @returns the requests
+ * @returns the writes
  */
-function businessRequests(state: MockState): string[] {
+function businessWrites(state: MockState): string[] {
   return state.requests
     .filter((request) => TABLES_OF_UI5.includes(request.table))
+    .filter((request) => METHODS_OF_A_WRITE.includes(request.method))
+    .map((request) => `${request.method} ${request.table}`);
+}
+
+/**
+ * The READS of the business of the transporters - the list and the detail.
+ *
+ * @param state the state of the fake
+ * @returns the reads
+ */
+function businessReads(state: MockState): string[] {
+  return state.requests
+    .filter((request) => TABLES_OF_UI5.includes(request.table))
+    .filter((request) => request.method === 'GET')
     .map((request) => `${request.method} ${request.table}`);
 }
 
@@ -358,7 +383,9 @@ test.describe('the detail of a transporter', () => {
     await openTransporter(page, TRANSPORTER_UI5_ONE);
 
     // THE COVER IS MONEY AND IT IS SHOWN - and it is never a field of a form.
-    await expect(page.getByText(/R\s?500[ .]?000\.00/).first()).toBeVisible();
+    // The thousands of formatZar are a NO-BREAK SPACE (U+00A0): the house
+    // class [\s\u00A0] reads it - and the separator is REQUIRED here.
+    await expect(page.getByText(/R\s?500[\s\u00A0]000\.00/).first()).toBeVisible();
   });
 });
 
@@ -462,6 +489,12 @@ test.describe('the create of a transporter', () => {
 
     await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
 
+    // THE BARRIER OF THE WRITE - the answer of the insert took the browser to
+    // the detail of the NEW transporter and the form of the create is gone.
+    // A reload before this barrier reloads the list of the transporters.
+    await expect(form).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/transporters/${INSERTED_TRANSPORTER_ID}$`, 'i'));
+
     await page.reload();
 
     await expect(page).toHaveURL(new RegExp(`/transporters/${INSERTED_TRANSPORTER_ID}$`, 'i'));
@@ -550,14 +583,18 @@ test.describe('the edit of a transporter', () => {
     // THE BODY OF THE WRITE - the metadata of the workflow is NOT in it.
     expect(Object.keys(patches[0].body as Record<string, unknown>)).toEqual(['name']);
 
-    // THE ROW OF THE FAKE - the metadata did not move.
+    // THE ROW OF THE FAKE - the metadata did not move.  The values are the
+    // values of the fixture TRANSPORTER_UI5_ONE: the metadata is compared with
+    // the row that the test started with and never with a typed copy of it.
     const row = state.transporters.find(
       (transporter) => transporter.id === TRANSPORTER_UI5_ONE.id,
     );
 
-    expect(row?.status).toBe('approved');
-    expect(row?.approved_by).toBe('E2E0000-0000-4000-8000-000000000001');
-    expect(row?.payment_schedule_confirmed_at).toBe('2026-12-03T07:00:00.000Z');
+    expect(row?.status).toBe(TRANSPORTER_UI5_ONE.status);
+    expect(row?.approved_by).toBe(TRANSPORTER_UI5_ONE.approved_by);
+    expect(row?.payment_schedule_confirmed_at).toBe(
+      TRANSPORTER_UI5_ONE.payment_schedule_confirmed_at,
+    );
   });
 
   test('asks for NO approval request at all', async ({ context, page }) => {
@@ -867,7 +904,15 @@ test.describe('the transporters of the roles that only read', () => {
       // arrive before the log of the fake is read.
       await page.waitForTimeout(500);
 
-      expect(businessRequests(state)).toEqual([]);
+      // THE READER DID READ - the list of the writes is empty because the
+      // reader writes nothing and not because he never came to the screens.
+      expect(
+        businessReads(state).length,
+        'the reader read neither the list nor the detail of the transporters',
+      ).toBeGreaterThan(0);
+
+      // NO WRITE EVER LEFT THE BROWSER - the log of the fake says so.
+      expect(businessWrites(state)).toEqual([]);
     });
   }
 });
@@ -879,25 +924,41 @@ test.describe('the transporters of the roles that only read', () => {
 test.describe('the list of the GIT of the next thirty days', () => {
   test('is for operations ALONE - the office roles are sent to the list of the transporters', async ({
     context,
-    page,
   }) => {
     for (const role of ['finance', 'administration', 'management']) {
-      const state = withUi5Rows(freshState());
+      // A FRESH BROWSER FOR EVERY ROLE
+      //   /login sends a reader that is ALREADY signed in to the landing of
+      //   his role: a role that follows another role on the same page would
+      //   never see the form of the sign in.  Every role of this loop gets its
+      //   own context - and its own fake - and no role inherits the session of
+      //   another role.
+      const fresh = await context.browser()!.newContext({
+        baseURL: test.info().project.use.baseURL,
+      });
 
-      state.role = role;
+      try {
+        const state = withUi5Rows(freshState());
 
-      await installMock(context, state);
-      await signIn(page);
+        state.role = role;
 
-      await page.goto('/transporters/git-expiry');
+        await installMock(fresh, state);
 
-      // THE ROLE IS SENT TO THE LIST OF THE TRANSPORTERS - and it reads NO
-      // list of the GIT.
-      await expect(page).toHaveURL(/\/transporters$/);
+        const reader = await fresh.newPage();
 
-      await page.waitForTimeout(500);
+        await signIn(reader);
 
-      expect(gitListRequests(state)).toEqual([]);
+        await reader.goto('/transporters/git-expiry');
+
+        // THE ROLE IS SENT TO THE LIST OF THE TRANSPORTERS - and it reads NO
+        // list of the GIT.
+        await expect(reader).toHaveURL(/\/transporters$/);
+
+        await reader.waitForTimeout(500);
+
+        expect(gitListRequests(state)).toEqual([]);
+      } finally {
+        await fresh.close();
+      }
     }
   });
 
@@ -1100,13 +1161,25 @@ test.describe('the write of UI-5', () => {
 
     await form.locator('input[name="name"]').fill('E2E UI5 Transporter Twice');
 
-    const save = form.getByRole('button', { name: /^save$/i });
+    // THE WRITES ARE HELD - the answer of the first write does not take the
+    // form away before the second submit: the form is still on the screen.
+    const release = holdWrites(state);
 
-    await save.click();
-    await save.click();
+    await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE WRITE IS ON ITS WAY - the button is disabled, but the FORM is not.
     await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
 
+    // A SECOND SUBMIT OF THE FORM - the disabled button is no barrier for it.
+    await form.evaluate((element) => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+
+    await page.waitForTimeout(500);
+
+    release();
+
+    // EXACTLY ONE WRITE WENT OUT.
     expect(insertCallsOf(state, 'transporters')).toHaveLength(1);
   });
 

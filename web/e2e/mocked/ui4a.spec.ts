@@ -94,6 +94,16 @@ const REASON = 'E2E ui4a the customer confirmed it';
 /** The words of the refusal of a date that is not a date. */
 const DATE_REFUSAL = 'Enter the date and time in full, or clear the field.';
 
+/**
+ * The words of the error that comes late - the words that the interface gives
+ * to an answer that is not an answer.
+ *
+ * The client of the database gives the words of a refusal of the server back
+ * to the reader, but the words of a BROKEN answer are the words of the
+ * interface itself: 'The database could not be reached.'
+ */
+const THE_LATE_ERROR = 'The database could not be reached.';
+
 // The tests of UI-4A are quick - the fake of the database answers at once and
 // the screen of the interface is small.  The timeout is short so that a test
 // that waits for a thing that is not there fails fast.
@@ -1030,5 +1040,394 @@ test.describe('the case of the letters of the ids', () => {
     await expect(
       leg.locator('tr[data-override-id]').getByText('R750\u00A0000.00', { exact: true }),
     ).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE MUTANTS THAT SURVIVED - THE ROUND AFTER THE ROUND.
+//
+// WHAT IS PROVED HERE
+//   * S-M9:  the error of the FIRST opener of the grant paints NOTHING in the
+//            grant of the SECOND opener - the answer that comes late belongs
+//            to the page that asked for it and to NOTHING else;
+//   * S-M14: the same for the opener of the edit of a closed leg;
+//   * S-M15: the flag of the bad input of a moment is cleared when the reader
+//            COMPLETES that moment - a moment that is a moment again is not
+//            refused.
+//
+// THE SECOND OPENER
+//   The first opener is held and it ends with an error; the reader leaves the
+//   load and comes back to the VERY SAME load; the second opener is answered
+//   NORMALLY and its form is open; and only THEN the error of the first
+//   opener lands.  Without the second opener there is NO form on the screen
+//   and the stale error has nothing to paint itself on - that is why G1
+//   passes with the mutant of S-M9 alive.
+//
+// THE TWO GATES
+//   The answer of the first opener waits for its OWN gate and the answer of
+//   the second one waits for ANOTHER gate: the failure of the first opener
+//   is the failure of the first opener only.
+//
+// THE WORDS OF THE STALE ERROR
+//   The words that the interface paints for the answer that comes late are
+//   'The database could not be reached.' - the words of the interface itself
+//   and NOT the message of the server: the client of the database gives a
+//   PLAIN OBJECT back, and a plain object is not an error with words.
+// ---------------------------------------------------------------------------
+
+/**
+ * The answers of the trucks of the transporters - the answer that comes late
+ * belongs to the opener that asked for it.
+ *
+ * @param page the page of the browser
+ * @returns the promise of the answer that is broken
+ */
+function theBrokenTrucks(page: Page) {
+  return page.waitForResponse(
+    (response) =>
+      response.url().includes('/rest/v1/transporter_vehicles') && response.status() === 500,
+  );
+}
+
+test.describe('the catch path of the opener of the grant and the second opener', () => {
+  test('S-M9: the error of the FIRST opener paints NOTHING in the grant of the SECOND opener', async ({
+    context,
+    page,
+  }) => {
+    // THE MUTANT THAT THIS TEST KILLS
+    //   S-M9: the line 'if (!grantBelongsToThePage(loadId, stamp)) return;'
+    //   of the catch path of handleGrantOpen (web/src/main.ts, line 2247).
+    //   Without that line the error of the opener that is GONE is painted
+    //   into the grant of the opener that is HERE.
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openLoad(page, LOAD_UI3);
+
+    // THE REFUSAL OF THE GIT - it opens the way to the grant.
+    await refuseDelivery(page, state);
+
+    // THE ANSWER OF THE TRUCKS IS LATE - and it ENDS WITH AN ERROR.
+    state.heldReadFailures['transporter_vehicles'] = 500;
+
+    const releaseFirst = holdTable(state, 'vehicles');
+
+    // THE FIRST OPENER - the grant is asked for and the answer of the trucks
+    // waits for the release of the test.
+    await grantButton(page).first().click();
+
+    await expect.poll(() => state.heldReads).toBeGreaterThan(0);
+
+    // THE READER LEAVES - and comes back to the VERY SAME load.
+    await backToTheLoads(page);
+
+    // THE SECOND OPENER HAS ITS OWN GATE - the answer of the first opener is
+    // still on its way, and the failure of the first opener may NEVER reach
+    // the answer of the second one.
+    const releaseSecond = holdTable(state, 'vehicles');
+
+    delete state.heldReadFailures['transporter_vehicles'];
+
+    await openTheLoad(page, LOAD_UI3);
+
+    // THE DETAIL OF THE LOAD IS PAINTED - its trucks come with the second
+    // gate.
+    releaseSecond();
+
+    await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+    await expect(grantButton(page)).toHaveCount(1);
+
+    // THE SECOND OPENER - the grant opens and the answer of the trucks comes
+    // at once.
+    await grantButton(page).first().click();
+
+    await expect(theFormOfTheGrant(page)).toHaveCount(1);
+
+    // THE ERROR OF THE FIRST OPENER LANDS NOW - it is the answer that comes
+    // late.
+    state.heldReadFailures['transporter_vehicles'] = 500;
+
+    const broken = theBrokenTrucks(page);
+
+    releaseFirst();
+
+    await broken;
+
+    // THE GRANT THAT IS OPEN SHOWS NOTHING OF THE ERROR OF THE FIRST OPENER.
+    //   The poll watches the grant WHILE the answer that comes late is
+    //   painted: a paint of the stale error would show up in that time, and
+    //   the poll does not give up before it has looked for it again and again.
+    //   The ONE alert of the grant is the refusal that opened it.
+    await expect
+      .poll(
+        async () => {
+          await page.waitForTimeout(250);
+
+          return theFormOfTheGrant(page).getByRole('alert').allTextContents();
+        },
+        {
+          timeout: 5000,
+          message:
+            'the error of the FIRST opener was painted into the grant of the SECOND opener: ' +
+            THE_LATE_ERROR,
+        },
+      )
+      .toEqual([GIT_COVER]);
+
+    // AND THE GRANT OF THE READER THAT IS HERE IS STILL OPEN.
+    await expect(theFormOfTheGrant(page)).toHaveCount(1);
+  });
+});
+
+test.describe('the catch path of the opener of the closed leg and the second opener', () => {
+  test('S-M14: the error of the FIRST opener paints NOTHING in the leg of the SECOND opener', async ({
+    context,
+    page,
+  }) => {
+    // THE MUTANT THAT THIS TEST KILLS
+    //   S-M14: the line 'if (screenMoved(stamp)) return;' of the catch path
+    //   of handleEditClosedLeg (web/src/main.ts, line 2769).  Without that
+    //   line the error of the opener that is GONE is painted into the leg of
+    //   the opener that is HERE.
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openLoad(page, LOAD_UI3_CLOSED);
+
+    // THE ANSWER OF THE TRUCKS IS LATE - and it ENDS WITH AN ERROR.
+    state.heldReadFailures['transporter_vehicles'] = 500;
+
+    const releaseFirst = holdTable(state, 'vehicles');
+
+    // THE FIRST OPENER - the edit of the closed leg is asked for.
+    await closedLegEditButton(page, 1).click();
+
+    await expect.poll(() => state.heldReads).toBeGreaterThan(0);
+
+    // THE READER LEAVES - and comes back to the VERY SAME load.
+    await backToTheLoads(page);
+
+    // THE SECOND OPENER HAS ITS OWN GATE - the failure of the first opener is
+    // the failure of the first opener only.
+    const releaseSecond = holdTable(state, 'vehicles');
+
+    delete state.heldReadFailures['transporter_vehicles'];
+
+    await openTheLoad(page, LOAD_UI3_CLOSED);
+
+    // THE DETAIL OF THE LOAD IS PAINTED - its trucks come with the second
+    // gate.
+    releaseSecond();
+
+    await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+    await expect(closedLegEditButton(page, 1)).toHaveCount(1);
+
+    // THE SECOND OPENER - the form of the closed leg opens and the answer of
+    // the trucks comes at once.
+    await closedLegEditButton(page, 1).click();
+
+    await expect(page.locator(FORM.lockedLeg)).toHaveCount(1);
+
+    // THE ERROR OF THE FIRST OPENER LANDS NOW - it is the answer that comes
+    // late.
+    state.heldReadFailures['transporter_vehicles'] = 500;
+
+    const broken = theBrokenTrucks(page);
+
+    releaseFirst();
+
+    await broken;
+
+    // THE LEG THAT IS OPEN SHOWS NOTHING OF THE ERROR OF THE FIRST OPENER.
+    //   The poll watches the leg WHILE the answer that comes late is painted:
+    //   a paint of the stale error would show up in that time, and the poll
+    //   does not give up before it has looked for it again and again.  The
+    //   leg of the reader that is here shows NO alert at all.
+    await expect
+      .poll(
+        async () => {
+          await page.waitForTimeout(250);
+
+          return page.locator(FORM.lockedLeg).getByRole('alert').allTextContents();
+        },
+        {
+          timeout: 5000,
+          message:
+            'the error of the FIRST opener was painted into the leg of the SECOND opener: ' +
+            THE_LATE_ERROR,
+        },
+      )
+      .toEqual([]);
+
+    // AND THE LEG OF THE READER THAT IS HERE IS STILL OPEN.
+    await expect(page.locator(FORM.lockedLeg)).toHaveCount(1);
+  });
+});
+
+test.describe('the flag of the bad input of a moment', () => {
+  test('S-M15: the moment that the reader COMPLETED goes out with the save', async ({
+    context,
+    page,
+  }) => {
+    // THE MUTANT THAT THIS TEST KILLS
+    //   S-M15: the line 'else lockedLoadDraft.badInput.delete(field);' of
+    //   handleLockedLoadTyped (web/src/main.ts, line 2533).  Without that
+    //   line the flag of the bad input is never cleared: a moment that the
+    //   reader has COMPLETED is still a moment that is not a moment, and the
+    //   save is refused for a reason that is not there any more.
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openLoad(page, LOAD_UI3_CLOSED);
+
+    await closedLoadEditButton(page).click();
+
+    await expect(theFormOfTheLoad(page)).toHaveCount(1);
+
+    const day = theDayOfTheLoadcon(page);
+
+    // THE MOMENT OF THE CONTROL - the moment of the load, in the time of the
+    // browser.
+    const moment = await day.inputValue();
+    const year = moment.slice(0, 4);
+
+    // THE PARTIAL MOMENT - WITH THE REAL KEYBOARD.
+    //   fill() never creates a bad input: it writes a whole value into the
+    //   control, and a whole value is never a bad input.  The reader types a
+    //   year that is not a year with the keyboard and the control says itself
+    //   that the moment is not a moment: its value becomes '' and it is in
+    //   the state of a bad input.
+    //
+    //   THE SEGMENTS OF THE CONTROL
+    //   The control of the moment has five segments and the arrows walk over
+    //   them: five arrows to the left are the first segment of all and two
+    //   arrows to the right are the year of the moment.
+    await day.click();
+    await page.keyboard.press('Control+a');
+    for (let part = 0; part < 5; part += 1) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+
+    await page.keyboard.type('0');
+
+    expect(
+      await day.evaluate((element) => (element as HTMLInputElement).validity.badInput),
+      'the typing of the reader is a moment that is not a moment',
+    ).toBe(true);
+
+    // THE READER COMPLETES THE MOMENT - with the keyboard: the year of the
+    // load is typed again and the moment is WHOLE again.
+    await page.keyboard.type(year);
+
+    expect(
+      await day.evaluate((element) => (element as HTMLInputElement).validity.badInput),
+      'the moment that the reader completed is still a bad input',
+    ).toBe(false);
+
+    await expect(day).toHaveValue(moment);
+
+    // THE REASON - and the save.
+    await theReasonOfTheEdit(page).fill(REASON);
+
+    await theFormOfTheLoad(page).getByRole('button', { name: /^save$/i }).click();
+
+    // THE PATCH GOES OUT ONCE - with the moment that the reader completed.
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+    const sent = String(body.loadcon_sent_to_transporter_at);
+
+    expect(
+      sent.startsWith(`${moment}:00.000`),
+      `the moment that went out is ${sent} and not the moment that was typed`,
+    ).toBe(true);
+
+    // AND THE READER IS NOT REFUSED - the moment that is a moment is not a
+    // moment that is not a moment any more.
+    expect(await theAlerts(page)).not.toContain(DATE_REFUSAL);
+  });
+
+  test('S-M15: the moment that the reader completed AFTER the redraw of the SAME reader goes out too', async ({
+    context,
+    page,
+  }) => {
+    // THE MUTANT THAT THIS TEST KILLS
+    //   S-M15 again - the same line, and the same reader: the flag of the bad
+    //   input comes with the paint of the SAME reader, and it goes with the
+    //   moment that the reader completes after that paint.
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openLoad(page, LOAD_UI3_CLOSED);
+
+    await closedLoadEditButton(page).click();
+
+    await expect(theFormOfTheLoad(page)).toHaveCount(1);
+
+    // THE PARTIAL MOMENT - WITH THE REAL KEYBOARD.
+    await theDayOfTheLoadcon(page).click();
+    await page.keyboard.press('Control+a');
+    for (let part = 0; part < 5; part += 1) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+
+    await page.keyboard.type('0');
+
+    expect(
+      await theDayOfTheLoadcon(page).evaluate(
+        (element) => (element as HTMLInputElement).validity.badInput,
+      ),
+      'the typing of the reader is a moment that is not a moment',
+    ).toBe(true);
+
+    // THE SAME READER PAINTS THE PAGE AGAIN - the tab goes away and comes
+    // back.  It is the paint of the SAME reader and of the SAME page: the
+    // form belongs to him.
+    const readsBefore = state.loadReads;
+
+    await switchTab(page);
+
+    await expect.poll(() => state.loadReads).toBeGreaterThan(readsBefore);
+
+    // THE CONTROL OF THE BROWSER WAS EMPTIED BY THE PAINT - a moment that is
+    // not a moment has no value - and the reader gives the whole moment to
+    // the control again.  The browser does NOT take a whole moment that is
+    // typed into an EMPTY control of a moment: every segment of it stays
+    // empty and the control stays in the state of a bad input - so the reader
+    // WRITES the whole moment into it.
+    await theDayOfTheLoadcon(page).fill('2026-12-02T10:30');
+
+    // THE REASON - and the save.
+    await theReasonOfTheEdit(page).fill(REASON);
+
+    await theFormOfTheLoad(page).getByRole('button', { name: /^save$/i }).click();
+
+    // THE PATCH GOES OUT ONCE - with the moment that the reader completed.
+    await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);
+
+    const body = patchCallsOf(state, 'loads')[0].body as Record<string, unknown>;
+
+    expect(body.loadcon_sent_to_transporter_at).toMatch(
+      /^2026-12-02T10:30:00\.000[+-]\d{2}:\d{2}$/,
+    );
+
+    // AND THE READER IS NOT REFUSED.
+    expect(await theAlerts(page)).not.toContain(DATE_REFUSAL);
   });
 });

@@ -232,10 +232,97 @@ export interface MockVehicle {
   transporter_id: string | null;
 }
 
-/** A customer of the fake - the source of the pick-list of the new load. */
+/**
+ * A customer of the fake - the source of the pick-list of the new load.
+ *
+ * THE BUSINESS FIELDS AND THE FIELDS OF THE SERVER
+ *   The pick-list of the new load asks for the id and the name alone, and the
+ *   list and the detail of the customers ask for every column.  The fields
+ *   that are not there are the ones that the row does not carry.
+ */
 export interface MockCustomer {
   id: string;
   name: string | null;
+  /** The Sage code of the customer. */
+  sage_code?: string | null;
+  /** The Sage name of the customer. */
+  sage_name?: string | null;
+  /** The registration number of the customer. */
+  registration_number?: string | null;
+  /** The VAT number of the customer. */
+  vat_number?: string | null;
+  /** The address of the customer. */
+  address?: string | null;
+  /** The user that created the row - the server stamps it. */
+  created_by?: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at?: string | null;
+}
+
+/**
+ * A contact of a customer - the shape of public.customer_contacts.
+ *
+ * THE SERVER OWNS THE MAKER AND THE MOMENT
+ *   created_by and created_at belong to the server: the client names the
+ *   customer, the full name, the email, the phone, the job title and the
+ *   flag of the primary one - and nothing else.
+ */
+export interface MockContact {
+  id: string;
+  customer_id: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  job_title: string | null;
+  /** The flag of the primary contact - an ordinary boolean. */
+  is_primary: boolean;
+  /** The user that created the row - the server stamps it. */
+  created_by: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at: string | null;
+}
+
+/**
+ * An item of the checklist of a customer - the shape of
+ * public.pod_checklist_items.
+ *
+ * IT IS A TEMPLATE AND NOT A CHECKLIST OF A LEG
+ *   The row is the document that a customer asks for - there is no snapshot
+ *   of it, no file and no completion.
+ */
+export interface MockPodItem {
+  id: string;
+  customer_id: string;
+  document_type: string;
+  /** Whether the document is a mandatory one. */
+  mandatory: boolean;
+  /** The place of the document in the checklist - a whole number of 0 or more. */
+  display_order: number;
+  /** The user that created the row - the server stamps it. */
+  created_by: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at: string | null;
+}
+
+/**
+ * Every request that the browser sent to the database of the fake.
+ *
+ * THE LOG OF THE REQUESTS
+ *   The log carries the method, the table, the query and the body of EVERY
+ *   request - a test may prove exactly what the interface asked, and it may
+ *   prove that NO delete ever left the browser.
+ */
+export interface MockRequest {
+  /** The method of the request - GET, POST, PATCH or DELETE. */
+  method: string;
+  /** The table of the request. */
+  table: string;
+  /** The query of the request - the search of the address. */
+  query: string;
+  /** The body of the request - null when there was none. */
+  body: unknown;
+  /** The header that asks for the rows that the server returns. */
+  prefer: string | null;
 }
 
 /** A transporter of the fake - the source of the pick-list of a leg. */
@@ -477,6 +564,13 @@ export interface MockState {
   vehicles: MockVehicle[];
   /** The customers of the form of the new load. */
   customers: MockCustomer[];
+  /** The contacts of the customers - the rows of public.customer_contacts. */
+  contacts: MockContact[];
+  /**
+   * The items of the checklist of the customers - the rows of
+   * public.pod_checklist_items.
+   */
+  podItems: MockPodItem[];
   /** The transporters of the pick-list of a leg. */
   transporters: MockTransporter[];
   /** The drivers of the pick-list of a leg. */
@@ -546,6 +640,15 @@ export interface MockState {
   /** Every insert that the browser sent - with its Authorization header. */
   insertCalls: InsertCall[];
   /**
+   * EVERY request that the browser sent - with its method, its table, its
+   * query and its body.
+   *
+   *   The log is the proof that NO delete ever left the browser: there is no
+   *   delete of a customer, of a contact or of an item of the checklist, and
+   *   the log says so.
+   */
+  requests: MockRequest[];
+  /**
    * When it is set, the POST answers 4xx with this message - the refusal
    * of the server for an insert.
    */
@@ -586,6 +689,21 @@ export interface MockState {
   /** The number of the reads of the list of the loads. */
   loadReads: number;
   /**
+   * The number of the reads of the customers that the fake ANSWERED - a read
+   * that waited for its release is counted when it goes out.
+   */
+  customerReads: number;
+  /**
+   * The number of the reads of the contacts that the fake ANSWERED - a read
+   * that waited for its release is counted when it goes out.
+   */
+  contactReads: number;
+  /**
+   * The number of the reads of the checklist that the fake ANSWERED - a read
+   * that waited for its release is counted when it goes out.
+   */
+  podItemReads: number;
+  /**
    * The number of the reads of the trucks that the fake ANSWERED - a read that
    * waited for its release is counted when it goes out, so that a test may
    * prove that a late answer has left the server (S4).
@@ -597,6 +715,12 @@ export interface MockState {
   holdLegs: Promise<void> | null;
   /** The gate of the held answer of the reads of the trucks - null when none. */
   holdVehicles: Promise<void> | null;
+  /** The gate of the held answer of the reads of the customers - null when none. */
+  holdCustomers: Promise<void> | null;
+  /** The gate of the held answer of the reads of the contacts - null when none. */
+  holdContacts: Promise<void> | null;
+  /** The gate of the held answer of the reads of the checklist - null when none. */
+  holdPodItems: Promise<void> | null;
   /** The gate of the held answer of the writes - null when none. */
   holdWrites: Promise<void> | null;
   /** The number of the reads that wait for their release. */
@@ -614,7 +738,13 @@ export interface MockState {
 }
 
 /** The tables whose answer a test may hold. */
-export type HeldTable = 'loads' | 'legs' | 'vehicles';
+export type HeldTable =
+  | 'loads'
+  | 'legs'
+  | 'vehicles'
+  | 'customers'
+  | 'customer_contacts'
+  | 'pod_checklist_items';
 
 /** The load that the tests of the values and of the phone use. */
 export const LOAD_ONE: MockLoad = {
@@ -955,6 +1085,8 @@ export function freshState(): MockState {
     legs: [{ ...LEG_ONE }, { ...LEG_TWO }],
     vehicles: [{ ...VEHICLE_ONE }, { ...VEHICLE_TWO }],
     customers: [{ ...CUSTOMER_ONE }, { ...CUSTOMER_TWO }],
+    contacts: [],
+    podItems: [],
     transporters: [{ ...TRANSPORTER_ONE }, { ...TRANSPORTER_TWO }],
     drivers: [{ ...DRIVER_ONE }, { ...DRIVER_TWO }, { ...DRIVER_THREE }],
     milestones: [{ ...MILESTONE_ONE }],
@@ -975,6 +1107,7 @@ export function freshState(): MockState {
     logoutCalls: [],
     patchCalls: [],
     insertCalls: [],
+    requests: [],
     postRefusal: null,
     postChangesNoRow: false,
     managementSwitchOff: false,
@@ -986,9 +1119,15 @@ export function freshState(): MockState {
     userUpdates: 0,
     loadReads: 0,
     vehicleReads: 0,
+    customerReads: 0,
+    contactReads: 0,
+    podItemReads: 0,
     holdLoads: null,
     holdLegs: null,
     holdVehicles: null,
+    holdCustomers: null,
+    holdContacts: null,
+    holdPodItems: null,
     holdWrites: null,
     heldReads: 0,
     holdPickListTransporterId: null,
@@ -1015,11 +1154,17 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
   if (table === 'loads') state.holdLoads = gate;
   if (table === 'legs') state.holdLegs = gate;
   if (table === 'vehicles') state.holdVehicles = gate;
+  if (table === 'customers') state.holdCustomers = gate;
+  if (table === 'customer_contacts') state.holdContacts = gate;
+  if (table === 'pod_checklist_items') state.holdPodItems = gate;
 
   return () => {
     if (table === 'loads') state.holdLoads = null;
     if (table === 'legs') state.holdLegs = null;
     if (table === 'vehicles') state.holdVehicles = null;
+    if (table === 'customers') state.holdCustomers = null;
+    if (table === 'customer_contacts') state.holdContacts = null;
+    if (table === 'pod_checklist_items') state.holdPodItems = null;
 
     release();
   };
@@ -1452,6 +1597,17 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
   }
 
+  // EVERY REQUEST IS RECORDED - with its method, its table, its query and its
+  // body.  The log is the proof that NO delete ever left the browser and that
+  // the body of a write is EXACTLY the body that the interface built.
+  state.requests.push({
+    method: request.method(),
+    table,
+    query: url.search,
+    body,
+    prefer: request.headers()['prefer'] ?? null,
+  });
+
   // A READ THAT IS BROKEN - the table and the status of the answer.  A read
   // that is broken is an ERROR and never an empty list.
   const failure = state.readFailures[table];
@@ -1530,6 +1686,23 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
+    // THE TABLES OF UI-4b - the customers, the contacts and the checklist.
+    // The server owns the maker and the moment of the row, the RLS refuses
+    // the roles that may not write and the checks of the database refuse the
+    // rows that it may not hold.
+    if (table === 'customers' || table === 'customer_contacts' || table === 'pod_checklist_items') {
+      await insertOfUi4b(
+        route,
+        state,
+        table,
+        body,
+        subOf(request.headers()['authorization'] ?? null),
+        request.headers()['prefer'] ?? null,
+      );
+
+      return;
+    }
+
     await json(route, 201, [insertedRow(table, body, state)]);
 
     return;
@@ -1585,6 +1758,24 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     }
 
     const payload = (body ?? {}) as Record<string, unknown>;
+
+    // THE TABLES OF UI-4b - the customers, the contacts and the checklist.
+    // The RLS refuses the roles that may not write, the checks of the
+    // database refuse the rows that it may not hold and a write that matched
+    // no row answers 200 with an empty list.
+    if (table === 'customers' || table === 'customer_contacts' || table === 'pod_checklist_items') {
+      await patchOfUi4b(
+        route,
+        state,
+        table,
+        id,
+        payload,
+        subOf(request.headers()['authorization'] ?? null),
+        request.headers()['prefer'] ?? null,
+      );
+
+      return;
+    }
 
     // THE MONEY OF A LEG - the guard of the database: a row that finance has
     // locked may not be changed by operations, and the refusal of the server
@@ -1850,7 +2041,93 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
   }
 
   if (table === 'customers') {
-    await json(route, 200, state.customers);
+    // THE ANSWER MAY BE LATE - a test holds it and lets the reader go away.
+    if (state.holdCustomers) {
+      state.heldReads += 1;
+      await state.holdCustomers;
+
+      if (await answerHeldFailure(route, state, table)) return;
+    }
+
+    // THE LIST OF THE CUSTOMERS - the name first and the id after it.  The
+    // column uuid of PostgreSQL compares the ids without the case of their
+    // letters, and the order of the id is the order of the id.
+    const rows = state.customers
+      .filter((customer) => !id || sameId(customer.id, id))
+      .slice()
+      .sort((left, right) => {
+        const byName = (left.name ?? '').localeCompare(right.name ?? '');
+
+        if (byName !== 0) return byName;
+
+        return left.id.localeCompare(right.id);
+      });
+
+    await json(route, 200, rows);
+
+    state.customerReads += 1;
+
+    return;
+  }
+
+  if (table === 'customer_contacts') {
+    if (state.holdContacts) {
+      state.heldReads += 1;
+      await state.holdContacts;
+
+      if (await answerHeldFailure(route, state, table)) return;
+    }
+
+    // THE CONTACTS OF ONE CUSTOMER - the primary one first, then the full
+    // name and the id.
+    const customerId = idOf(url.searchParams.get('customer_id'));
+
+    const rows = state.contacts
+      .filter((contact) => !customerId || sameId(contact.customer_id, customerId))
+      .slice()
+      .sort((left, right) => {
+        if (left.is_primary !== right.is_primary) return left.is_primary ? -1 : 1;
+
+        const byName = left.full_name.localeCompare(right.full_name);
+
+        if (byName !== 0) return byName;
+
+        return left.id.localeCompare(right.id);
+      });
+
+    await json(route, 200, rows);
+
+    state.contactReads += 1;
+
+    return;
+  }
+
+  if (table === 'pod_checklist_items') {
+    if (state.holdPodItems) {
+      state.heldReads += 1;
+      await state.holdPodItems;
+
+      if (await answerHeldFailure(route, state, table)) return;
+    }
+
+    // THE CHECKLIST OF ONE CUSTOMER - the display order first and the id
+    // after it.
+    const customerId = idOf(url.searchParams.get('customer_id'));
+
+    const rows = state.podItems
+      .filter((item) => !customerId || sameId(item.customer_id, customerId))
+      .slice()
+      .sort((left, right) => {
+        if (left.display_order !== right.display_order) {
+          return left.display_order - right.display_order;
+        }
+
+        return left.id.localeCompare(right.id);
+      });
+
+    await json(route, 200, rows);
+
+    state.podItemReads += 1;
 
     return;
   }
@@ -2470,6 +2747,578 @@ function applyFinancial(row: MockFinancial, body: Record<string, unknown>, sub: 
   row.locked_by = sub;
 }
 
+// ---------------------------------------------------------------------------
+// THE TABLES OF UI-4b - THE CUSTOMERS, THE CONTACTS AND THE CHECKLIST.
+//
+// THE RLS OF THE DATABASE
+//   The four office roles read the three tables and administration and
+//   management WRITE them.  A role that may not write is refused with 403 and
+//   with the code of the permission of PostgreSQL (42501) - and NOT ONE row is
+//   written.
+//
+// THE SERVER OWNS THE MAKER AND THE MOMENT
+//   On the insert the server stamps created_by with the session of the caller
+//   and created_at with the moment of the insert; on the update it RESTORES
+//   the values of the row of before the update.  What the client sent is
+//   never the truth.
+//
+// THE CHECKS OF THE DATABASE
+//   The words of the refusals are the words of PostgreSQL:
+//     new row for relation "customers" violates check constraint
+//       "customers_name_visible_check"
+//     new row for relation "customer_contacts" violates check constraint
+//       "customer_contacts_full_name_check"
+//     new row for relation "pod_checklist_items" violates check constraint
+//       "pod_checklist_items_display_order_check"
+//     duplicate key value violates unique constraint
+//       "pod_checklist_items_customer_document_type_key"
+//     duplicate key value violates unique constraint
+//       "pod_checklist_items_customer_display_order_key"
+// ---------------------------------------------------------------------------
+
+/** The roles that may write the tables of UI-4b. */
+const WRITE_ROLES_OF_UI4B = ['administration', 'management'];
+
+/** A letter or a digit - the rule of the name of a customer. */
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+/** The id that the fake makes of an inserted customer. */
+export const INSERTED_CUSTOMER_ID = '77777777-0000-4000-8000-000000000007';
+
+/** The id that the fake makes of an inserted contact. */
+export const INSERTED_CONTACT_ID = '88888888-0000-4000-8000-000000000008';
+
+/** The id that the fake makes of an inserted item of the checklist. */
+export const INSERTED_POD_ITEM_ID = '99999999-0000-4000-8000-000000000009';
+
+/** The columns that a client may write in the table of the customers. */
+const WRITABLE_CUSTOMER_COLUMNS = [
+  'name',
+  'sage_code',
+  'sage_name',
+  'registration_number',
+  'vat_number',
+  'address',
+];
+
+/** The columns that a client may write in the table of the contacts. */
+const WRITABLE_CONTACT_COLUMNS = [
+  'customer_id',
+  'full_name',
+  'email',
+  'phone',
+  'job_title',
+  'is_primary',
+];
+
+/** The columns that a client may write in the table of the checklist. */
+const WRITABLE_POD_ITEM_COLUMNS = ['customer_id', 'document_type', 'mandatory', 'display_order'];
+
+/**
+ * The refusal of the RLS of the database - the words of PostgreSQL.
+ *
+ * @param route the way of the browser
+ * @param table the table of the write
+ */
+async function refuseOfTheRls(route: Route, table: string): Promise<void> {
+  await json(route, 403, {
+    code: '42501',
+    message: `new row violates row-level security policy for table "${table}"`,
+    details: null,
+    hint: null,
+  });
+}
+
+/**
+ * The refusal of a check of the database - the words of PostgreSQL.
+ *
+ * @param route    the way of the browser
+ * @param relation the table of the write
+ * @param check    the name of the check
+ */
+async function refuseOfTheCheck(route: Route, relation: string, check: string): Promise<void> {
+  await json(route, 400, {
+    code: '23514',
+    message: `new row for relation "${relation}" violates check constraint "${check}"`,
+    details: null,
+    hint: null,
+  });
+}
+
+/**
+ * The refusal of a unique index of the database - the words of PostgreSQL.
+ *
+ * @param route      the way of the browser
+ * @param constraint the name of the index
+ */
+async function refuseOfTheUnique(route: Route, constraint: string): Promise<void> {
+  await json(route, 409, {
+    code: '23505',
+    message: `duplicate key value violates unique constraint "${constraint}"`,
+    details: null,
+    hint: null,
+  });
+}
+
+/**
+ * The refusal of a column that may not be empty - the words of PostgreSQL.
+ *
+ * @param route    the way of the browser
+ * @param relation the table of the write
+ * @param column   the name of the column
+ */
+async function refuseOfTheNull(route: Route, relation: string, column: string): Promise<void> {
+  await json(route, 400, {
+    code: '23502',
+    message: `null value in column "${column}" of relation "${relation}" violates not-null constraint`,
+    details: null,
+    hint: null,
+  });
+}
+
+/**
+ * The name of a customer that the database may hold - it needs a letter or a
+ * digit.
+ *
+ * @param value the name that was written
+ * @returns true when the database accepts the name
+ */
+function nameOfTheCustomerIsAllowed(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+
+  return LETTER_OR_DIGIT.test(value);
+}
+
+/**
+ * The full name of a contact that the database may hold - it may not be only
+ * spaces.
+ *
+ * @param value the full name that was written
+ * @returns true when the database accepts the full name
+ */
+function fullNameOfTheContactIsAllowed(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+
+  // btrim() of PostgreSQL takes the spaces of the two ends away.
+  return value.replace(/^ +| +$/g, '') !== '';
+}
+
+/**
+ * The order of an item of the checklist that the database may hold - it is a
+ * whole number of 0 or more.
+ *
+ * @param value the order that was written
+ * @returns true when the database accepts the order
+ */
+function displayOrderIsAllowed(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isInteger(value) && value >= 0;
+  if (typeof value !== 'string') return false;
+
+  if (!/^\d+$/.test(value)) return false;
+
+  return Number(value) >= 0;
+}
+
+/**
+ * The whole number of an order - the order of the database is an integer.
+ *
+ * @param value the order that was written
+ * @returns the number, or null when there is none
+ */
+function wholeNumberOf(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isInteger(value) ? value : null;
+  if (typeof value !== 'string') return null;
+  if (!/^\d+$/.test(value)) return null;
+
+  return Number(value);
+}
+
+/**
+ * The boolean of a flag - the flag of the database is a boolean.
+ *
+ * @param value  the value that was written
+ * @param absent the value of a flag that was not written
+ * @returns the boolean
+ */
+function booleanOf(value: unknown, absent: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+
+  return absent;
+}
+
+/**
+ * The INSERT of a row of the tables of UI-4b.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param table  the table of the write
+ * @param body   the body of the insert
+ * @param sub    the id of the user whose session it is
+ * @param prefer the header that asks for the rows that the server returns
+ */
+async function insertOfUi4b(
+  route: Route,
+  state: MockState,
+  table: string,
+  body: unknown,
+  sub: string | null,
+  prefer: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const role = roleOfCaller(state, sub);
+
+  // THE RLS - a role that may not write is refused and NO row is written.
+  if (!WRITE_ROLES_OF_UI4B.includes(role)) {
+    await refuseOfTheRls(route, table);
+
+    return;
+  }
+
+  // THE SERVER OWNS THE MAKER AND THE MOMENT - what the client sent about
+  // them is thrown away.
+  const created_by = sub;
+  const created_at = new Date().toISOString();
+
+  if (table === 'customers') {
+    const name = payload.name;
+
+    if (name === null || name === undefined) {
+      await refuseOfTheNull(route, 'customers', 'name');
+
+      return;
+    }
+
+    if (!nameOfTheCustomerIsAllowed(name)) {
+      await refuseOfTheCheck(route, 'customers', 'customers_name_visible_check');
+
+      return;
+    }
+
+    const row: MockCustomer = {
+      id: INSERTED_CUSTOMER_ID,
+      name: textOf(name),
+      sage_code: textOf(payload.sage_code),
+      sage_name: textOf(payload.sage_name),
+      registration_number: textOf(payload.registration_number),
+      vat_number: textOf(payload.vat_number),
+      address: textOf(payload.address),
+      created_by,
+      created_at,
+    };
+
+    state.customers = [...state.customers, row];
+
+    await answerWithTheRow(route, 201, prefer, { ...row });
+
+    return;
+  }
+
+  if (table === 'customer_contacts') {
+    const customerId = textOf(payload.customer_id);
+    const fullName = payload.full_name;
+
+    if (customerId === null) {
+      await refuseOfTheNull(route, 'customer_contacts', 'customer_id');
+
+      return;
+    }
+
+    if (fullName === null || fullName === undefined) {
+      await refuseOfTheNull(route, 'customer_contacts', 'full_name');
+
+      return;
+    }
+
+    if (!fullNameOfTheContactIsAllowed(fullName)) {
+      await refuseOfTheCheck(route, 'customer_contacts', 'customer_contacts_full_name_check');
+
+      return;
+    }
+
+    const row: MockContact = {
+      id: INSERTED_CONTACT_ID,
+      customer_id: customerId,
+      full_name: textOf(fullName) ?? '',
+      email: textOf(payload.email),
+      phone: textOf(payload.phone),
+      job_title: textOf(payload.job_title),
+      is_primary: booleanOf(payload.is_primary, false),
+      created_by,
+      created_at,
+    };
+
+    state.contacts = [...state.contacts, row];
+
+    await answerWithTheRow(route, 201, prefer, { ...row });
+
+    return;
+  }
+
+  const customerId = textOf(payload.customer_id);
+  const documentType = payload.document_type;
+  const displayOrder = wholeNumberOf(payload.display_order);
+
+  if (customerId === null) {
+    await refuseOfTheNull(route, 'pod_checklist_items', 'customer_id');
+
+    return;
+  }
+
+  if (documentType === null || documentType === undefined) {
+    await refuseOfTheNull(route, 'pod_checklist_items', 'document_type');
+
+    return;
+  }
+
+  if (displayOrder === null || !displayOrderIsAllowed(payload.display_order)) {
+    await refuseOfTheCheck(route, 'pod_checklist_items', 'pod_checklist_items_display_order_check');
+
+    return;
+  }
+
+  // THE TWO UNIQUE INDEXES - one checklist item per document type and one
+  // item per place in the list, per customer.
+  const sameType = state.podItems.some(
+    (item) => sameId(item.customer_id, customerId) && item.document_type === textOf(documentType),
+  );
+
+  if (sameType) {
+    await refuseOfTheUnique(route, 'pod_checklist_items_customer_document_type_key');
+
+    return;
+  }
+
+  const sameOrder = state.podItems.some(
+    (item) => sameId(item.customer_id, customerId) && item.display_order === displayOrder,
+  );
+
+  if (sameOrder) {
+    await refuseOfTheUnique(route, 'pod_checklist_items_customer_display_order_key');
+
+    return;
+  }
+
+  const row: MockPodItem = {
+    id: INSERTED_POD_ITEM_ID,
+    customer_id: customerId,
+    document_type: textOf(documentType) ?? '',
+    mandatory: booleanOf(payload.mandatory, true),
+    display_order: displayOrder,
+    created_by,
+    created_at,
+  };
+
+  state.podItems = [...state.podItems, row];
+
+  await answerWithTheRow(route, 201, prefer, { ...row });
+}
+
+/**
+ * The UPDATE of a row of the tables of UI-4b.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param table  the table of the write
+ * @param id     the id of the row that is written
+ * @param body   the body of the write
+ * @param sub    the id of the user whose session it is
+ * @param prefer the header that asks for the rows that the server returns
+ */
+async function patchOfUi4b(
+  route: Route,
+  state: MockState,
+  table: string,
+  id: string | null,
+  body: Record<string, unknown>,
+  sub: string | null,
+  prefer: string | null,
+): Promise<void> {
+  const role = roleOfCaller(state, sub);
+
+  // THE RLS - a role that may not write is refused and NO row is written.
+  if (!WRITE_ROLES_OF_UI4B.includes(role)) {
+    await refuseOfTheRls(route, table);
+
+    return;
+  }
+
+  // A WRITE THAT MATCHED NO ROW - the server answers 200 with an empty list
+  // and the row of the fake stays as it is.
+  if (id === null) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  if (table === 'customers') {
+    const row = state.customers.find((customer) => sameId(customer.id, id));
+
+    if (!row) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'name')) {
+      const name = body.name;
+
+      if (name === null || name === undefined) {
+        await refuseOfTheNull(route, 'customers', 'name');
+
+        return;
+      }
+
+      if (!nameOfTheCustomerIsAllowed(name)) {
+        await refuseOfTheCheck(route, 'customers', 'customers_name_visible_check');
+
+        return;
+      }
+    }
+
+    for (const column of WRITABLE_CUSTOMER_COLUMNS) {
+      if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+      (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+    }
+
+    await answerWithTheRow(route, 200, prefer, { ...row });
+
+    return;
+  }
+
+  if (table === 'customer_contacts') {
+    const row = state.contacts.find((contact) => sameId(contact.id, id));
+
+    if (!row) {
+      await json(route, 200, []);
+
+      return;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'full_name')) {
+      const fullName = body.full_name;
+
+      if (fullName === null || fullName === undefined) {
+        await refuseOfTheNull(route, 'customer_contacts', 'full_name');
+
+        return;
+      }
+
+      if (!fullNameOfTheContactIsAllowed(fullName)) {
+        await refuseOfTheCheck(route, 'customer_contacts', 'customer_contacts_full_name_check');
+
+        return;
+      }
+    }
+
+    for (const column of WRITABLE_CONTACT_COLUMNS) {
+      if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+      if (column === 'is_primary') {
+        row.is_primary = booleanOf(body.is_primary, row.is_primary);
+        continue;
+      }
+
+      (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+    }
+
+    await answerWithTheRow(route, 200, prefer, { ...row });
+
+    return;
+  }
+
+  const row = state.podItems.find((item) => sameId(item.id, id));
+
+  if (!row) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'display_order')) {
+    if (!displayOrderIsAllowed(body.display_order)) {
+      await refuseOfTheCheck(route, 'pod_checklist_items', 'pod_checklist_items_display_order_check');
+
+      return;
+    }
+  }
+
+  for (const column of WRITABLE_POD_ITEM_COLUMNS) {
+    if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
+
+    if (column === 'mandatory') {
+      row.mandatory = booleanOf(body.mandatory, row.mandatory);
+      continue;
+    }
+
+    if (column === 'display_order') {
+      row.display_order = wholeNumberOf(body.display_order) ?? row.display_order;
+      continue;
+    }
+
+    (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+  }
+
+  // THE TWO UNIQUE INDEXES - the row that is written may not make a
+  // duplicate of the document type or of the order of ANOTHER row.
+  const sameType = state.podItems.some(
+    (item) =>
+      !sameId(item.id, row.id) &&
+      sameId(item.customer_id, row.customer_id) &&
+      item.document_type === row.document_type,
+  );
+
+  if (sameType) {
+    await refuseOfTheUnique(route, 'pod_checklist_items_customer_document_type_key');
+
+    return;
+  }
+
+  const sameOrder = state.podItems.some(
+    (item) =>
+      !sameId(item.id, row.id) &&
+      sameId(item.customer_id, row.customer_id) &&
+      item.display_order === row.display_order,
+  );
+
+  if (sameOrder) {
+    await refuseOfTheUnique(route, 'pod_checklist_items_customer_display_order_key');
+
+    return;
+  }
+
+  await answerWithTheRow(route, 200, prefer, { ...row });
+}
+
+/**
+ * The answer of a write - the rows that the server returns.
+ *
+ * THE HEADER OF THE REPRESENTATION
+ *   PostgREST returns the rows of a write only when the client asks for them
+ *   with the header "Prefer: return=representation".  A client that does not
+ *   ask for them gets 201 with an empty body - and the interface believes
+ *   nothing but the row of the server.
+ *
+ * @param route  the way of the browser
+ * @param status the status of the answer - 201 of an insert, 200 of an update
+ * @param prefer the header that asks for the rows that the server returns
+ * @param row    the row that the server returned
+ */
+async function answerWithTheRow(
+  route: Route,
+  status: number,
+  prefer: string | null,
+  row: Record<string, unknown>,
+): Promise<void> {
+  if (typeof prefer === 'string' && prefer.includes('return=representation')) {
+    await json(route, status, [row]);
+
+    return;
+  }
+
+  await json(route, status, []);
+}
+
 /**
  * Puts the fake of Supabase in front of every page of the browser.
  *
@@ -2646,6 +3495,29 @@ export function patchCallsOf(state: MockState, table: string): PatchCall[] {
  */
 export function insertCallsOf(state: MockState, table: string): InsertCall[] {
   return state.insertCalls.filter((call) => call.table === table);
+}
+
+/**
+ * The requests that the browser sent to one table - with their method, their
+ * query and their body.
+ *
+ * @param state the state of the fake
+ * @param table the table
+ * @returns the requests
+ */
+export function requestsOf(state: MockState, table: string): MockRequest[] {
+  return state.requests.filter((request) => request.table === table);
+}
+
+/**
+ * The requests that the browser sent with one method.
+ *
+ * @param state  the state of the fake
+ * @param method the method - "GET", "POST", "PATCH" or "DELETE"
+ * @returns the requests
+ */
+export function requestsWithMethod(state: MockState, method: string): MockRequest[] {
+  return state.requests.filter((request) => request.method === method);
 }
 
 /**

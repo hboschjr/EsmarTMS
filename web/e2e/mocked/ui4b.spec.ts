@@ -1,0 +1,1349 @@
+import { expect, test } from '@playwright/test';
+
+// ---------------------------------------------------------------------------
+// THE MOCKED TESTS OF UI-4b - THE CUSTOMERS, THE CONTACTS AND THE CHECKLIST.
+//
+// WHAT IS PROVED HERE
+//   * the landing of the four office roles and the gate of the roles that get
+//     no interface;
+//   * the nav of the office screens;
+//   * the list of the customers, the order of it and the read that fails;
+//   * the create and the edit of a customer, of a contact and of an item of
+//     the checklist - with the EXACT body of every write;
+//   * the order of the contacts and of the checklist;
+//   * the refusals of the server, shown UNCHANGED, with the draft of the
+//     reader kept beside them;
+//   * the write that changed no row, the double submit, the retry that never
+//     happens, the draft that survives a redraw and the draft that dies with
+//     the route or with the reader;
+//   * the late answer of the server that paints nothing;
+//   * the four refusals of the form and the text that goes as it was typed;
+//   * the XSS of the texts and of the message of the server.
+//
+// THE RED OF THIS FILE
+//   The screens of the customers do not exist at the head of the branch: the
+//   routes, the views and the forms of UI-4b are not there yet and every test
+//   of this file fails.
+//
+// THE PAGE IS NOT RELOADED
+//   Every step of every test is a CLICK of the interface or a CLICK of the
+//   browser - and NOT a reload of the page: the state of the interface
+//   belongs to the page, and a reload would hide the leaks that the specs
+//   are about.  The two tests that reload the page reload it ON PURPOSE: they
+//   prove that the change is still there after the reload.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+import {
+  INSERTED_CUSTOMER_ID,
+  INSERTED_POD_ITEM_ID,
+  USER_EMAIL_TWO,
+  USER_ID_TWO,
+  freshState,
+  holdTable,
+  holdWrites,
+  insertCallsOf,
+  installMock,
+  patchCallsOf,
+  requestsOf,
+  requestsWithMethod,
+  type MockState,
+} from './support/supabase-mock';
+import {
+  CONTACT_UI4B_ONE,
+  CONTACT_UI4B_THREE,
+  CONTACT_UI4B_TWO,
+  CUSTOMER_UI4B_ONE,
+  DASH,
+  FORM,
+  POD_ITEM_UI4B_ONE,
+  contactEditForm,
+  openCustomer,
+  podEditForm,
+  signIn,
+  theAlerts,
+  theMarkersOfTheRows,
+  withUi4bRows,
+} from './support/ui4b';
+import { switchTab } from './support/redraw';
+import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
+import { waitForTheQuiet } from './support/paint';
+
+/** The wording of a write that changed no row. */
+const NO_CHANGE = 'No change was saved.';
+
+/** The refusal of a name without a letter - the words of the interface. */
+const CUSTOMER_NAME_REFUSAL = 'The name needs a letter or a digit.';
+
+/** The refusal of a full name that is empty - the words of the interface. */
+const CONTACT_NAME_REFUSAL = 'The full name may not be empty.';
+
+/** The refusal of a document type that is empty - the words of the interface. */
+const DOCUMENT_TYPE_REFUSAL = 'The document type may not be empty.';
+
+/** The refusal of a display order that is not a whole number. */
+const DISPLAY_ORDER_REFUSAL = 'The display order is a whole number of 0 or more.';
+
+/** The refusal of a duplicate document type - the bytes of the database. */
+const DUPLICATE_DOCUMENT_TYPE =
+  'duplicate key value violates unique constraint "pod_checklist_items_customer_document_type_key"';
+
+/** The refusal of a duplicate display order - the bytes of the database. */
+const DUPLICATE_DISPLAY_ORDER =
+  'duplicate key value violates unique constraint "pod_checklist_items_customer_display_order_key"';
+
+/** The text that tries to be a script - it is never a script. */
+const XSS = '<img src=x onerror=window.__xss=1>';
+
+/** The tables that carry the business of the customers. */
+const TABLES_OF_UI4B = ['customers', 'customer_contacts', 'pod_checklist_items'];
+
+/**
+ * The requests of the business of the customers - every write of them.
+ *
+ * @param state the state of the fake
+ * @returns the requests
+ */
+function businessRequests(state: MockState): string[] {
+  return state.requests
+    .filter((request) => TABLES_OF_UI4B.includes(request.table))
+    .map((request) => `${request.method} ${request.table}`);
+}
+
+/**
+ * The number of the reads that the fake answered for the customers - the
+ * paints of the app move with them.
+ *
+ * @param state the state of the fake
+ * @returns the number of the reads
+ */
+function readsOfTheCustomers(state: MockState): number {
+  return state.customerReads + state.contactReads + state.podItemReads;
+}
+
+// ---------------------------------------------------------------------------
+// THE LANDING OF THE ROLES
+// ---------------------------------------------------------------------------
+
+test.describe('the landing of the roles of UI-4b', () => {
+  test('administration lands on the customers', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+  });
+
+  for (const role of ['finance', 'operations', 'management']) {
+    test(`${role} lands on the loads`, async ({ context, page }) => {
+      const state = withUi4bRows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await expect(page).toHaveURL(/\/loads$/);
+    });
+  }
+
+  for (const role of ['hermes', 'customer', 'transporter']) {
+    test(`${role} lands on no-access and asks for NOTHING of the business`, async ({
+      context,
+      page,
+    }) => {
+      const state = withUi4bRows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await expect(page).toHaveURL(/\/no-access$/);
+
+      expect(businessRequests(state)).toEqual([]);
+      expect(requestsOf(state, 'loads')).toEqual([]);
+    });
+  }
+
+  test('an inactive user lands on no-access and asks for NOTHING of the business', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+    state.active = false;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/no-access$/);
+
+    expect(businessRequests(state)).toEqual([]);
+    expect(requestsOf(state, 'loads')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE NAV OF THE OFFICE SCREENS
+// ---------------------------------------------------------------------------
+
+test.describe('the nav of the office screens', () => {
+  for (const role of ['finance', 'administration', 'operations', 'management']) {
+    test(`${role} walks from the loads to the customers and back`, async ({ context, page }) => {
+      const state = withUi4bRows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.getByRole('link', { name: 'Customers' }).click();
+
+      await expect(page).toHaveURL(/\/customers$/);
+
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// THE LIST OF THE CUSTOMERS
+// ---------------------------------------------------------------------------
+
+test.describe('the list of the customers', () => {
+  test('is the name and then the id', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    // THE SAGE CODES OF THE ROWS - the order of the rows is the name and
+    // then the id, and never the sage code.
+    expect(await theMarkersOfTheRows(page, /E2EUI4[A-Z]/)).toEqual([
+      'E2EUI4B',
+      'E2EUI4A',
+      'E2EUI4C',
+    ]);
+  });
+
+  test('opens the customer that the reader chose', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await expect(page.getByText('E2E UI4 Customer Alpha').first()).toBeVisible();
+  });
+
+  test('is an ALERT and never an empty list when the read fails', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+    state.readFailures['customers'] = 500;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    expect((await theAlerts(page)).length, 'the read that failed is not an alert').toBeGreaterThan(
+      0,
+    );
+
+    await expect(
+      page.getByRole('row').filter({ hasText: 'E2EUI4A' }),
+      'the list is empty and the reader was told nothing',
+    ).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE CREATE AND THE EDIT OF A CUSTOMER
+// ---------------------------------------------------------------------------
+
+test.describe('the create of a customer', () => {
+  for (const role of ['administration', 'management']) {
+    test(`${role} creates a customer and lands on its detail`, async ({ context, page }) => {
+      const state = withUi4bRows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.getByRole('button', { name: /^create customer$/i }).click();
+
+      const form = page.locator(FORM.customerCreate);
+
+      await expect(form).toHaveCount(1);
+
+      await form.locator('input[name="name"]').fill('E2E UI4 Customer New');
+      await form.locator('input[name="sage_code"]').fill('E2EUI4NEW');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE EXACT BODY OF THE INSERT - the six business fields and nothing
+      // else.
+      const inserts = insertCallsOf(state, 'customers');
+
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0].body).toEqual({
+        name: 'E2E UI4 Customer New',
+        sage_code: 'E2EUI4NEW',
+        sage_name: null,
+        registration_number: null,
+        vat_number: null,
+        address: null,
+      });
+
+      // THE NEW DETAIL - and the customer that the server made.
+      await expect(page).toHaveURL(new RegExp(`/customers/${INSERTED_CUSTOMER_ID}$`, 'i'));
+
+      // A FRESH READ - the detail is read again and not taken from the
+      // answer of the insert.
+      expect(
+        requestsOf(state, 'customers').filter((request) => request.method === 'GET').length,
+        'the detail of the new customer was not read again',
+      ).toBeGreaterThan(1);
+
+      // NO DELETE EVER LEFT THE BROWSER - the log of the fake says so.
+      expect(requestsWithMethod(state, 'DELETE')).toEqual([]);
+    });
+  }
+
+  test('sends the text of the reader as it was typed', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await form.locator('input[name="name"]').fill('  E2E UI4 Customer Trimmed  ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const inserts = insertCallsOf(state, 'customers');
+
+    expect(inserts).toHaveLength(1);
+    expect((inserts[0].body as { name: string }).name).toBe('  E2E UI4 Customer Trimmed  ');
+  });
+});
+
+test.describe('the edit of a customer', () => {
+  test('sends ONLY the fields that the reader touched', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI4EDITED');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const patches = patchCallsOf(state, 'customers');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ sage_code: 'E2EUI4EDITED' });
+  });
+
+  test('sends the clear of an optional field as a NULL', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="address"]').fill('');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const patches = patchCallsOf(state, 'customers');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ address: null });
+  });
+
+  test('writes NOTHING when the reader cancels', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="name"]').fill('E2E UI4 Customer Cancelled');
+    await form.getByRole('button', { name: /^cancel$/i }).click();
+
+    await expect(form).toHaveCount(0);
+    expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+  });
+
+  test('keeps the change after a RELOAD of the page', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI4KEPT');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form).toHaveCount(0);
+
+    await page.reload();
+
+    await expect(page.getByText('E2EUI4KEPT').first()).toBeVisible();
+  });
+});
+
+test.describe('the customers of the roles that only read', () => {
+  for (const role of ['finance', 'operations']) {
+    test(`${role} sees no button that writes and writes NOTHING`, async ({ context, page }) => {
+      const state = withUi4bRows(freshState());
+
+      state.role = role;
+
+      await installMock(context, state);
+      await signIn(page);
+
+      await page.getByRole('link', { name: 'Customers' }).click();
+
+      await expect(page).toHaveURL(/\/customers$/);
+
+      await expect(page.getByRole('button', { name: /^create customer$/i })).toHaveCount(0);
+
+      await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+      await expect(page.getByRole('button', { name: /^edit$/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^add contact$/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^add document$/i })).toHaveCount(0);
+
+      expect(requestsWithMethod(state, 'POST')).toEqual([]);
+      expect(requestsWithMethod(state, 'PATCH')).toEqual([]);
+      expect(requestsWithMethod(state, 'DELETE')).toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// THE CONTACTS OF A CUSTOMER
+// ---------------------------------------------------------------------------
+
+test.describe('the contacts of a customer', () => {
+  test('are the primary one first, then the full name and then the id', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    expect(await theMarkersOfTheRows(page, /E2E UI4 J\d/)).toEqual([
+      'E2E UI4 J2',
+      'E2E UI4 J3',
+      'E2E UI4 J1',
+    ]);
+  });
+
+  test('show a DASH for an optional value that is not there', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const empty = page.getByRole('row').filter({ hasText: 'E2E UI4 J1' });
+    const filled = page.getByRole('row').filter({ hasText: 'E2E UI4 J3' });
+
+    const dash = new RegExp(`^\\s*${DASH}\\s*$`);
+
+    expect(
+      await empty.getByRole('cell').filter({ hasText: dash }).count(),
+      'the empty optional value of the contact is not a dash',
+    ).toBeGreaterThan(0);
+
+    expect(
+      await filled.getByRole('cell').filter({ hasText: dash }).count(),
+      'a contact that has every value shows a dash',
+    ).toBe(0);
+  });
+
+  test('are added with the customer and with the business fields alone', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact New');
+    await form.locator('input[name="email"]').fill('new@example.test');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const inserts = insertCallsOf(state, 'customer_contacts');
+
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].body).toEqual({
+      customer_id: CUSTOMER_UI4B_ONE.id,
+      full_name: 'E2E UI4 Contact New',
+      email: 'new@example.test',
+      phone: null,
+      job_title: null,
+      is_primary: false,
+    });
+  });
+
+  test('are edited with the touched fields alone and NEVER with the customer', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI4 J1' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(contactEditForm(CONTACT_UI4B_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="email"]').fill('changed@example.test');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const patches = patchCallsOf(state, 'customer_contacts');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ email: 'changed@example.test' });
+    expect(Object.keys(patches[0].body as Record<string, unknown>)).not.toContain('customer_id');
+  });
+
+  test('may be TWO primary contacts - the other one is NOT unset', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI4 J3' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(contactEditForm(CONTACT_UI4B_THREE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="is_primary"]').check();
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const patches = patchCallsOf(state, 'customer_contacts');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ is_primary: true });
+
+    // THE OTHER CONTACT IS STILL THE PRIMARY ONE - there is no rule of one
+    // primary contact and the client does not invent one.
+    const other = state.contacts.find((contact) => contact.id === CONTACT_UI4B_TWO.id);
+
+    expect(other?.is_primary, 'the other contact was unset').toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE CHECKLIST OF A CUSTOMER
+// ---------------------------------------------------------------------------
+
+test.describe('the checklist of a customer', () => {
+  test('is the display order and then the id', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    expect(await theMarkersOfTheRows(page, /E2E UI4 POD \w+/)).toEqual([
+      'E2E UI4 POD Bravo',
+      'E2E UI4 POD Zulu',
+      'E2E UI4 POD Alpha',
+    ]);
+  });
+
+  test('is added with the mandatory one checked and with the next unused order', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE DEFAULTS - the mandatory one is checked and the order is the one
+    // that is not used yet.
+    await expect(form.locator('input[name="mandatory"]')).toBeChecked();
+    await expect(form.locator('input[name="display_order"]')).toHaveValue('2');
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD New');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const inserts = insertCallsOf(state, 'pod_checklist_items');
+
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].body).toEqual({
+      customer_id: CUSTOMER_UI4B_ONE.id,
+      document_type: 'E2E UI4 POD New',
+      mandatory: true,
+      display_order: 2,
+    });
+  });
+
+  test('is edited with the touched fields alone and NEVER with the customer', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: POD_ITEM_UI4B_ONE.document_type })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(podEditForm(POD_ITEM_UI4B_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="mandatory"]').uncheck();
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const patches = patchCallsOf(state, 'pod_checklist_items');
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ mandatory: false });
+    expect(Object.keys(patches[0].body as Record<string, unknown>)).not.toContain('customer_id');
+  });
+
+  test('shows the refusal of a duplicate document type and KEEPS the draft', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD Alpha');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE REFUSAL OF THE SERVER - its own words.
+    await expect(form.getByRole('alert')).toHaveText(DUPLICATE_DOCUMENT_TYPE);
+
+    // THE DRAFT IS STILL THERE.
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="document_type"]')).toHaveValue('E2E UI4 POD Alpha');
+  });
+
+  test('shows the refusal of a duplicate display order and KEEPS the draft', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD Another');
+    await form.locator('input[name="display_order"]').fill('0');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(DUPLICATE_DISPLAY_ORDER);
+
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="document_type"]')).toHaveValue('E2E UI4 POD Another');
+  });
+
+  test('does NOT renumber the items that are there', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD New');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE ORDER OF THE OTHER ITEMS IS THE ORDER THAT WAS THERE.
+    expect(
+      state.podItems
+        .filter((item) => item.id !== INSERTED_POD_ITEM_ID)
+        .map((item) => item.display_order),
+    ).toEqual([1, 0, 0]);
+
+    expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+  });
+
+  test('touches ONLY the table of the checklist', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD New');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const writes = state.requests.filter(
+      (request) => request.method === 'POST' || request.method === 'PATCH',
+    );
+
+    expect(writes.map((request) => request.table)).toEqual(['pod_checklist_items']);
+  });
+
+  test('has NO completion, NO upload and NO checklist of a leg', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    // NO COMPLETION - the checklist of the customer is a TEMPLATE.
+    await expect(
+      page.getByRole('checkbox', { name: /complet|done|received/i }),
+      'there is a completion on the screen',
+    ).toHaveCount(0);
+
+    // NO UPLOAD AND NO FILE.
+    await expect(page.locator('input[type="file"]'), 'there is a file input').toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: /upload|attach/i }),
+      'there is an upload on the screen',
+    ).toHaveCount(0);
+
+    // NO REQUEST OF A CHECKLIST OF A LEG.
+    const tables = state.requests.map((request) => request.table);
+
+    expect(tables.filter((table) => table.includes('pod') && table !== 'pod_checklist_items')).toEqual(
+      [],
+    );
+    expect(tables.filter((table) => table === 'legs')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE WRITE THAT IS SHARED BY THE THREE TABLES
+// ---------------------------------------------------------------------------
+
+test.describe('the write of UI-4b', () => {
+  test('says exactly "No change was saved." when the write changed no row', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+    state.postChangesNoRow = true;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact New');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(NO_CHANGE);
+  });
+
+  test('sends ONE request when the reader submits the form twice', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact New');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE IS ON ITS WAY - the button is disabled, but the FORM is not.
+    await expect.poll(() => insertCallsOf(state, 'customer_contacts').length).toBe(1);
+
+    // A SECOND SUBMIT OF THE FORM - the disabled button is no barrier for it.
+    await form.evaluate((element) => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+
+    await page.waitForTimeout(500);
+
+    release();
+
+    // EXACTLY ONE WRITE WENT OUT.
+    expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(1);
+  });
+
+  test('never retries a write that was refused', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD Alpha');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(DUPLICATE_DOCUMENT_TYPE);
+
+    expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(1);
+  });
+
+  test('keeps the draft of the reader when the page is painted again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact Draft');
+
+    // THE SAME READER AND THE SAME PAGE - the tab goes away and comes back.
+    await switchTab(page);
+
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="full_name"]')).toHaveValue('E2E UI4 Contact Draft');
+  });
+
+  test('throws the draft away when the reader goes to another screen', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact Draft');
+
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // THE DRAFT IS GONE - and it is gone when the reader comes back too.
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await expect(page.locator(FORM.contactCreate)).toHaveCount(0);
+  });
+
+  test('throws the draft away when another user signs in', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact Draft');
+
+    // ANOTHER USER - the session of a browser belongs to its tabs.
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+    await waitForTheSessionOf(page, USER_ID_TWO);
+
+    await expect(page.locator(FORM.contactCreate)).toHaveCount(0);
+  });
+
+  test('paints NOTHING when the answer of a write comes after the reader left', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+    state.patchRefusal = 'the late refusal of the server';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI4LATE');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE READER LEAVES - the answer of the write is on its way.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // NOTHING IS PAINTED - the refusal of the server is for the screen that
+    // asked for it and for nobody else.
+    expect(await theAlerts(page)).toEqual([]);
+    await expect(page.getByText('the late refusal of the server')).toHaveCount(0);
+  });
+
+  test('paints NOTHING when the answer of a write comes after the reader came back', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+    state.patchRefusal = 'the late refusal of the server';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI4LATE');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE READER GOES AWAY AND COMES BACK TO THE SAME CUSTOMER.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // NOTHING IS PAINTED - the reader that came back sees the customer and
+    // NOT the refusal of the write of the reader that left.
+    expect(await theAlerts(page)).toEqual([]);
+    await expect(page.getByText('the late refusal of the server')).toHaveCount(0);
+  });
+
+  test('paints NOTHING when the answer of a read comes after the reader left', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    // THE READ OF THE LIST OF THE CUSTOMERS IS HELD - it is on its way.
+    const release = holdTable(state, 'customers');
+
+    // THE READER WALKS TO THE CUSTOMERS - the screen of the loads is still on
+    // the page while the answer of the server is on its way.
+    await page.getByRole('link', { name: 'Customers' }).click();
+
+    // THE READER LEAVES AGAIN - and the screen of the loads is still painted.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await waitForTheQuiet(page, () => readsOfTheCustomers(state), async () => {
+      release();
+    });
+
+    // NOTHING IS PAINTED - the late answer of the list of the customers does
+    // not paint into the screen of the reader that left.
+    expect(await theAlerts(page)).toEqual([]);
+    await expect(page.getByRole('row').filter({ hasText: 'E2EUI4A' })).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE REFUSALS OF THE FORMS
+// ---------------------------------------------------------------------------
+
+test.describe('the refusals of the forms of UI-4b', () => {
+  test('the name of a customer needs a letter and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="name"]').fill('   ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(CUSTOMER_NAME_REFUSAL);
+
+    expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+  });
+
+  test('the full name of a contact may not be empty and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await form.locator('input[name="full_name"]').fill('   ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(CONTACT_NAME_REFUSAL);
+
+    expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+  });
+
+  test('the document type may not be empty and NOTHING goes out', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await form.locator('input[name="document_type"]').fill('   ');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(DOCUMENT_TYPE_REFUSAL);
+
+    expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+  });
+
+  test('the display order is a whole number of 0 or more and NOTHING goes out', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    for (const order of ['-1', '1.5', '', 'x']) {
+      await form.locator('input[name="display_order"]').fill(order);
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await expect(form.getByRole('alert'), `the order "${order}"`).toHaveText(
+        DISPLAY_ORDER_REFUSAL,
+      );
+    }
+
+    expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+  });
+
+  test('a name with the letters and the digits of every alphabet is accepted', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await form.locator('input[name="name"]').fill('Ünïcödé Ñ 9');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    const inserts = insertCallsOf(state, 'customers');
+
+    expect(inserts).toHaveLength(1);
+    expect((inserts[0].body as { name: string }).name).toBe('Ünïcödé Ñ 9');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE XSS OF THE TEXTS
+// ---------------------------------------------------------------------------
+
+test.describe('the texts of UI-4b', () => {
+  test('are shown LITERALLY and they are never an element', async ({ context, page }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await form.locator('input[name="name"]').fill(XSS);
+    await form.locator('input[name="sage_code"]').fill(XSS);
+    await form.locator('input[name="sage_name"]').fill(XSS);
+    await form.locator('input[name="registration_number"]').fill(XSS);
+    await form.locator('input[name="vat_number"]').fill(XSS);
+    await form.locator('input[name="address"]').fill(XSS);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/customers/${INSERTED_CUSTOMER_ID}$`, 'i'));
+
+    // THE TEXT IS TEXT - there is NO element of the text of the reader.
+    expect(await page.locator('img').count(), 'the text of the reader became an element').toBe(0);
+
+    expect(
+      await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
+      'the text of the reader ran a script',
+    ).toBeUndefined();
+
+    await expect(page.getByText(XSS).first()).toBeVisible();
+  });
+
+  test('the message of the server is shown LITERALLY and it is never an element', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+    state.patchRefusal = XSS;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI4XSS');
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(form.getByRole('alert')).toHaveText(XSS);
+
+    expect(await page.locator('img').count(), 'the message of the server became an element').toBe(
+      0,
+    );
+
+    expect(
+      await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
+      'the message of the server ran a script',
+    ).toBeUndefined();
+  });
+});

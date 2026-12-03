@@ -33,7 +33,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 //     THE RULES OF EVERY BODY
 //       * only the business fields - id, created_by and created_at belong to
 //         the server and they NEVER go out;
-//       * a blank optional field goes out as a NULL;
+//       * a blank optional field goes out as a NULL - and a field of SPACES
+//         is a blank field too: it goes out as a NULL;
 //       * the text goes out AS IT WAS TYPED - it is never trimmed and never
 //         shortened;
 //       * an update carries ONLY the fields that were touched - a field that
@@ -279,9 +280,26 @@ describe('customerUpdate - the UPDATE of a customer', () => {
   it('sends the clear of an optional field as a NULL', async () => {
     const customers = await moduleOfTheCustomers();
 
+    // THE CLEAR IS A CLEAR - the reader emptied the field of the Sage code
+    // and the field is one of the fields that he touched.
     const values = {
       name: 'E2E Test Customer',
-      sage_code: 'E2E-CUST-002',
+      sage_code: '',
+      address: 'E2E Test Address',
+    };
+
+    const body = customers.customerUpdate(values, new Set(['sage_code']));
+
+    expect(body.sage_code).toBeNull();
+  });
+
+  it('sends a field of spaces as a NULL - a blank field is a clear', async () => {
+    const customers = await moduleOfTheCustomers();
+
+    // A FIELD OF SPACES IS A BLANK FIELD - there is no text in it.
+    const values = {
+      name: 'E2E Test Customer',
+      sage_code: '   ',
       address: 'E2E Test Address',
     };
 
@@ -424,7 +442,20 @@ describe('contactUpdate - the UPDATE of a contact', () => {
   it('sends the clear of an optional field as a NULL', async () => {
     const customers = await moduleOfTheCustomers();
 
-    const values = { full_name: 'E2E Test Contact', email: 'contact@example.test' };
+    // THE CLEAR IS A CLEAR - the reader emptied the field of the email and
+    // the field is one of the fields that he touched.
+    const values = { full_name: 'E2E Test Contact', email: '' };
+
+    const body = customers.contactUpdate(values, new Set(['email']));
+
+    expect(body.email).toBeNull();
+  });
+
+  it('sends a field of spaces as a NULL - a blank field is a clear', async () => {
+    const customers = await moduleOfTheCustomers();
+
+    // A FIELD OF SPACES IS A BLANK FIELD - there is no text in it.
+    const values = { full_name: 'E2E Test Contact', email: '   ' };
 
     const body = customers.contactUpdate(values, new Set(['email']));
 

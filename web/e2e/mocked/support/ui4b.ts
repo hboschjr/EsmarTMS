@@ -19,6 +19,10 @@ import {
 //
 //   the nav of the office screens carries the links 'Loads' and 'Customers';
 //
+//   THE HELPER THAT OPENS A CUSTOMER WALKS TO THE LIST FIRST
+//     The reader may stand on any screen of the office: the helper walks to
+//     the list of the customers through the nav before it opens a customer;
+//
 //   the buttons are 'Create customer', 'Edit', 'Add contact', 'Add document',
 //   'Save', 'Cancel' and 'Open';
 //
@@ -278,6 +282,32 @@ export async function theMarkersOfTheRows(
 }
 
 /**
+ * Walks to the list of the customers when the reader stands on another screen.
+ *
+ *   THE LIST IS /customers AND THE DETAIL IS /customers/<uuid>
+ *     The helper opens a customer FROM THE LIST of the customers, so it walks
+ *     to the list first when the reader is somewhere else - the nav of the
+ *     office screens carries the link 'Customers'.
+ *
+ *   THE LIST IS PAINTED BEFORE THE ROW IS CLICKED
+ *     The address of the browser changes before the rows are on the screen:
+ *     the helper waits for the row of the customer, so that the row it clicks
+ *     is the row of the paint that is on the screen.
+ *
+ * @param page   the page of the browser
+ * @param wanted the Sage code of the customer of the list
+ */
+async function goToTheListOfTheCustomers(page: Page, wanted: string): Promise<void> {
+  if (new URL(page.url()).pathname !== '/customers') {
+    await page.getByRole('link', { name: 'Customers' }).click();
+
+    await expect(page).toHaveURL(/\/customers$/);
+  }
+
+  await expect(page.getByRole('row').filter({ hasText: wanted })).toHaveCount(1);
+}
+
+/**
  * Opens a customer of the fake from the list of the customers.
  *
  * @param page    the page of the browser
@@ -291,6 +321,8 @@ export async function openCustomer(
   const wanted = customer.sage_code ?? '';
 
   if (wanted === '') throw new Error('the customer of the tests has no sage code');
+
+  await goToTheListOfTheCustomers(page, wanted);
 
   await page
     .getByRole('row')

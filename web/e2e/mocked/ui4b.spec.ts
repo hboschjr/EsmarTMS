@@ -32,6 +32,13 @@ import { expect, test } from '@playwright/test';
 //   are about.  The two tests that reload the page reload it ON PURPOSE: they
 //   prove that the change is still there after the reload.
 //
+// THE BARRIER OF A WRITE
+//   A click of Save is a click and NOT the end of the write: the test waits
+//   for the request to arrive in the log of the fake before it reads the body
+//   of it.  A test that reads the log right after the click may read it
+//   BEFORE the request is there - and then it is the TEST that is wrong and
+//   not the write of the product.
+//
 // The Supabase of this test is a FAKE - there is no user, no password and no
 // secret in this file.
 // ---------------------------------------------------------------------------
@@ -297,6 +304,10 @@ test.describe('the create of a customer', () => {
 
       await form.getByRole('button', { name: /^save$/i }).click();
 
+      // THE BARRIER OF THE WRITE - the request is in the log of the fake
+      // before the body of it is read.
+      await expect.poll(() => insertCallsOf(state, 'customers').length).toBe(1);
+
       // THE EXACT BODY OF THE INSERT - the six business fields and nothing
       // else.
       const inserts = insertCallsOf(state, 'customers');
@@ -341,6 +352,10 @@ test.describe('the create of a customer', () => {
     await form.locator('input[name="name"]').fill('  E2E UI4 Customer Trimmed  ');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => insertCallsOf(state, 'customers').length).toBe(1);
+
     const inserts = insertCallsOf(state, 'customers');
 
     expect(inserts).toHaveLength(1);
@@ -368,6 +383,10 @@ test.describe('the edit of a customer', () => {
     await form.locator('input[name="sage_code"]').fill('E2EUI4EDITED');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => patchCallsOf(state, 'customers').length).toBe(1);
+
     const patches = patchCallsOf(state, 'customers');
 
     expect(patches).toHaveLength(1);
@@ -390,6 +409,10 @@ test.describe('the edit of a customer', () => {
 
     await form.locator('input[name="address"]').fill('');
     await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => patchCallsOf(state, 'customers').length).toBe(1);
 
     const patches = patchCallsOf(state, 'customers');
 
@@ -547,6 +570,10 @@ test.describe('the contacts of a customer', () => {
 
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => insertCallsOf(state, 'customer_contacts').length).toBe(1);
+
     const inserts = insertCallsOf(state, 'customer_contacts');
 
     expect(inserts).toHaveLength(1);
@@ -586,6 +613,10 @@ test.describe('the contacts of a customer', () => {
     await form.locator('input[name="email"]').fill('changed@example.test');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => patchCallsOf(state, 'customer_contacts').length).toBe(1);
+
     const patches = patchCallsOf(state, 'customer_contacts');
 
     expect(patches).toHaveLength(1);
@@ -615,6 +646,10 @@ test.describe('the contacts of a customer', () => {
 
     await form.locator('input[name="is_primary"]').check();
     await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => patchCallsOf(state, 'customer_contacts').length).toBe(1);
 
     const patches = patchCallsOf(state, 'customer_contacts');
 
@@ -678,6 +713,10 @@ test.describe('the checklist of a customer', () => {
     await form.locator('input[name="document_type"]').fill('E2E UI4 POD New');
     await form.getByRole('button', { name: /^save$/i }).click();
 
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => insertCallsOf(state, 'pod_checklist_items').length).toBe(1);
+
     const inserts = insertCallsOf(state, 'pod_checklist_items');
 
     expect(inserts).toHaveLength(1);
@@ -714,6 +753,10 @@ test.describe('the checklist of a customer', () => {
 
     await form.locator('input[name="mandatory"]').uncheck();
     await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE BARRIER OF THE WRITE - the request is in the log of the fake before
+    // the body of it is read.
+    await expect.poll(() => patchCallsOf(state, 'pod_checklist_items').length).toBe(1);
 
     const patches = patchCallsOf(state, 'pod_checklist_items');
 

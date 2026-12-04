@@ -256,6 +256,7 @@ import {
 import {
   renderComplianceSection,
   complianceFileOf,
+  complianceScopeOf,
   complianceValuesOf,
   COMPLIANCE_CREATE_SCOPE,
   COMPLIANCE_EDIT_PREFIX,
@@ -4416,6 +4417,65 @@ let complianceLink: { documentId: string; url: string } | null = null;
 let complianceLinkPainted = false;
 
 /**
+ * The timer that drops the link of the open when its 60 seconds are over.
+ *
+ * It is null when there is no timer - and it is the timer of the PAGE: the
+ * 60 seconds of the life of a signed link are the seconds of the browser of
+ * the reader.
+ */
+let theTimerOfTheLink: number | null = null;
+
+/**
+ * Clears the timer of the link of the open - no timer of a link that is gone
+ * may fire.
+ */
+function clearTheTimerOfTheLink(): void {
+  if (theTimerOfTheLink === null) return;
+
+  window.clearTimeout(theTimerOfTheLink);
+  theTimerOfTheLink = null;
+}
+
+/**
+ * Schedules the drop of the link of the open - the link leaves the screen when
+ * the 60 seconds of its life are over.
+ *
+ * THE TIMER FIRES FOR ITS OWN LINK ONLY
+ *   A link that was opened after this one is another link: the timer of the
+ *   old one may not drop the new one, and the screen is painted again only
+ *   when the link that is on it is the link of this timer.
+ *
+ * @param link the link of the open
+ */
+function scheduleTheDropOfTheLink(link: { documentId: string; url: string }): void {
+  clearTheTimerOfTheLink();
+
+  theTimerOfTheLink = window.setTimeout(() => {
+    theTimerOfTheLink = null;
+
+    if (complianceLink === null) return;
+    if (complianceLink.documentId !== link.documentId) return;
+    if (complianceLink.url !== link.url) return;
+
+    dropTheLinkOfTheOpen();
+
+    void render();
+  }, SIGNED_URL_SECONDS * 1000);
+}
+
+/**
+ * The forms of UI-6 that have sent their write already.
+ *
+ * A WRITE THAT WENT OUT IS NOT SENT AGAIN
+ *   A form of a document that sent its write - and that the server refused, or
+ *   whose answer never came - does not send it a second time: the reader reads
+ *   the refusal and NOTHING goes out until he changes something in the form.
+ *   The scope of the form is the name of it - and the add of a document and
+ *   the replacement of another one are two forms.
+ */
+const submittedFormsOfUi6 = new Set<string>();
+
+/**
  * The words of a refusal that was thrown.
  *
  * @param error the refusal
@@ -4572,6 +4632,10 @@ async function refuseTheWriteForTheRole(screen: ScreenStamp): Promise<void> {
  * screen that asked for it.
  */
 function dropTheLinkOfTheOpen(): void {
+  // THE TIMER OF THE LINK GOES WITH IT - a timer of a link that is gone may
+  // not fire and may not drop the link of another open.
+  clearTheTimerOfTheLink();
+
   complianceLink = null;
   complianceLinkPainted = false;
 }
@@ -4614,6 +4678,33 @@ function clearUi6Forms(): void {
 }
 
 /**
+ * The scope of the form of a document that is open - '' when there is none.
+ *
+ * @returns the scope of the form
+ */
+function theScopeOfTheOpenFormOfCompliance(): string {
+  if (complianceFormOpen === null) return '';
+
+  return complianceScopeOf(complianceFormOpen);
+}
+
+/**
+ * Arms the form of a document again - the reader changed something in it.
+ *
+ * THE CHANGE IS THE ARMING
+ *   The write that went out is not sent again until the reader changes
+ *   something in the form: the typing and the choice of the file arm it
+ *   again, and the scope of the form is the name of it.
+ */
+function armTheFormOfComplianceAgain(): void {
+  const scope = theScopeOfTheOpenFormOfCompliance();
+
+  if (scope === '') return;
+
+  submittedFormsOfUi6.delete(scope);
+}
+
+/**
  * Opens a form of a document - the token of the open moves with it.
  *
  * @param kind       what the form does
@@ -4623,6 +4714,10 @@ function openComplianceForm(kind: ComplianceFormKind, documentId: string | null)
   if (writing) return;
 
   moveTheOpenToken();
+
+  // THE FORM THAT IS OPEN IS A NEW FORM - the write that a form of another
+  // open sent is not the write of this one.
+  submittedFormsOfUi6.clear();
 
   complianceFormOpen = { kind, documentId };
   complianceDraft = null;
@@ -4655,6 +4750,9 @@ function handleComplianceCancel(): void {
 function handleComplianceTyped(values: ComplianceValues, touched: Set<string>): void {
   complianceDraft = values;
   complianceTouched = touched;
+
+  // THE FORM IS ARMED AGAIN - the reader changed something in it.
+  armTheFormOfComplianceAgain();
 }
 
 /**
@@ -4672,6 +4770,9 @@ function handleComplianceFile(
   complianceFile = file;
   complianceDraft = values;
   complianceTouched = touched;
+
+  // THE FORM IS ARMED AGAIN - the reader chose another file.
+  armTheFormOfComplianceAgain();
 }
 
 /**
@@ -4734,6 +4835,22 @@ async function saveComplianceRow(
 
       return;
     }
+
+    // THE WRITE THAT WENT OUT IS NOT SENT AGAIN.
+    //
+    // THE ROW OF THE DOCUMENT IS NEW EVERY TIME
+    //   The id of the row and the path of the object are made for EVERY save:
+    //   a second Save of a form that did not change would store a SECOND
+    //   document under another path - and a Save whose answer was lost would
+    //   store a document that the reader never sees.  The write goes out once
+    //   and the reader arms the form again by changing something in it.
+    if (submittedFormsOfUi6.has(scope)) {
+      await render();
+
+      return;
+    }
+
+    submittedFormsOfUi6.add(scope);
 
     const transporterId = transporterOfTheScreen?.id ?? '';
     const body = complianceInsert(
@@ -5136,6 +5253,9 @@ async function handleComplianceOpen(documentId: string): Promise<void> {
   }
 
   complianceLink = { documentId, url };
+
+  // THE LINK HAS 60 SECONDS - and it leaves the screen when they are over.
+  scheduleTheDropOfTheLink(complianceLink);
 
   await render();
 }

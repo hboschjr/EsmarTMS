@@ -38,7 +38,7 @@ import { CONTACT_COLUMNS, CUSTOMER_COLUMNS, POD_ITEM_COLUMNS } from './customers
 import { DRIVER_COLUMNS, TRANSPORTER_COLUMNS, TRUCK_COLUMNS } from './transporters';
 import { isPlainUnsignedDecimal, isPositiveUnsignedDecimal, parseLoadValue } from './decimal';
 import type { Profile } from './roles';
-import { COMPLIANCE_BUCKET, COMPLIANCE_COLUMNS } from './compliance';
+import { COMPLIANCE_BUCKET, COMPLIANCE_COLUMNS, UPLOAD_PATH_REFUSAL } from './compliance';
 import { APPROVAL_COLUMNS, type ApprovalRow } from './approvals';
 
 /** The columns of a row - the shape of the answer of the database. */
@@ -2405,19 +2405,31 @@ export async function listComplianceObjects(
  * The upload of the file of a document - to the path of the row, and it never
  * overwrites an object.
  *
+ * THE PATH OF THE ANSWER IS THE PATH OF THE ROW
+ *   The answer of Storage carries the path of the object that was stored: an
+ *   answer without a refusal AND with the path of the row is a success, and
+ *   every other answer is a refusal - the reader is told and the row says
+ *   'Upload needed' rather than 'File available'.
+ *
  * @param path    the path of the object of the row
  * @param file    the file of the form
  * @param options the options of the upload
- * @returns the refusal of Storage, or null when the object is there
+ * @returns the refusal of Storage, or null when the object is at the path
  */
 export async function uploadComplianceObject(
   path: string,
   file: File,
   options: { contentType: string; upsert: false },
 ): Promise<string | null> {
-  const { error } = await supabase.storage.from(COMPLIANCE_BUCKET).upload(path, file, options);
+  const { data, error } = await supabase.storage.from(COMPLIANCE_BUCKET).upload(path, file, options);
 
-  if (error === null) return null;
+  if (error === null) {
+    const stored = (data as { path?: unknown } | null | undefined)?.path;
+
+    if (typeof stored === 'string' && stored !== '' && stored === path) return null;
+
+    return UPLOAD_PATH_REFUSAL;
+  }
 
   return messageFor(error as ServerError, 1);
 }

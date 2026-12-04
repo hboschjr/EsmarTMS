@@ -57,6 +57,9 @@ export const ASSOCIATION_REFUSAL = 'Choose a truck or a driver, not both.';
 /** The refusal of a signed link that is not the link of the object of the row. */
 export const SIGNED_URL_REFUSAL = 'The signed link of the file was refused.';
 
+/** The refusal of an upload that was not stored at the path of the row. */
+export const UPLOAD_PATH_REFUSAL = 'The file was not stored at the path of the document.';
+
 /** The MIME types that the interface accepts - and nothing else. */
 const ACCEPTED_TYPES = ['application/pdf', 'image/png'];
 

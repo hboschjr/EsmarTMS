@@ -89,6 +89,10 @@
 //
 // THE SWITCHES - a test may break the fake on purpose:
 //   profileStatus      the answer of the read of app_users (500 = broken)
+//   compliancePostLostAnswer
+//                      the POST of a compliance document WRITES the row and
+//                      the answer NEVER comes: the write is ambiguous and the
+//                      same write may not go out a second time
 //   patchChangesNoRow  the PATCH answers 200 with [] - a write that changed
 //                      no row (S3)
 //   approvalChangesNoRow
@@ -1061,6 +1065,14 @@ export interface MockState {
    */
   compliancePostMalformedRow: boolean;
   /**
+   * When it is true, the POST of a compliance document WRITES the row and the
+   * ANSWER NEVER COMES: the call is cut off after the write, so the server
+   * stored the document and the reader will never know it.  The answer of
+   * such a write is AMBIGUOUS - the interface may not send the same write
+   * again, or a SECOND document is stored.
+   */
+  compliancePostLostAnswer: boolean;
+  /**
    * When it is true, the PATCH of a compliance document answers 200 with []
    * and the row stays exactly as it is - a write that changed no row.
    */
@@ -1514,6 +1526,7 @@ export function freshState(): MockState {
     compliancePostRefusal: null,
     compliancePostNoRow: false,
     compliancePostMalformedRow: false,
+    compliancePostLostAnswer: false,
     compliancePatchNoRow: false,
     storageFailures: { upload: null, list: null, sign: null },
     storageDelays: { upload: 0, list: 0, sign: 0 },
@@ -5592,6 +5605,16 @@ async function insertCompliance(
   };
 
   state.complianceDocuments = [...state.complianceDocuments, row];
+
+  // THE ANSWER THAT IS LOST - the row IS written and the answer NEVER comes:
+  // the call is cut off after the write.  The server stored the document and
+  // the reader will never know it: the answer of such a write is AMBIGUOUS
+  // and the same write may not go out a second time.
+  if (state.compliancePostLostAnswer) {
+    await route.abort('failed');
+
+    return;
+  }
 
   // THE MALFORMED REPRESENTATION - the row IS written and the answer is a row
   // that is not the row of this request: another id and another path.  The

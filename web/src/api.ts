@@ -38,6 +38,7 @@ import { CONTACT_COLUMNS, CUSTOMER_COLUMNS, POD_ITEM_COLUMNS } from './customers
 import { DRIVER_COLUMNS, TRANSPORTER_COLUMNS, TRUCK_COLUMNS } from './transporters';
 import { isPlainUnsignedDecimal, isPositiveUnsignedDecimal, parseLoadValue } from './decimal';
 import type { Profile } from './roles';
+import { COMPLIANCE_BUCKET, COMPLIANCE_COLUMNS } from './compliance';
 
 /** The columns of a row - the shape of the answer of the database. */
 export type Row = Record<string, unknown>;
@@ -2107,7 +2108,10 @@ export async function fetchTrucksOfTransporter(
     .from('transporter_vehicles')
     .select(TRUCK_COLUMNS)
     .eq('transporter_id', transporterId)
-    .order('registration', { ascending: true });
+    .order('registration', { ascending: true })
+    // THE ORDER CARRIES A TIEBREAK - two trucks of the same registration are in
+    // the order of their id: the order of every other list of the interface.
+    .order('id', { ascending: true });
 
   if (error) throw error;
 
@@ -2129,7 +2133,10 @@ export async function fetchDriversOfTransporter(
     .from('transporter_drivers')
     .select(DRIVER_COLUMNS)
     .eq('transporter_id', transporterId)
-    .order('full_name', { ascending: true });
+    .order('full_name', { ascending: true })
+    // THE ORDER CARRIES A TIEBREAK - two drivers of the same name are in the
+    // order of their id: the order of every other list of the interface.
+    .order('id', { ascending: true });
 
   if (error) throw error;
 
@@ -2260,4 +2267,192 @@ export async function updateDriver(driverId: string, payload: Row): Promise<Writ
       .select(DRIVER_COLUMNS)
       .maybeSingle(),
   );
+}
+
+// ---------------------------------------------------------------------------
+// UI-6 - the compliance documents of a transporter.
+//
+// THE ROW FIRST AND THE OBJECT SECOND
+//   A document is a row of public.compliance_documents and an object of the
+//   bucket onboarding-documents.  The read of the rows asks for the order that
+//   the screen shows - the newest created_at first and then the id ascending.
+//
+// THE STORAGE IS THE SESSION OF THE READER
+//   Every call of Storage goes out with the session of the signed-in reader:
+//   there is no service key in the interface and there never will be.
+// ---------------------------------------------------------------------------
+
+/** A row of a compliance document. */
+export interface ComplianceDocumentRow {
+  id: string;
+  transporter_id: string | null;
+  vehicle_id: string | null;
+  driver_id: string | null;
+  document_type: string | null;
+  expiry_date: string | null;
+  bucket_id: string | null;
+  object_name: string | null;
+  original_filename: string | null;
+  uploaded_by: string | null;
+  uploaded_at: string | null;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+/** The page of the list of a folder that the interface asks for. */
+const LIST_PAGE = 100;
+
+/**
+ * The documents of a transporter - the newest created_at first and then the id
+ * ascending.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the rows of the documents
+ */
+export async function fetchComplianceDocuments(
+  transporterId: string,
+): Promise<ComplianceDocumentRow[]> {
+  const { data, error } = await supabase
+    .from('compliance_documents')
+    .select(COMPLIANCE_COLUMNS)
+    .eq('transporter_id', transporterId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as unknown as ComplianceDocumentRow[] | null) ?? [];
+}
+
+/**
+ * The INSERT of a compliance document.
+ *
+ * @param payload the body
+ * @returns the answer of the write
+ */
+export async function insertComplianceDocument(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('compliance_documents')
+      .insert(payload)
+      .select(COMPLIANCE_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The UPDATE of the metadata of a compliance document - the touched fields of
+ * the three editable ones and nothing else.
+ *
+ * @param documentId the id of the document
+ * @param payload    the body
+ * @returns the answer of the write
+ */
+export async function updateComplianceDocument(
+  documentId: string,
+  payload: Row,
+): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('compliance_documents')
+      .update(payload)
+      .eq('id', documentId)
+      .select(COMPLIANCE_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The paths of the objects of the folder of a transporter - every page of the
+ * list, so that a folder of more than one page is joined whole.
+ *
+ * @param folder  the folder of the transporter
+ * @param pathOf  the full path of an entry of the list
+ * @param isLast  whether a page is the last page
+ * @returns the paths of the objects
+ */
+export async function listComplianceObjects(
+  folder: string,
+  pathOf: (folder: string, entry: string) => string,
+  isLast: (page: ReadonlyArray<unknown>, limit: number) => boolean,
+): Promise<Set<string>> {
+  const paths = new Set<string>();
+  let offset = 0;
+
+  for (;;) {
+    const { data, error } = await supabase.storage
+      .from(COMPLIANCE_BUCKET)
+      .list(folder, { limit: LIST_PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
+
+    if (error) throw error;
+
+    const page = (data as { name: string }[] | null) ?? [];
+
+    for (const entry of page) {
+      if (typeof entry?.name !== 'string') continue;
+
+      paths.add(pathOf(folder, entry.name));
+    }
+
+    if (isLast(page, LIST_PAGE)) return paths;
+
+    offset += LIST_PAGE;
+  }
+}
+
+/**
+ * The upload of the file of a document - to the path of the row, and it never
+ * overwrites an object.
+ *
+ * @param path    the path of the object of the row
+ * @param file    the file of the form
+ * @param options the options of the upload
+ * @returns the refusal of Storage, or null when the object is there
+ */
+export async function uploadComplianceObject(
+  path: string,
+  file: File,
+  options: { contentType: string; upsert: false },
+): Promise<string | null> {
+  const { error } = await supabase.storage.from(COMPLIANCE_BUCKET).upload(path, file, options);
+
+  if (error === null) return null;
+
+  return messageFor(error as ServerError, 1);
+}
+
+/**
+ * Whether an upload met a conflict - an object that is already at the path.
+ *
+ * @param message the refusal of Storage
+ * @returns true when the upload met a conflict
+ */
+export function isAConflictOfStorage(message: string | null): boolean {
+  if (typeof message !== 'string') return false;
+
+  const text = message.toLowerCase();
+
+  return text.includes('already exists') || text.includes('duplicate') || text.includes('409');
+}
+
+/**
+ * The signed link of the object of a document - asked for on demand and never
+ * kept in the screen.
+ *
+ * @param path the path of the object of the row
+ * @param seconds how long the link lives
+ * @returns the signed link
+ */
+export async function signComplianceObject(path: string, seconds: number): Promise<string> {
+  const { data, error } = await supabase.storage.from(COMPLIANCE_BUCKET).createSignedUrl(path, seconds);
+
+  if (error) throw error;
+
+  const signed = (data as { signedUrl?: string } | null)?.signedUrl;
+
+  if (typeof signed !== 'string' || signed === '') {
+    throw new Error('The signed link of the file was refused.');
+  }
+
+  return signed;
 }

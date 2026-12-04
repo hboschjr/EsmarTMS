@@ -104,7 +104,7 @@
 //                      exchange of another tab takes the session of that user
 // ---------------------------------------------------------------------------
 
-import type { BrowserContext, Page, Route } from '@playwright/test';
+import type { BrowserContext, Page, Request, Route } from '@playwright/test';
 
 /** The address of the FAKE project - no project of Supabase is ever reached. */
 export const SUPABASE_ORIGIN = 'https://example.supabase.co';
@@ -482,6 +482,99 @@ export interface MockOverride {
   created_at: string | null;
 }
 
+/**
+ * A row of the compliance documents - the shape of
+ * public.compliance_documents (UI-6).
+ *
+ * THE THIRTEEN COLUMNS AND WHO OWNS THEM
+ *   id, transporter_id, vehicle_id, driver_id, document_type, expiry_date,
+ *   bucket_id, object_name and original_filename are the columns that a
+ *   browser may write - and the id and the object_name are not two free
+ *   values: the check constraint of the database ties the path to the two
+ *   uuids of the row.
+ *
+ * THE FOUR STAMPS BELONG TO THE SERVER
+ *   uploaded_by and uploaded_at are stamped at the INSERT and created_by and
+ *   created_at with them; on an UPDATE the four are RESTORED from the row of
+ *   before the update.  What a client sends about them is never the truth.
+ *
+ * THE DATE IS A DAY
+ *   expiry_date is a column of type date: the fake keeps the literal
+ *   YYYY-MM-DD of the browser and never a moment of a timezone.
+ */
+export interface MockComplianceDocument {
+  /** The id of the document - the browser supplies it, or the server makes it. */
+  id: string;
+  /** The transporter of the document - it may never be moved. */
+  transporter_id: string;
+  /** The truck of the document - or null. */
+  vehicle_id: string | null;
+  /** The driver of the document - or null. */
+  driver_id: string | null;
+  /** The type of the document - free text, never empty. */
+  document_type: string;
+  /** The day of the expiry - or null. */
+  expiry_date: string | null;
+  /** The bucket of the object - it may never be moved. */
+  bucket_id: string;
+  /** The path of the object - it may never be moved. */
+  object_name: string;
+  /** The name of the file as the browser sent it - literal text, or null. */
+  original_filename: string | null;
+  /** The user that uploaded - the server stamps it. */
+  uploaded_by: string | null;
+  /** The moment of the upload - the server stamps it. */
+  uploaded_at: string;
+  /** The user that created the row - the server stamps it. */
+  created_by: string | null;
+  /** The moment of the creation - the server stamps it. */
+  created_at: string;
+}
+
+/**
+ * An object of the private bucket of the fake - a row of storage.objects with
+ * the bytes that the upload carried.
+ *
+ * THE BYTES ARE SYNTHETIC AND IN MEMORY ONLY
+ *   The fake never writes a file and never reaches a project of Supabase: the
+ *   bytes are the bytes that the test built, kept in the state of the fake so
+ *   that a signed read may answer them again and so that a test may prove
+ *   that an overwrite never happened.
+ */
+export interface MockStorageObject {
+  /** The bucket of the object - the bucket of the compliance documents. */
+  bucket: string;
+  /** The name of the object inside the bucket - the path of the document. */
+  name: string;
+  /** The content type of the part of the upload - null when none was sent. */
+  contentType: string | null;
+  /** The bytes that were uploaded. */
+  bytes: Uint8Array;
+  /** The number of the bytes. */
+  size: number;
+  /** The moment of the upload. */
+  createdAt: string;
+  /** The "sub" of the session that uploaded - null when there was none. */
+  uploadedBy: string | null;
+}
+
+/**
+ * A signed URL that the fake minted - the token and the moment of its end.
+ *
+ * THE TOKEN IS A WORD OF THE FAKE
+ *   It is never a token of a project of Supabase, it is never written to a
+ *   log and it is never put into the message of an assertion: a test names
+ *   the call of the log and never the URL.
+ */
+export interface MockSignedToken {
+  /** The synthetic token of the URL. */
+  token: string;
+  /** What the token opens - the bucket and the object path. */
+  path: string;
+  /** The moment - epoch seconds - from which the token is no longer valid. */
+  expiresAt: number;
+}
+
 // ---------------------------------------------------------------------------
 // THE COLUMNS THAT A WRITE MAY CHANGE
 // ---------------------------------------------------------------------------
@@ -604,6 +697,55 @@ export interface InsertCall {
   sub: string | null;
   /** The body of the insert - the fields of the client and nothing else. */
   body: unknown;
+}
+
+/**
+ * A call that the fake answered - the ONE ordered log of REST and of Storage.
+ *
+ * WHY ONE LOG FOR TWO SERVICES
+ *   UI-6 writes a document with TWO requests: the POST of the row to REST and
+ *   the POST of the object to Storage.  They arrive on two different services
+ *   of the fake, and the log of the requests of REST alone can never prove
+ *   which of the two came first.  The sequence number is ONE number for both
+ *   services, taken at the moment the call ARRIVES, so that a test may prove
+ *   that the row was written BEFORE the object was uploaded - and that no
+ *   object was uploaded after a row that the server refused.
+ *
+ * THE TWO FIELDS THAT THE SHAPE OF THE BRIEF DID NOT NAME
+ *   `filename` and `overwrote` are the two things a test needs from an upload
+ *   and that the other fields can not carry: the name of the part of the
+ *   multipart body (the original name of the file) and the proof that an
+ *   upload replaced an object that was already there.  They are null and false
+ *   for every call that is not an upload.
+ */
+export interface MockCall {
+  /** 1-based and monotonic across REST and Storage - the order of arrival. */
+  seq: number;
+  /** The service of the call. */
+  kind: 'rest' | 'storage';
+  /** The method - GET, POST, PATCH or DELETE. */
+  method: string;
+  /** REST: the table.  Storage: 'upload' | 'list' | 'sign' | 'get'. */
+  target: string;
+  /**
+   * REST: the query string of the call.  Storage: the bucket and the object
+   * path - for a list the bucket and the prefix that was asked for.
+   */
+  path: string;
+  /** The parsed JSON body - null for an upload and for a GET. */
+  body: unknown;
+  /** Storage upload only - the content type of the part of the file. */
+  contentType: string | null;
+  /** Storage upload only - the x-upsert header exactly as it was sent. */
+  upsert: string | null;
+  /** Storage upload only - the number of the bytes of the part of the file. */
+  bytes: number | null;
+  /** Storage upload only - the file name of the part of the file. */
+  filename: string | null;
+  /** Storage upload only - true when the upload replaced an existing object. */
+  overwrote: boolean;
+  /** The status that the fake answered. */
+  status: number;
 }
 
 /**
@@ -815,6 +957,84 @@ export interface MockState {
   holdPickListGate: Promise<void> | null;
   /** The number of the pick-lists that wait for their release. */
   heldPickLists: number;
+
+  // -------------------------------------------------------------------------
+  // UI-6 - THE COMPLIANCE DOCUMENTS AND THE PRIVATE BUCKET
+  //
+  // The documents of a transporter are TWO things that live on two services:
+  // the row of public.compliance_documents (REST) and the object of the
+  // private bucket onboarding-documents (Storage).  The fake keeps both, so
+  // that a read after a write is honest on both sides.
+  // -------------------------------------------------------------------------
+
+  /** The rows of public.compliance_documents. */
+  complianceDocuments: MockComplianceDocument[];
+  /** The objects of the private bucket onboarding-documents. */
+  storageObjects: MockStorageObject[];
+  /**
+   * The signed URLs that the fake minted - the token, what it opens and the
+   * moment of its end.  A signed read that carries a token that is not here,
+   * or a token whose moment has passed, is refused.
+   */
+  signedTokens: MockSignedToken[];
+  /**
+   * EVERY call that the fake answered - REST and Storage in ONE ordered log.
+   * The log of the requests of REST (requests, insertCalls, patchCalls) keeps
+   * its own shape: this one is added beside it and carries the sequence number
+   * that proves the ORDER of the two services.
+   */
+  calls: MockCall[];
+  /** The gate of the held answer of the reads of the compliance documents. */
+  holdComplianceDocuments: Promise<void> | null;
+  /**
+   * When it is set, the POST of a compliance document answers this status and
+   * this body - the refusal of the server for the row.
+   */
+  compliancePostRefusal: { status: number; body: unknown } | null;
+  /**
+   * When it is true, the POST of a compliance document answers 200 with [] and
+   * NO row is written: the server wrote nothing and the interface must not
+   * upload a file for a row that is not there.
+   */
+  compliancePostNoRow: boolean;
+  /**
+   * When it is true, the POST of a compliance document WRITES the row and
+   * answers a row whose id and object_name are NOT the ones of the request:
+   * the write happened and the representation that came back is not the row of
+   * this document.  The interface has to notice and must not upload.
+   */
+  compliancePostMalformedRow: boolean;
+  /**
+   * When it is true, the PATCH of a compliance document answers 200 with []
+   * and the row stays exactly as it is - a write that changed no row.
+   */
+  compliancePatchNoRow: boolean;
+  /**
+   * The failures of Storage - the status and the body of the answer of an
+   * upload, of a list and of a sign.  null means that the call is answered
+   * normally.
+   */
+  storageFailures: {
+    upload: { status: number; body: unknown } | null;
+    list: { status: number; body: unknown } | null;
+    sign: { status: number; body: unknown } | null;
+  };
+  /**
+   * The delays of Storage in milliseconds - the answer of an upload, of a list
+   * and of a sign waits this long before it goes out.  A slow answer is how a
+   * test makes a second submit arrive while the first one is still on its way.
+   */
+  storageDelays: { upload: number; list: number; sign: number };
+  /**
+   * The gate of the held answer of an upload - null when none.  The fake
+   * awaits it BEFORE it answers, so that a test may interleave a second submit
+   * between the arrival of the upload and its answer.
+   */
+  holdStorageUpload: Promise<void> | null;
+  /** The gate of the held answer of a list - null when none. */
+  holdStorageList: Promise<void> | null;
+  /** The gate of the held answer of a sign - null when none. */
+  holdStorageSign: Promise<void> | null;
 }
 
 /** The tables whose answer a test may hold. */
@@ -827,7 +1047,8 @@ export type HeldTable =
   | 'pod_checklist_items'
   | 'transporters'
   | 'transporter_vehicles'
-  | 'transporter_drivers';
+  | 'transporter_drivers'
+  | 'compliance_documents';
 
 /** The load that the tests of the values and of the phone use. */
 export const LOAD_ONE: MockLoad = {
@@ -1220,6 +1441,22 @@ export function freshState(): MockState {
     holdPickListTransporterId: null,
     holdPickListGate: null,
     heldPickLists: 0,
+    // UI-6 - a fresh fake starts with no document, no object and no token: a
+    // test adds the rows that it needs itself.
+    complianceDocuments: [],
+    storageObjects: [],
+    signedTokens: [],
+    calls: [],
+    holdComplianceDocuments: null,
+    compliancePostRefusal: null,
+    compliancePostNoRow: false,
+    compliancePostMalformedRow: false,
+    compliancePatchNoRow: false,
+    storageFailures: { upload: null, list: null, sign: null },
+    storageDelays: { upload: 0, list: 0, sign: 0 },
+    holdStorageUpload: null,
+    holdStorageList: null,
+    holdStorageSign: null,
   };
 }
 
@@ -1247,6 +1484,7 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
   if (table === 'transporters') state.holdTransporters = gate;
   if (table === 'transporter_vehicles') state.holdTransporterVehicles = gate;
   if (table === 'transporter_drivers') state.holdTransporterDrivers = gate;
+  if (table === 'compliance_documents') state.holdComplianceDocuments = gate;
 
   return () => {
     if (table === 'loads') state.holdLoads = null;
@@ -1258,6 +1496,42 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
     if (table === 'transporters') state.holdTransporters = null;
     if (table === 'transporter_vehicles') state.holdTransporterVehicles = null;
     if (table === 'transporter_drivers') state.holdTransporterDrivers = null;
+    if (table === 'compliance_documents') state.holdComplianceDocuments = null;
+
+    release();
+  };
+}
+
+/**
+ * Holds the answer of ONE call of Storage - the answer waits for the release
+ * of the test.
+ *
+ * WHY A GATE AND NOT ONLY A DELAY
+ *   A delay races the clock of the machine; a gate does not.  The upload of
+ *   UI-6 comes after the answer of the row, and a test that wants a SECOND
+ *   submit to arrive between the two needs to know exactly where the first
+ *   one is: the fake awaits the gate before it answers, so the second submit
+ *   is sent while the first one is still on its way.
+ *
+ * @param state the state of the fake
+ * @param what  the call of Storage whose answer is held
+ * @returns the function that releases the answer
+ */
+export function holdStorage(state: MockState, what: 'upload' | 'list' | 'sign'): () => void {
+  let release = (): void => {};
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  if (what === 'upload') state.holdStorageUpload = gate;
+  if (what === 'list') state.holdStorageList = gate;
+  if (what === 'sign') state.holdStorageSign = gate;
+
+  return () => {
+    if (what === 'upload') state.holdStorageUpload = null;
+    if (what === 'list') state.holdStorageList = null;
+    if (what === 'sign') state.holdStorageSign = null;
 
     release();
   };
@@ -1483,6 +1757,55 @@ function includesId(ids: readonly string[], id: unknown): boolean {
 }
 
 /**
+ * The recorder of the status of the answer of a call - one for every call
+ * that the fake answered.
+ *
+ * WHY THE ROUTE IS THE KEY
+ *   The status of an answer is only known at the moment the answer goes out,
+ *   and the answers of this fake are written in many places: the helpers of
+ *   the refusals, the helper of the row of a write, the failure of a read, the
+ *   fallback of a table.  A recorder that belongs to the ROUTE needs no change
+ *   of signature anywhere: every answer goes through json() or through the
+ *   answer of the bytes, and both look the recorder up.  Two calls that are on
+ *   their way at the same moment - a held read and a second request - carry
+ *   two different routes and never write into each other's entry of the log.
+ *
+ *   The map is weak: the route of a call is garbage as soon as the call is
+ *   answered, and the recorder goes with it.
+ */
+const statusRecorders = new WeakMap<Route, (status: number) => void>();
+
+/**
+ * Opens the entry of a call in the ONE log of REST and of Storage, and makes
+ * the status of the answer land in that entry when the answer goes out.
+ *
+ * THE NUMBER IS TAKEN AT THE MOMENT OF ARRIVAL
+ *   The sequence number is taken here, before any gate and before any delay:
+ *   the log proves the order in which the calls ARRIVED, which is the order
+ *   that UI-6 has to prove - the row first and the object after it.
+ *
+ * @param state  the state of the fake
+ * @param route  the way of the browser
+ * @param fields the fields of the call - everything but the number and the status
+ * @returns the entry of the log
+ */
+function recordCall(
+  state: MockState,
+  route: Route,
+  fields: Omit<MockCall, 'seq' | 'status'>,
+): MockCall {
+  const call: MockCall = { ...fields, seq: state.calls.length + 1, status: 0 };
+
+  state.calls.push(call);
+
+  statusRecorders.set(route, (status: number) => {
+    call.status = status;
+  });
+
+  return call;
+}
+
+/**
  * The answer of the fake: a JSON body with the status.
  *
  * @param route  the way of the browser
@@ -1490,6 +1813,12 @@ function includesId(ids: readonly string[], id: unknown): boolean {
  * @param body   the body of the answer
  */
 async function json(route: Route, status: number, body: unknown): Promise<void> {
+  // THE UNIFIED LOG - the status of this answer lands in the entry of the call
+  // when the call has one.  A call of Auth has none and nothing is recorded.
+  const record = statusRecorders.get(route);
+
+  if (record) record(status);
+
   await route.fulfill({
     status,
     contentType: 'application/json',
@@ -1701,6 +2030,23 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     prefer: request.headers()['prefer'] ?? null,
   });
 
+  // THE SAME CALL IN THE ONE LOG OF REST AND OF STORAGE - the number of the
+  // call is taken here, at the moment of arrival, so that a test may prove
+  // that the POST of the row came before the POST of the object.  A GET carries
+  // no body in the log: the body of a read is the query.
+  recordCall(state, route, {
+    kind: 'rest',
+    method: request.method(),
+    target: table,
+    path: url.search,
+    body: request.method() === 'GET' ? null : body,
+    contentType: null,
+    upsert: null,
+    bytes: null,
+    filename: null,
+    overwrote: false,
+  });
+
   // A READ THAT IS BROKEN - the table and the status of the answer.  A read
   // that is broken is an ERROR and never an empty list.
   const failure = state.readFailures[table];
@@ -1731,6 +2077,22 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     if (state.holdWrites) {
       state.heldReads += 1;
       await state.holdWrites;
+    }
+
+    // THE COMPLIANCE DOCUMENTS (UI-6) - the row comes BEFORE the object.  The
+    // generic refusal and the generic "write of no row" of the POST are the
+    // switches of the other tables: the documents have their own switches,
+    // because a refusal of the row is exactly what UI-6 has to survive.
+    if (table === 'compliance_documents') {
+      await insertCompliance(
+        route,
+        state,
+        body,
+        subOf(request.headers()['authorization'] ?? null),
+        request.headers()['prefer'] ?? null,
+      );
+
+      return;
     }
 
     // The refusal of the server - the answer is shown UNCHANGED.
@@ -1849,6 +2211,22 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     if (state.holdWrites) {
       state.heldReads += 1;
       await state.holdWrites;
+    }
+
+    // THE COMPLIANCE DOCUMENTS (UI-6) - the metadata of a document.  The
+    // generic switches of the PATCH belong to the other tables: a document has
+    // its own "write that changed no row".
+    if (table === 'compliance_documents') {
+      await patchCompliance(
+        route,
+        state,
+        id,
+        (body ?? {}) as Record<string, unknown>,
+        subOf(request.headers()['authorization'] ?? null),
+        request.headers()['prefer'] ?? null,
+      );
+
+      return;
     }
 
     // The refusal of the server - the GIT invariant (C4).  The message of the
@@ -2421,6 +2799,18 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     );
 
     await json(route, 200, rows);
+
+    return;
+  }
+
+  if (table === 'compliance_documents') {
+    await readCompliance(
+      route,
+      state,
+      url,
+      id,
+      subOf(request.headers()['authorization'] ?? null),
+    );
 
     return;
   }
@@ -4339,6 +4729,12 @@ export async function installMock(context: BrowserContext, state: MockState): Pr
       return;
     }
 
+    if (path.startsWith('/storage/v1/')) {
+      await answerStorage(route, state);
+
+      return;
+    }
+
     await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
   });
 }
@@ -4538,4 +4934,1491 @@ export function loadWithNotes(state: MockState, notes: string): MockLoad | null 
  */
 export function financialOf(state: MockState, legId: string): MockFinancial | null {
   return state.financials.find((row) => sameId(row.leg_id, legId)) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// UI-6 - THE COMPLIANCE DOCUMENTS (public.compliance_documents).
+//
+// THE RULES COME FROM THE MIGRATIONS AND WERE CHECKED ON THE DATABASE
+//   supabase/migrations/20261122100000_onboarding_records.sql:109-143  the table
+//   supabase/migrations/20261122100100_onboarding_rules.sql:77-86    the RLS
+//   supabase/migrations/20261122100100_onboarding_rules.sql:97-136   the stamps
+//   supabase/migrations/20261122100100_onboarding_rules.sql:145-217  the guard
+//   supabase/migrations/20261122100400_pr3_review_r1.sql:660-686     the freeze
+//
+//   The policies, read out of pg_policies of the database tms_test on the port
+//   54342:
+//     compliance_documents_select  USING   the four office roles
+//     compliance_documents_insert  CHECK   administration and management
+//     compliance_documents_update  USING   administration and management
+//     compliance_documents_update  CHECK   administration and management
+//   There is NO policy and NO grant for DELETE.
+//
+//   THE ORDER OF THE REFUSALS IS THE ORDER OF THE DATABASE
+//     1 the RLS, for a role that may not write;
+//     2 the trigger of the guard (the vehicle and the driver);
+//     3 the trigger of the ownership (an UPDATE only);
+//     4 the trigger of the stamps - what the client sent is thrown away;
+//     5 the NOT NULL columns, the CHECK constraints and the unique indexes.
+//   The triggers of BEFORE fire in the order of their names - guard, ownership,
+//   stamps - and the constraints are looked at after them.
+// ---------------------------------------------------------------------------
+
+/** The roles that may write the compliance documents - administration and management. */
+const WRITE_ROLES_OF_UI6 = ['administration', 'management'];
+
+/**
+ * The roles that may read the compliance documents - the four office roles.
+ *
+ * A role that is not one of them - hermes, customer, transporter, a caller
+ * without a session - reads NOTHING: the SELECT policy excludes every row, so
+ * the answer is 200 with an empty list and never a refusal.
+ */
+const READ_ROLES_OF_UI6 = ['finance', 'administration', 'operations', 'management'];
+
+/** The bucket of the compliance documents - a private bucket, never a public one. */
+export const ONBOARDING_BUCKET = 'onboarding-documents';
+
+/**
+ * The id of the compliance document that the fake makes of an insert that
+ * carries no id.
+ *
+ * THE BROWSER SUPPLIES THE ID (E3)
+ *   UI-6 generates one lower-case UUID with crypto.randomUUID() and sends it
+ *   with the derived path, so the id of a row of the tests is the id that the
+ *   test made.  The constant is here for the one insert that carries none: the
+ *   column has a default and the fake issues one, exactly like the database.
+ */
+export const INSERTED_COMPLIANCE_DOCUMENT_ID = 'c0000000-0000-4000-8000-000000000001';
+
+/**
+ * The id that the fake issues for the n-th insert that carried no id.
+ *
+ * @param index the number of the rows that the state already holds
+ * @returns the id
+ */
+function complianceIdMadeOf(index: number): string {
+  return `c0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
+}
+
+/**
+ * The path of the object of a document - the shape that the CHECK constraint
+ * of the database demands.
+ *
+ * THE CASE OF THE LETTERS
+ *   The constraint compares object_name with 'transporters/' || transporter_id
+ *   ::text || '/compliance/' || id::text, and the cast of a uuid to text is the
+ *   LOWER-CASE canonical form.  A path that carries the ids in upper case is
+ *   refused by the constraint - the fake compares the lower-case form, exactly
+ *   like the database does.
+ *
+ * @param transporterId the id of the transporter
+ * @param documentId    the id of the document
+ * @returns the path of the object
+ */
+function objectPathOf(transporterId: string, documentId: string): string {
+  return `transporters/${transporterId.toLowerCase()}/compliance/${documentId.toLowerCase()}`;
+}
+
+/**
+ * The canonical text of a uuid that a client sent.
+ *
+ * THE COLUMN uuid OF POSTGRESQL DOES NOT KEEP THE CASE
+ *   A uuid is stored in its canonical lower-case form and it is returned that
+ *   way: a client that sends an id in upper case gets the lower-case id back,
+ *   and the words of a refusal carry the lower-case id as well.  object_name
+ *   is TEXT and keeps the letters that were sent - which is exactly why a path
+ *   in upper case is refused by the check constraint of the table.
+ *
+ * @param value the value of the body
+ * @returns the lower-case text, or null when the value holds no text
+ */
+function uuidOf(value: unknown): string | null {
+  const text = textOf(value);
+
+  return text === null ? null : text.toLowerCase();
+}
+
+/**
+ * The value of a column of a compliance document, for the order of a read.
+ *
+ * @param row    the row
+ * @param column the name of the column
+ * @returns the value of the column as text, or null
+ */
+function valueOfTheCompliance(row: MockComplianceDocument, column: string): string | null {
+  if (column === 'id') return row.id;
+  if (column === 'transporter_id') return row.transporter_id;
+  if (column === 'vehicle_id') return row.vehicle_id;
+  if (column === 'driver_id') return row.driver_id;
+  if (column === 'document_type') return row.document_type;
+  if (column === 'expiry_date') return row.expiry_date;
+  if (column === 'bucket_id') return row.bucket_id;
+  if (column === 'object_name') return row.object_name;
+  if (column === 'original_filename') return row.original_filename;
+  if (column === 'uploaded_by') return row.uploaded_by;
+  if (column === 'uploaded_at') return row.uploaded_at;
+  if (column === 'created_by') return row.created_by;
+  if (column === 'created_at') return row.created_at;
+
+  return null;
+}
+
+/**
+ * The refusal of the trigger of the guard - the words of PostgreSQL.
+ *
+ * THE WORDS COME FROM THE DATABASE
+ *   private.compliance_document_guard() raises with
+ *   'compliance document refused: the vehicle % does not exist',
+ *   'compliance document refused: the vehicle % belongs to another transporter',
+ *   'compliance document refused: the driver % does not exist' and
+ *   'compliance document refused: the driver % belongs to another transporter'.
+ *   The raise has no DETAIL and no HINT, so details and hint are null, and the
+ *   code of a raise exception is P0001.
+ *
+ * @param route   the way of the browser
+ * @param message the words of the refusal
+ */
+async function refuseOfTheGuard(route: Route, message: string): Promise<void> {
+  await json(route, 409, {
+    code: 'P0001',
+    message,
+    details: null,
+    hint: null,
+  });
+}
+
+/**
+ * The refusal of the trigger of the ownership - the words of PostgreSQL.
+ *
+ * THE WORDS COME FROM THE DATABASE
+ *   private.compliance_document_ownership() (the body of
+ *   20261122100400_pr3_review_r1.sql:661-686, which replaced the one of
+ *   20261122100100_onboarding_rules.sql) raises, in this order:
+ *     'compliance document refused: the object of a document may never be changed'
+ *     'compliance document refused: the transporter of a document may never be changed'
+ *     'compliance document refused: the vehicle of a document may never be changed'
+ *     'compliance document refused: the driver of a document may never be changed'
+ *     'compliance document refused: the bucket of a document may never be changed'
+ *
+ * @param route the way of the browser
+ * @param what  which of the five fields was moved
+ */
+async function refuseOfTheOwnership(
+  route: Route,
+  what: 'object' | 'transporter' | 'vehicle' | 'driver' | 'bucket',
+): Promise<void> {
+  await refuseOfTheGuard(
+    route,
+    `compliance document refused: the ${what} of a document may never be changed`,
+  );
+}
+
+/**
+ * The refusal of a duplicate key - the words of PostgreSQL and its DETAIL.
+ *
+ * THE WORDS COME FROM THE DATABASE
+ *   The DETAIL of a unique violation is "Key (id)=(<uuid>) already exists." and
+ *   it is deterministic, so the fake carries it: PostgREST puts it in the field
+ *   "details" of the error and a test may read it.  The DETAIL of a CHECK
+ *   violation is "Failing row contains (...)" and it holds the timestamps of
+ *   now(), so the fake does NOT carry that one - the existing helpers of this
+ *   file answer details: null for a check as well.
+ *
+ * @param route      the way of the browser
+ * @param constraint the name of the unique index
+ * @param detail     the DETAIL of PostgreSQL
+ */
+async function refuseOfTheDuplicateKey(
+  route: Route,
+  constraint: string,
+  detail: string,
+): Promise<void> {
+  await json(route, 409, {
+    code: '23505',
+    message: `duplicate key value violates unique constraint "${constraint}"`,
+    details: detail,
+    hint: null,
+  });
+}
+
+/**
+ * The guard of the vehicle and of the driver of a document - the trigger of
+ * the database, answered by the fake.
+ *
+ * THE GUARD LOOKS AT THE ROW THAT WOULD BE WRITTEN
+ *   It runs on the NEW row - on an UPDATE that is the row with the fields of
+ *   the body applied - and it runs BEFORE the trigger of the ownership: a
+ *   write that moves the driver of a document to a driver of ANOTHER
+ *   transporter is refused by the guard and never reaches the freeze.
+ *
+ * @param state        the state of the fake
+ * @param transporterId the transporter of the row
+ * @param vehicleId    the vehicle of the row, or null
+ * @param driverId     the driver of the row, or null
+ * @returns the words of the refusal, or null when the guard passes
+ */
+function refusalOfTheComplianceGuard(
+  state: MockState,
+  transporterId: string,
+  vehicleId: string | null,
+  driverId: string | null,
+): string | null {
+  if (vehicleId !== null) {
+    const vehicle = state.vehicles.find((candidate) => sameId(candidate.id, vehicleId));
+
+    if (!vehicle) {
+      return `compliance document refused: the vehicle ${vehicleId} does not exist`;
+    }
+
+    if (!sameId(vehicle.transporter_id, transporterId)) {
+      return `compliance document refused: the vehicle ${vehicleId} belongs to another transporter`;
+    }
+  }
+
+  if (driverId !== null) {
+    const driver = state.drivers.find((candidate) => sameId(candidate.id, driverId));
+
+    if (!driver) {
+      return `compliance document refused: the driver ${driverId} does not exist`;
+    }
+
+    if (!sameId(driver.transporter_id, transporterId)) {
+      return `compliance document refused: the driver ${driverId} belongs to another transporter`;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * The READ of the compliance documents.
+ *
+ * THE FILTERS AND THE ORDER
+ *   The read honours "transporter_id=eq.<uuid>", "id=eq.<uuid>",
+ *   "vehicle_id=eq.<uuid>", "driver_id=eq.<uuid>" and the parameter "order".
+ *   A query without an order is the order of UI-6: the newest row first, and
+ *   the id of the rows of one moment after it - "created_at.desc,id.asc".
+ *
+ * THE RLS OF THE READ
+ *   The SELECT policy is the four office roles.  A reader that is not one of
+ *   them gets 200 with an empty list - the policy excludes the row and the
+ *   answer is never a refusal.  (The database would refuse the call of a
+ *   caller that may not even call current_app_role; the fake answers the
+ *   empty list of the policy, like it does for every other table.)
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ * @param url   the address of the call - the filters and the order
+ * @param id    the id of the filter "id=eq.<uuid>" - null when there is none
+ * @param sub   the id of the user whose session reads
+ */
+async function readCompliance(
+  route: Route,
+  state: MockState,
+  url: URL,
+  id: string | null,
+  sub: string | null,
+): Promise<void> {
+  // THE ANSWER MAY BE LATE - a test holds it and lets the reader go away.
+  if (state.holdComplianceDocuments) {
+    state.heldReads += 1;
+    await state.holdComplianceDocuments;
+
+    // THE HELD READ MAY END WITH AN ERROR.
+    if (await answerHeldFailure(route, state, 'compliance_documents')) return;
+  }
+
+  const role = roleOfCaller(state, sub);
+
+  // THE RLS OF THE READ - a row that the role may not read is not there.
+  if (!READ_ROLES_OF_UI6.includes(role)) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  const transporter = idOf(url.searchParams.get('transporter_id'));
+  const vehicle = idOf(url.searchParams.get('vehicle_id'));
+  const driver = idOf(url.searchParams.get('driver_id'));
+
+  const rows = state.complianceDocuments.filter(
+    (row) =>
+      (!id || sameId(row.id, id)) &&
+      (!transporter || sameId(row.transporter_id, transporter)) &&
+      (!vehicle || sameId(row.vehicle_id, vehicle)) &&
+      (!driver || sameId(row.driver_id, driver)),
+  );
+
+  // THE ORDER - the order of the query, or the order of UI-6: the newest row
+  // first and the id after it, so that two rows of one moment never move.
+  const order = url.searchParams.get('order') ?? 'created_at.desc,id.asc';
+
+  await json(route, 200, orderedBy(rows, order, valueOfTheCompliance));
+}
+
+/**
+ * The INSERT of a compliance document - the row that comes BEFORE the object.
+ *
+ * THE RLS
+ *   The INSERT policy is administration and management.  A role that is not
+ *   one of them is refused with 403 and with 42501 and NO row is written; the
+ *   words are the words of PostgreSQL:
+ *     new row violates row-level security policy for table "compliance_documents"
+ *   (the answer of an INSERT of an operations user on tms_test, port 54342).
+ *
+ * THE SERVER OWNS THE FOUR STAMPS
+ *   uploaded_by and created_by are the "sub" of the session and uploaded_at
+ *   and created_at are the moment of the write.  What the client sent for them
+ *   is thrown away: the trigger private.onboarding_stamps() assigns them.
+ *
+ * THE PATH IS THE CHECK CONSTRAINT
+ *   object_name has to be 'transporters/' || transporter_id::text ||
+ *   '/compliance/' || id::text, otherwise PostgreSQL answers
+ *     new row for relation "compliance_documents" violates check constraint
+ *     "compliance_documents_object_name_check"
+ *   (23514, produced on tms_test).  The check of the vehicle OR the driver
+ *   follows it:
+ *     new row for relation "compliance_documents" violates check constraint
+ *     "compliance_documents_vehicle_or_driver_check"
+ *
+ * THE DUPLICATE
+ *   A path that is already there is a duplicate of the id as well - the check
+ *   constraint ties the path to the id of the row - so the database answers
+ *     duplicate key value violates unique constraint "compliance_documents_pkey"
+ *   with the DETAIL "Key (id)=(<uuid>) already exists."  The unique index of
+ *   the path (compliance_documents_object_name_key) can not be reached by an
+ *   INSERT: a second row with the path of another row is refused by the check
+ *   constraint first.  The fake answers the one that the database answers.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param body   the body of the insert
+ * @param sub    the id of the user whose session wrote
+ * @param prefer the header that asks for the rows that the server returns
+ */
+async function insertCompliance(
+  route: Route,
+  state: MockState,
+  body: unknown,
+  sub: string | null,
+  prefer: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const role = roleOfCaller(state, sub);
+
+  // THE RLS - a role that may not write is refused and NO row is written.
+  if (!WRITE_ROLES_OF_UI6.includes(role)) {
+    await refuseOfTheRls(route, 'compliance_documents');
+
+    return;
+  }
+
+  // THE REFUSAL OF THE ROW - the switch of a test.  It comes after the RLS
+  // (the database refuses the role before it looks at anything else) and before
+  // every check of the body.
+  if (state.compliancePostRefusal !== null) {
+    await json(route, state.compliancePostRefusal.status, state.compliancePostRefusal.body);
+
+    return;
+  }
+
+  const sentId = uuidOf(payload.id);
+  const id = sentId ?? complianceIdMadeOf(state.complianceDocuments.length);
+  const transporterId = uuidOf(payload.transporter_id) ?? '';
+  const vehicleId = uuidOf(payload.vehicle_id);
+  const driverId = uuidOf(payload.driver_id);
+  const bucketId = textOf(payload.bucket_id) ?? ONBOARDING_BUCKET;
+  const objectName = textOf(payload.object_name) ?? '';
+
+  // THE TRIGGER OF THE GUARD - the vehicle and the driver belong to the
+  // transporter of the document.  It runs before the check constraints.
+  const guard = refusalOfTheComplianceGuard(state, transporterId, vehicleId, driverId);
+
+  if (guard !== null) {
+    await refuseOfTheGuard(route, guard);
+
+    return;
+  }
+
+  // THE CHECK OF THE PATH - the first of the two checks of the table.
+  if (objectName !== objectPathOf(transporterId, id)) {
+    await refuseOfTheCheck(route, 'compliance_documents', 'compliance_documents_object_name_check');
+
+    return;
+  }
+
+  // THE CHECK OF THE VEHICLE OR THE DRIVER - a document may belong to a truck
+  // or to a driver, never to both.
+  if (vehicleId !== null && driverId !== null) {
+    await refuseOfTheCheck(
+      route,
+      'compliance_documents',
+      'compliance_documents_vehicle_or_driver_check',
+    );
+
+    return;
+  }
+
+  // THE PRIMARY KEY - the same id twice.  It is what the database answers for
+  // a path that is already there, because the path of a row IS its id.
+  if (state.complianceDocuments.some((row) => sameId(row.id, id))) {
+    await refuseOfTheDuplicateKey(
+      route,
+      'compliance_documents_pkey',
+      `Key (id)=(${id.toLowerCase()}) already exists.`,
+    );
+
+    return;
+  }
+
+  // THE UNIQUE INDEX OF THE PATH - a row of the state that carries this path
+  // under another id.  An INSERT can not make one (the check of the path
+  // refuses it first), so this is the answer for a state that a test seeded.
+  if (state.complianceDocuments.some((row) => row.object_name === objectName)) {
+    await refuseOfTheDuplicateKey(
+      route,
+      'compliance_documents_object_name_key',
+      `Key (object_name)=(${objectName}) already exists.`,
+    );
+
+    return;
+  }
+
+  // THE WRITE OF NO ROW - the server answers 200 with an empty list and
+  // NOTHING is written: there is no row for an object and the interface must
+  // not upload one.
+  if (state.compliancePostNoRow) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  // THE SERVER STAMPS THE FOUR MOMENTS AND THE TWO ACTORS - what the client
+  // sent for them is thrown away.
+  const stampedAt = new Date().toISOString();
+
+  const row: MockComplianceDocument = {
+    id,
+    transporter_id: transporterId,
+    vehicle_id: vehicleId,
+    driver_id: driverId,
+    document_type: textOf(payload.document_type) ?? '',
+    expiry_date: dayOf(payload.expiry_date),
+    bucket_id: bucketId,
+    object_name: objectName,
+    original_filename: textOf(payload.original_filename),
+    uploaded_by: sub,
+    uploaded_at: stampedAt,
+    created_by: sub,
+    created_at: stampedAt,
+  };
+
+  state.complianceDocuments = [...state.complianceDocuments, row];
+
+  // THE MALFORMED REPRESENTATION - the row IS written and the answer is a row
+  // that is not the row of this request: another id and another path.  The
+  // interface has to compare the answer with what it sent and must not upload.
+  if (state.compliancePostMalformedRow) {
+    await answerWithTheRow(route, 201, prefer, {
+      ...row,
+      id: 'e0000000-0000-4000-8000-0000000000e1',
+      object_name: objectPathOf(transporterId, 'e0000000-0000-4000-8000-0000000000e1'),
+    });
+
+    return;
+  }
+
+  await answerWithTheRow(route, 201, prefer, { ...row });
+}
+
+/**
+ * The UPDATE of a compliance document - the metadata only.
+ *
+ * THE RLS OF THE UPDATE
+ *   The USING and the CHECK of the UPDATE policy are administration and
+ *   management.  A role that is not one of them matches NO row - the database
+ *   answered "UPDATE 0" for an operations user on tms_test - and PostgREST
+ *   answers 200 with an empty list: it is never an error and the row stays as
+ *   it is.
+ *
+ * THE ORDER OF THE REFUSALS IS THE ORDER OF THE DATABASE
+ *   1 the guard (the vehicle and the driver of the row that would be written);
+ *   2 the ownership (the object, the transporter, the vehicle, the driver and
+ *     the bucket may never be moved - the trigger compares with IS DISTINCT
+ *     FROM, so a body that repeats the value of the row is not a change);
+ *   3 the check of the path of the row that would be written - a body that
+ *     moves the id breaks the path, and the database answers the check
+ *     constraint;
+ *   4 the stamps are RESTORED from the row of before the update.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param id     the id of the filter "id=eq.<uuid>" - null when there is none
+ * @param body   the body of the write
+ * @param sub    the id of the user whose session wrote
+ * @param prefer the header that asks for the rows that the server returns
+ */
+async function patchCompliance(
+  route: Route,
+  state: MockState,
+  id: string | null,
+  body: Record<string, unknown>,
+  sub: string | null,
+  prefer: string | null,
+): Promise<void> {
+  const role = roleOfCaller(state, sub);
+  const row = state.complianceDocuments.find((candidate) => sameId(candidate.id, id));
+
+  // THE USING OF THE POLICY AND THE ROW THAT IS NOT THERE - the server answers
+  // 200 with an empty list and nothing is written.
+  if (id === null || !row || !WRITE_ROLES_OF_UI6.includes(role)) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  // THE WRITE OF NO ROW - the switch of a test.  Nothing is applied.
+  if (state.compliancePatchNoRow) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  // THE ROW THAT THE WRITE WOULD MAKE - the body applied to the row, with the
+  // four stamps of the row: the trigger restores them.
+  const next: MockComplianceDocument = {
+    ...row,
+    id: uuidOf(body.id) ?? row.id,
+    transporter_id: uuidOf(body.transporter_id) ?? row.transporter_id,
+    vehicle_id: Object.prototype.hasOwnProperty.call(body, 'vehicle_id')
+      ? uuidOf(body.vehicle_id)
+      : row.vehicle_id,
+    driver_id: Object.prototype.hasOwnProperty.call(body, 'driver_id')
+      ? uuidOf(body.driver_id)
+      : row.driver_id,
+    document_type: Object.prototype.hasOwnProperty.call(body, 'document_type')
+      ? (textOf(body.document_type) ?? row.document_type)
+      : row.document_type,
+    expiry_date: Object.prototype.hasOwnProperty.call(body, 'expiry_date')
+      ? dayOf(body.expiry_date)
+      : row.expiry_date,
+    bucket_id: textOf(body.bucket_id) ?? row.bucket_id,
+    object_name: textOf(body.object_name) ?? row.object_name,
+    original_filename: Object.prototype.hasOwnProperty.call(body, 'original_filename')
+      ? textOf(body.original_filename)
+      : row.original_filename,
+    uploaded_by: row.uploaded_by,
+    uploaded_at: row.uploaded_at,
+    created_by: row.created_by,
+    created_at: row.created_at,
+  };
+
+  // THE TRIGGER OF THE GUARD - it runs first, on the row that would be written.
+  const guard = refusalOfTheComplianceGuard(
+    state,
+    next.transporter_id,
+    next.vehicle_id,
+    next.driver_id,
+  );
+
+  if (guard !== null) {
+    await refuseOfTheGuard(route, guard);
+
+    return;
+  }
+
+  // THE TRIGGER OF THE OWNERSHIP - the five fields that may never move.  The
+  // trigger compares with IS DISTINCT FROM: a body that repeats the value of
+  // the row is not a change and is not refused.  A uuid column compares
+  // without the case of its letters - a body that repeats the id in another
+  // case is the same id - and a text column compares letter for letter.
+  const ownership: {
+    column: 'object_name' | 'transporter_id' | 'vehicle_id' | 'driver_id' | 'bucket_id';
+    what: 'object' | 'transporter' | 'vehicle' | 'driver' | 'bucket';
+    uuid: boolean;
+  }[] = [
+    { column: 'object_name', what: 'object', uuid: false },
+    { column: 'transporter_id', what: 'transporter', uuid: true },
+    { column: 'vehicle_id', what: 'vehicle', uuid: true },
+    { column: 'driver_id', what: 'driver', uuid: true },
+    { column: 'bucket_id', what: 'bucket', uuid: false },
+  ];
+
+  for (const { column, what, uuid } of ownership) {
+    const before = row[column];
+    const after = next[column];
+
+    const moved =
+      before === null || after === null
+        ? before !== after
+        : uuid
+          ? before.toLowerCase() !== after.toLowerCase()
+          : before !== after;
+
+    if (moved) {
+      await refuseOfTheOwnership(route, what);
+
+      return;
+    }
+  }
+
+  // THE CHECK OF THE PATH - a body that moved the id leaves the path of the row
+  // behind, and the database refuses the row that would be written.
+  if (next.object_name !== objectPathOf(next.transporter_id, next.id)) {
+    await refuseOfTheCheck(route, 'compliance_documents', 'compliance_documents_object_name_check');
+
+    return;
+  }
+
+  // THE WRITE IS ACCEPTED - the stored row takes the values NOW.
+  Object.assign(row, next);
+
+  await answerWithTheRow(route, 200, prefer, { ...row });
+}
+
+// ---------------------------------------------------------------------------
+// UI-6 - THE STORAGE OF THE PRIVATE BUCKET onboarding-documents.
+//
+// WHAT IS VERIFIED AND WHAT IS A CONVENTION
+//   VERIFIED on the local Postgres (tms_test, port 54342) from pg_policies:
+//     onboarding_objects_insert  CHECK
+//       bucket_id = 'onboarding-documents'
+//       AND the role is administration or management
+//       AND name ~ '^transporters/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
+//                        /compliance/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+//       AND a transporter whose id is the second segment of the path exists
+//       AND a compliance_documents row with the same bucket_id, the same
+//           object_name and the transporter of the folder exists
+//     onboarding_objects_select  USING
+//       bucket_id = 'onboarding-documents'
+//       AND the role is one of the four office roles
+//       AND a compliance_documents row with the same bucket_id and the same
+//           object_name exists
+//     And the words of PostgreSQL for a refused INSERT into storage.objects:
+//       new row violates row-level security policy for table "objects"
+//
+//   VERIFIED in the installed client (@supabase/storage-js 2.119.2,
+//   node_modules/@supabase/storage-js/dist/index.mjs):
+//     * prepareUploadFormData sends a FormData with a field "cacheControl" and
+//       ONE UNNAMED file part (body.append("", file));
+//     * the upload sends the header x-upsert: String(options.upsert) and the
+//       default of upsert is false;
+//     * the answer of an upload is read from data.Id and data.Key;
+//     * a list posts to /object/list/<bucket> with the body
+//       {limit, offset, sortBy: {column, order}, prefix} and the defaults
+//       limit 100, offset 0, sortBy {column: "name", order: "asc"};
+//     * createSignedUrl posts to /object/sign/<bucket>/<path> with the body
+//       {expiresIn} and builds the URL from data.signedURL.
+//     * the message of an error of Storage is read from body.message, then
+//       body.msg, then body.error.
+//
+//   NOT VERIFIED - there is no access to the build project of Supabase here, so
+//   these four are the CONVENTIONS of the Storage API and not something that
+//   this file observed on a live project:
+//     * the status and the body of a DUPLICATE object - 409 with
+//       {"statusCode":"409","error":"Duplicate","message":"The resource already exists"};
+//     * the status and the body of an RLS REFUSAL of an upload - 400 with
+//       {"statusCode":"400","error":"InvalidRequest","message":"new row violates row-level security policy for table \"objects\""};
+//     * the name of an entry of a LIST - the name RELATIVE to the prefix, as
+//       the installed client documents it;
+//     * the status of an INVALID token - 403 with
+//       {"statusCode":"403","error":"InvalidToken","message":"Invalid token"}.
+//   A test that asserts one of those four asserts the convention of this fake.
+// ---------------------------------------------------------------------------
+
+/**
+ * The shape of the path that the INSERT policy of storage.objects demands -
+ * taken from the expression of the policy in pg_policies, letter for letter.
+ */
+const ONBOARDING_PATH_SHAPE =
+  /^transporters\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/compliance\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The part of the file of a multipart body - what the upload carried.
+ */
+interface MultipartFilePart {
+  /** The file name of the part - null when the part carried none. */
+  filename: string | null;
+  /** The content type of the part - null when the part carried none. */
+  contentType: string | null;
+  /** The bytes of the part. */
+  bytes: Uint8Array;
+}
+
+/**
+ * The boundary of a multipart body.
+ *
+ * @param contentType the value of the header content-type
+ * @returns the boundary, or null when the body is not a multipart one
+ */
+function boundaryOf(contentType: string | null): string | null {
+  if (!contentType || !contentType.toLowerCase().includes('multipart/form-data')) return null;
+
+  const found = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+
+  if (!found) return null;
+
+  return (found[1] ?? found[2] ?? '').trim() || null;
+}
+
+/**
+ * The value of a parameter of a header - "filename=\"a.pdf\"" is "a.pdf".
+ *
+ * @param header  the header of the part
+ * @param name    the name of the parameter
+ * @returns the value, or null when the header carries none
+ */
+function parameterOf(header: string, name: string): string | null {
+  const found = new RegExp(`${name}="([^"]*)"`, 'i').exec(header);
+
+  return found ? (found[1] ?? null) : null;
+}
+
+/**
+ * The part of the FILE of a multipart body - the unnamed part that the
+ * installed client appends.
+ *
+ * WHY THE FAKE PARSES THE BODY ITSELF
+ *   supabase-js sends a FormData with a field "cacheControl" and ONE part
+ *   whose name is the empty string and whose file name is the name of the
+ *   File.  The fake has to see the bytes and the content type of that part: a
+ *   test proves that the bytes of a signed read are the bytes that the upload
+ *   carried, and that the content type of the upload was the type of the file.
+ *
+ * @param contentType the value of the header content-type of the request
+ * @param raw         the body of the request
+ * @returns the part of the file, or null when there is none
+ */
+function filePartOf(contentType: string | null, raw: Uint8Array): MultipartFilePart | null {
+  const boundary = boundaryOf(contentType);
+
+  if (boundary === null) return null;
+
+  const buffer = Buffer.from(raw);
+  const delimiter = Buffer.from(`--${boundary}`, 'utf8');
+  const separator = Buffer.from('\r\n\r\n', 'utf8');
+
+  let index = buffer.indexOf(delimiter);
+
+  while (index !== -1) {
+    const start = index + delimiter.length;
+    const next = buffer.indexOf(delimiter, start);
+
+    if (next === -1) break;
+
+    let part = buffer.subarray(start, next);
+
+    // The part begins with the CRLF that follows the delimiter and it ends
+    // with the CRLF that comes before the next one.
+    if (part.length >= 2 && part[0] === 13 && part[1] === 10) part = part.subarray(2);
+    if (part.length >= 2 && part[part.length - 2] === 13 && part[part.length - 1] === 10) {
+      part = part.subarray(0, part.length - 2);
+    }
+
+    const split = part.indexOf(separator);
+    const header = (split === -1 ? part : part.subarray(0, split)).toString('utf8');
+    const bytes = split === -1 ? Buffer.alloc(0) : part.subarray(split + separator.length);
+
+    const disposition = /content-disposition:[^\r\n]*/i.exec(header)?.[0] ?? '';
+    const filename = parameterOf(disposition, 'filename');
+    const name = parameterOf(disposition, 'name');
+
+    // The part of the file is the one that carries a file name, or - a Blob
+    // that was appended without one - the part whose name is the empty string.
+    if (filename !== null || name === '') {
+      const type = /content-type:\s*([^\r\n]+)/i.exec(header)?.[1]?.trim() ?? null;
+
+      return { filename, contentType: type, bytes: new Uint8Array(bytes) };
+    }
+
+    index = next;
+  }
+
+  return null;
+}
+
+/**
+ * The body of a call of Storage that carries JSON - the list and the sign.
+ *
+ * @param request the request of the browser
+ * @returns the parsed body, or an empty object when there was none
+ */
+function jsonBodyOf(request: Request): unknown {
+  try {
+    return JSON.parse(request.postData() ?? '{}') as unknown;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Waits for the delay of a call of Storage.
+ *
+ * @param milliseconds the delay
+ * @returns nothing
+ */
+async function waitOf(milliseconds: number): Promise<void> {
+  if (milliseconds <= 0) return;
+
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+/**
+ * The id of an object of the fake - the last segment of its path.
+ *
+ * THE ID IS THE ID OF THE DOCUMENT
+ *   Storage mints its own id for an object and an overwrite keeps it.  The
+ *   fake derives the id from the name of the object, so that the id of the
+ *   answer of an upload, the id of an entry of a list and the id of a signed
+ *   read are ONE id for one path - and so that an overwrite keeps it too.
+ *
+ * @param name the name of the object
+ * @returns the id
+ */
+function objectIdOf(name: string): string {
+  const last = name.split('/').pop() ?? '';
+
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(last)
+    ? last.toLowerCase()
+    : 's0000000-0000-4000-8000-000000000000';
+}
+
+/**
+ * The compliance row that the SELECT policy of storage.objects asks for - the
+ * row whose bucket and whose path are the bucket and the path of the object.
+ *
+ * @param state  the state of the fake
+ * @param bucket the bucket of the object
+ * @param name   the name of the object
+ * @returns the row, or null when there is none
+ */
+function complianceRowOfTheObject(
+  state: MockState,
+  bucket: string,
+  name: string,
+): MockComplianceDocument | null {
+  return (
+    state.complianceDocuments.find(
+      (row) => row.bucket_id === bucket && row.object_name === name,
+    ) ?? null
+  );
+}
+
+/**
+ * The refusal of the RLS of storage.objects - the words of PostgreSQL inside
+ * the shape of an error of the Storage API.
+ *
+ * THE STATUS AND THE SHAPE ARE A CONVENTION
+ *   The words come from the database (an INSERT into storage.objects of an
+ *   operations user on tms_test answers
+ *   "new row violates row-level security policy for table \"objects\""), the
+ *   status and the wrapper are the convention of the Storage API and were not
+ *   verified against the build project.
+ *
+ * @param route the way of the browser
+ */
+async function refuseOfTheStorageRls(route: Route): Promise<void> {
+  await json(route, 400, {
+    statusCode: '400',
+    error: 'InvalidRequest',
+    message: 'new row violates row-level security policy for table "objects"',
+  });
+}
+
+/**
+ * The refusal of a bucket that the fake does not hold.
+ *
+ * @param route the way of the browser
+ */
+async function refuseOfTheUnknownBucket(route: Route): Promise<void> {
+  await json(route, 404, {
+    statusCode: '404',
+    error: 'Not Found',
+    message: 'Bucket not found',
+  });
+}
+
+/**
+ * The refusal of an object that is not there - or that the reader may not see.
+ *
+ * @param route the way of the browser
+ */
+async function refuseOfTheUnknownObject(route: Route): Promise<void> {
+  await json(route, 404, {
+    statusCode: '404',
+    error: 'Not Found',
+    message: 'Object not found',
+  });
+}
+
+/**
+ * The UPLOAD of an object of the bucket onboarding-documents.
+ *
+ * THE ORDER OF THE ANSWERS
+ *   the gate of the test, the delay of the test, the failure of the test, the
+ *   bucket, the RLS of the INSERT policy (the role, the shape of the path, the
+ *   transporter of the folder and the row of the document), the duplicate, and
+ *   then the write.
+ *
+ * THE DUPLICATE IS NEVER AN OVERWRITE BY ACCIDENT
+ *   A path that is already there is refused with 409 "Duplicate" unless the
+ *   header x-upsert is exactly "true".  An upload that carries x-upsert: true
+ *   and replaces an object sets overwrote on the entry of the log: a test
+ *   proves that NO call of the whole run ever overwrote an object.
+ *
+ * @param route      the way of the browser
+ * @param state      the state of the fake
+ * @param bucket     the bucket of the call
+ * @param objectPath the path of the object inside the bucket
+ * @param sub        the id of the user whose session wrote
+ */
+async function answerStorageUpload(
+  route: Route,
+  state: MockState,
+  bucket: string,
+  objectPath: string,
+  sub: string | null,
+): Promise<void> {
+  const request = route.request();
+  const file = filePartOf(
+    request.headers()['content-type'] ?? null,
+    request.postDataBuffer() ?? new Uint8Array(0),
+  );
+  const upsert = request.headers()['x-upsert'] ?? null;
+
+  // THE LOG - the entry is opened before the gate and before the delay, so the
+  // number of the call is the order of its arrival.
+  const call = recordCall(state, route, {
+    kind: 'storage',
+    method: request.method(),
+    target: 'upload',
+    path: `${bucket}/${objectPath}`,
+    body: null,
+    contentType: file?.contentType ?? null,
+    upsert,
+    bytes: file ? file.bytes.length : null,
+    filename: file?.filename ?? null,
+    overwrote: false,
+  });
+
+  if (state.holdStorageUpload) await state.holdStorageUpload;
+
+  await waitOf(state.storageDelays.upload);
+
+  if (state.storageFailures.upload !== null) {
+    await json(route, state.storageFailures.upload.status, state.storageFailures.upload.body);
+
+    return;
+  }
+
+  if (bucket !== ONBOARDING_BUCKET) {
+    await refuseOfTheUnknownBucket(route);
+
+    return;
+  }
+
+  // THE RLS OF THE INSERT - the role, the shape of the path, the transporter
+  // of the folder and the row of the document.  All four are one policy, so
+  // all four are one refusal.
+  const role = roleOfCaller(state, sub);
+  const folder = objectPath.split('/')[1] ?? '';
+  const transporter = state.transporters.find((candidate) => sameId(candidate.id, folder));
+  const document = complianceRowOfTheObject(state, bucket, objectPath);
+
+  if (
+    !WRITE_ROLES_OF_UI6.includes(role) ||
+    !ONBOARDING_PATH_SHAPE.test(objectPath) ||
+    !transporter ||
+    !document ||
+    !sameId(document.transporter_id, folder)
+  ) {
+    await refuseOfTheStorageRls(route);
+
+    return;
+  }
+
+  const existing = state.storageObjects.find(
+    (object) => object.bucket === bucket && object.name === objectPath,
+  );
+
+  // THE PATH IS ALREADY THERE - a second upload to it is a duplicate, unless
+  // the caller asked for an upsert.
+  if (existing && upsert !== 'true') {
+    await json(route, 409, {
+      statusCode: '409',
+      error: 'Duplicate',
+      message: 'The resource already exists',
+    });
+
+    return;
+  }
+
+  if (existing) {
+    existing.bytes = file?.bytes ?? new Uint8Array(0);
+    existing.size = existing.bytes.length;
+    existing.contentType = file?.contentType ?? null;
+    existing.uploadedBy = sub;
+    call.overwrote = true;
+  } else {
+    state.storageObjects = [
+      ...state.storageObjects,
+      {
+        bucket,
+        name: objectPath,
+        contentType: file?.contentType ?? null,
+        bytes: file?.bytes ?? new Uint8Array(0),
+        size: file?.bytes.length ?? 0,
+        createdAt: new Date().toISOString(),
+        uploadedBy: sub,
+      },
+    ];
+  }
+
+  await json(route, 200, { Id: objectIdOf(objectPath), Key: `${bucket}/${objectPath}` });
+}
+
+/**
+ * The LIST of the objects of a prefix of the bucket.
+ *
+ * THE NAME OF AN ENTRY IS RELATIVE TO THE PREFIX
+ *   A list of the prefix "transporters/<id>/compliance" answers the entries
+ *   with the name of the object RELATIVE to that prefix - the id of the
+ *   document - which is the shape that the installed client documents.  It is
+ *   a convention: it was not verified against the build project.
+ *
+ * THE LIST IS BOUND TO THE ROWS, LIKE THE SELECT POLICY
+ *   An object whose compliance_documents row is not there is not in the list:
+ *   the SELECT policy of storage.objects demands the row.  A reader that is not
+ *   one of the four office roles gets an EMPTY list - the policy excludes every
+ *   row and the answer of a list is never a refusal.
+ *
+ * @param route  the way of the browser
+ * @param state  the state of the fake
+ * @param bucket the bucket of the call
+ * @param sub    the id of the user whose session reads
+ */
+async function answerStorageList(
+  route: Route,
+  state: MockState,
+  bucket: string,
+  sub: string | null,
+): Promise<void> {
+  const request = route.request();
+  const body = jsonBodyOf(request) as {
+    limit?: unknown;
+    offset?: unknown;
+    sortBy?: { column?: unknown; order?: unknown };
+    prefix?: unknown;
+  };
+  const prefix = typeof body.prefix === 'string' ? body.prefix : '';
+
+  recordCall(state, route, {
+    kind: 'storage',
+    method: request.method(),
+    target: 'list',
+    path: `${bucket}/${prefix}`,
+    body,
+    contentType: null,
+    upsert: null,
+    bytes: null,
+    filename: null,
+    overwrote: false,
+  });
+
+  if (state.holdStorageList) await state.holdStorageList;
+
+  await waitOf(state.storageDelays.list);
+
+  if (state.storageFailures.list !== null) {
+    await json(route, state.storageFailures.list.status, state.storageFailures.list.body);
+
+    return;
+  }
+
+  if (bucket !== ONBOARDING_BUCKET) {
+    await refuseOfTheUnknownBucket(route);
+
+    return;
+  }
+
+  const role = roleOfCaller(state, sub);
+
+  if (!READ_ROLES_OF_UI6.includes(role)) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  const limit = typeof body.limit === 'number' && Number.isFinite(body.limit) ? body.limit : 100;
+  const offset = typeof body.offset === 'number' && Number.isFinite(body.offset) ? body.offset : 0;
+  const column = typeof body.sortBy?.column === 'string' ? body.sortBy.column : 'name';
+  const descending = body.sortBy?.order === 'desc';
+
+  const inPrefix = state.storageObjects.filter(
+    (object) =>
+      object.bucket === bucket &&
+      (prefix === '' || object.name.startsWith(`${prefix}/`) || object.name === prefix) &&
+      complianceRowOfTheObject(state, bucket, object.name) !== null,
+  );
+
+  const sorted = inPrefix.slice().sort((left, right) => {
+    const first =
+      column === 'created_at' || column === 'updated_at'
+        ? left.createdAt
+        : column === 'size'
+          ? String(left.size)
+          : left.name;
+    const second =
+      column === 'created_at' || column === 'updated_at'
+        ? right.createdAt
+        : column === 'size'
+          ? String(right.size)
+          : right.name;
+
+    const result = first.localeCompare(second);
+
+    return descending ? -result : result;
+  });
+
+  const page = sorted.slice(offset, offset + limit);
+
+  await json(
+    route,
+    200,
+    page.map((object) => ({
+      name: prefix === '' ? object.name : object.name.slice(prefix.length + 1),
+      id: objectIdOf(object.name),
+      created_at: object.createdAt,
+      // The fake keeps ONE moment for an object: the moment of its upload.  An
+      // overwrite changes the bytes and not this moment, so updated_at is the
+      // same value - the proof of an overwrite is overwrote on the call.
+      updated_at: object.createdAt,
+      last_accessed_at: object.createdAt,
+      metadata: {
+        eTag: `e2e-etag-${object.size.toString(16)}`,
+        size: object.size,
+        mimetype: object.contentType,
+        // The default of the installed client (DEFAULT_FILE_OPTIONS).
+        cacheControl: '3600',
+      },
+    })),
+  );
+}
+
+/**
+ * The SIGN of an object - the POST that mints a signed URL.
+ *
+ * THE OBJECT HAS TO BE VISIBLE TO THE READER
+ *   The SELECT policy of storage.objects hides an object from a reader that is
+ *   not one of the four office roles, and it hides an object whose
+ *   compliance_documents row is not there.  An object that is hidden is not
+ *   found, so the answer is 404 "Object not found" and never a refusal.
+ *
+ * @param route      the way of the browser
+ * @param state      the state of the fake
+ * @param bucket     the bucket of the call
+ * @param objectPath the path of the object inside the bucket
+ * @param sub        the id of the user whose session reads
+ */
+async function answerStorageSign(
+  route: Route,
+  state: MockState,
+  bucket: string,
+  objectPath: string,
+  sub: string | null,
+): Promise<void> {
+  const request = route.request();
+  const body = jsonBodyOf(request) as { expiresIn?: unknown };
+
+  recordCall(state, route, {
+    kind: 'storage',
+    method: request.method(),
+    target: 'sign',
+    path: `${bucket}/${objectPath}`,
+    body,
+    contentType: null,
+    upsert: null,
+    bytes: null,
+    filename: null,
+    overwrote: false,
+  });
+
+  if (state.holdStorageSign) await state.holdStorageSign;
+
+  await waitOf(state.storageDelays.sign);
+
+  if (state.storageFailures.sign !== null) {
+    await json(route, state.storageFailures.sign.status, state.storageFailures.sign.body);
+
+    return;
+  }
+
+  if (bucket !== ONBOARDING_BUCKET) {
+    await refuseOfTheUnknownBucket(route);
+
+    return;
+  }
+
+  const role = roleOfCaller(state, sub);
+  const object = state.storageObjects.find(
+    (candidate) => candidate.bucket === bucket && candidate.name === objectPath,
+  );
+  const visible =
+    READ_ROLES_OF_UI6.includes(role) &&
+    object !== undefined &&
+    complianceRowOfTheObject(state, bucket, objectPath) !== null;
+
+  if (!visible) {
+    await refuseOfTheUnknownObject(route);
+
+    return;
+  }
+
+  // expiresIn IS REQUIRED - the lifetime of the URL is the caller's decision
+  // (60 seconds for UI-6).  The status and the words of this refusal are a
+  // convention of the Storage API that was not verified against the project.
+  const expiresIn = body.expiresIn;
+
+  if (typeof expiresIn !== 'number' || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+    await json(route, 400, {
+      statusCode: '400',
+      error: 'InvalidRequest',
+      message: 'expiresIn is required',
+    });
+
+    return;
+  }
+
+  const exp = Math.floor(Date.now() / 1000) + Math.floor(expiresIn);
+  const token = `fake-signed-token-${String(state.signedTokens.length + 1).padStart(4, '0')}`;
+
+  state.signedTokens = [...state.signedTokens, { token, path: `${bucket}/${objectPath}`, expiresAt: exp }];
+
+  await json(route, 200, {
+    signedURL: `/object/sign/${bucket}/${objectPath}?token=${token}&exp=${exp}`,
+  });
+}
+
+/**
+ * The GET of a signed URL - the bytes of the object.
+ *
+ * THE TOKEN IS THE ONLY PROOF
+ *   The signed URL carries a token and the moment of its end.  A token that
+ *   the fake never minted, a token of ANOTHER path and a token whose moment has
+ *   passed are all refused with 403 "Invalid token" - a convention of the
+ *   Storage API that was not verified against the build project.
+ *
+ * @param route      the way of the browser
+ * @param state      the state of the fake
+ * @param bucket     the bucket of the call
+ * @param objectPath the path of the object inside the bucket
+ */
+async function answerStorageGet(
+  route: Route,
+  state: MockState,
+  bucket: string,
+  objectPath: string,
+): Promise<void> {
+  const request = route.request();
+  const url = new URL(request.url());
+  const token = url.searchParams.get('token');
+
+  recordCall(state, route, {
+    kind: 'storage',
+    method: request.method(),
+    target: 'get',
+    path: `${bucket}/${objectPath}`,
+    body: null,
+    contentType: null,
+    upsert: null,
+    bytes: null,
+    filename: null,
+    overwrote: false,
+  });
+
+  const signed = state.signedTokens.find(
+    (candidate) =>
+      candidate.token === token && candidate.path === `${bucket}/${objectPath}`,
+  );
+  const now = Math.floor(Date.now() / 1000);
+
+  if (!signed || signed.expiresAt <= now) {
+    await json(route, 403, {
+      statusCode: '403',
+      error: 'InvalidToken',
+      message: 'Invalid token',
+    });
+
+    return;
+  }
+
+  const object = state.storageObjects.find(
+    (candidate) => candidate.bucket === bucket && candidate.name === objectPath,
+  );
+
+  if (!object) {
+    await refuseOfTheUnknownObject(route);
+
+    return;
+  }
+
+  // THE BYTES THAT WERE STORED - and the content type that came with them.
+  const record = statusRecorders.get(route);
+
+  if (record) record(200);
+
+  await route.fulfill({
+    status: 200,
+    contentType: object.contentType ?? 'application/octet-stream',
+    headers: { 'access-control-allow-origin': '*' },
+    body: Buffer.from(object.bytes),
+  });
+}
+
+/**
+ * Answers the calls of Storage - the bucket of the compliance documents.
+ *
+ * THE FOUR CALLS
+ *   POST /storage/v1/object/onboarding-documents/<path>          the upload
+ *   POST /storage/v1/object/list/onboarding-documents            the list
+ *   POST /storage/v1/object/sign/onboarding-documents/<path>     the sign
+ *   GET  /storage/v1/object/sign/onboarding-documents/<path>     the bytes
+ *
+ * @param route the way of the browser
+ * @param state the state of the fake
+ */
+async function answerStorage(route: Route, state: MockState): Promise<void> {
+  const request = route.request();
+  const url = new URL(request.url());
+  const method = request.method();
+  const sub = subOf(request.headers()['authorization'] ?? null);
+
+  let rest = '';
+
+  try {
+    rest = decodeURIComponent(url.pathname.slice('/storage/v1/object/'.length));
+  } catch {
+    rest = url.pathname.slice('/storage/v1/object/'.length);
+  }
+
+  if (rest.startsWith('list/')) {
+    await answerStorageList(route, state, rest.slice('list/'.length), sub);
+
+    return;
+  }
+
+  if (rest.startsWith('sign/')) {
+    const rest2 = rest.slice('sign/'.length);
+    const slash = rest2.indexOf('/');
+    const bucket = slash === -1 ? rest2 : rest2.slice(0, slash);
+    const objectPath = slash === -1 ? '' : rest2.slice(slash + 1);
+
+    if (method === 'GET') {
+      await answerStorageGet(route, state, bucket, objectPath);
+
+      return;
+    }
+
+    await answerStorageSign(route, state, bucket, objectPath, sub);
+
+    return;
+  }
+
+  const slash = rest.indexOf('/');
+  const bucket = slash === -1 ? rest : rest.slice(0, slash);
+  const objectPath = slash === -1 ? '' : rest.slice(slash + 1);
+
+  await answerStorageUpload(route, state, bucket, objectPath, sub);
+}
+
+// ---------------------------------------------------------------------------
+// UI-6 - THE ONE LOG OF REST AND OF STORAGE.
+// ---------------------------------------------------------------------------
+
+/**
+ * Every call that the fake answered - REST and Storage, in the order of their
+ * arrival.
+ *
+ * @param state the state of the fake
+ * @returns the calls
+ */
+export function callsOf(state: MockState): MockCall[] {
+  return state.calls;
+}
+
+/**
+ * The calls of Storage alone.
+ *
+ * @param state the state of the fake
+ * @returns the calls of Storage
+ */
+export function storageCallsOf(state: MockState): MockCall[] {
+  return state.calls.filter((call) => call.kind === 'storage');
+}
+
+/**
+ * The calls of REST alone - of one table, or of every table.
+ *
+ * @param state the state of the fake
+ * @param table the table - every table when it is left out
+ * @returns the calls of REST
+ */
+export function restCallsOf(state: MockState, table?: string): MockCall[] {
+  return state.calls.filter(
+    (call) => call.kind === 'rest' && (table === undefined || call.target === table),
+  );
+}
+
+/**
+ * The uploads - the calls that carried a file.
+ *
+ * @param state the state of the fake
+ * @returns the uploads
+ */
+export function storageUploadCallsOf(state: MockState): MockCall[] {
+  return state.calls.filter((call) => call.kind === 'storage' && call.target === 'upload');
+}
+
+/**
+ * The lists - the calls that asked for the objects of a prefix.
+ *
+ * @param state the state of the fake
+ * @returns the lists
+ */
+export function storageListCallsOf(state: MockState): MockCall[] {
+  return state.calls.filter((call) => call.kind === 'storage' && call.target === 'list');
+}
+
+/**
+ * The signs - the calls that minted a signed URL.  The GET of a signed URL is
+ * target 'get' and is not one of them.
+ *
+ * @param state the state of the fake
+ * @returns the signs
+ */
+export function storageSignCallsOf(state: MockState): MockCall[] {
+  return state.calls.filter((call) => call.kind === 'storage' && call.target === 'sign');
+}
+
+/**
+ * The order of the calls - one word per call, in the order of their arrival.
+ *
+ * WHY A LIST OF WORDS
+ *   A test proves that the row was written before the object was uploaded with
+ *   one comparison of two words: "POST rest compliance_documents" comes before
+ *   "POST storage upload onboarding-documents/transporters/<t>/compliance/<id>".
+ *   The token of a signed URL is never in this list - the path is.
+ *
+ * @param state the state of the fake
+ * @returns the words of the calls
+ */
+export function orderOf(state: MockState): string[] {
+  return state.calls.map((call) =>
+    call.kind === 'rest'
+      ? `${call.method} rest ${call.target}`
+      : `${call.method} storage ${call.target} ${call.path}`,
+  );
 }

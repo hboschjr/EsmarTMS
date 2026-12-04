@@ -77,7 +77,7 @@ const OVERRIDE_CREATE_ROLES = ['management'];
  * @param role the role
  * @returns the role, or an empty string
  */
-function normalise(role: string | null | undefined): string {
+export function normalise(role: string | null | undefined): string {
   return typeof role === 'string' ? role.trim().toLowerCase() : '';
 }
 
@@ -120,6 +120,44 @@ const TRANSPORTER_WRITE_ROLES = ['administration', 'management'];
  */
 export function canWriteTransporters(role: string | null | undefined): boolean {
   return TRANSPORTER_WRITE_ROLES.includes(normalise(role));
+}
+
+/**
+ * The roles that READ the compliance documents of a transporter - the four
+ * office roles.  The roles that get no interface read nothing at all.
+ */
+const COMPLIANCE_READ_ROLES = ['finance', 'administration', 'operations', 'management'];
+
+/**
+ * The roles that WRITE the compliance documents of a transporter -
+ * administration and management.
+ *
+ * THE PREDICATE IS PRESENTATION ONLY
+ *   The guard of the data stays in the RLS, in the grants and in the policies
+ *   of the database: a hidden button is a convenience and never a security.
+ */
+const COMPLIANCE_WRITE_ROLES = ['administration', 'management'];
+
+/**
+ * Whether a role may read the metadata of the compliance documents and open
+ * the files.
+ *
+ * @param role the role of the reader
+ * @returns true when the role may read
+ */
+export function canReadComplianceDocuments(role: string | null | undefined): boolean {
+  return COMPLIANCE_READ_ROLES.includes(normalise(role));
+}
+
+/**
+ * Whether a role may write the compliance documents - the metadata and the
+ * files.  A role that may not read never writes.
+ *
+ * @param role the role of the reader
+ * @returns true when the role may write
+ */
+export function canWriteComplianceDocuments(role: string | null | undefined): boolean {
+  return COMPLIANCE_WRITE_ROLES.includes(normalise(role));
 }
 
 /**

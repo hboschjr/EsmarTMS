@@ -1719,4 +1719,118 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 8 - THE SCENARIO 'E2E ui6 compliance' - THE COMPLIANCE DOCUMENT OF UI-6
+--
+-- WHAT IT MAKES
+--   ONE synthetic transporter of its own - 'E2E UI6 Transporter' with the Sage
+--   code 'E2EUI6' - with ONE truck of it, ONE driver of it and ONE
+--   compliance_documents row that is METADATA ONLY: there is NO object in the
+--   bucket 'onboarding-documents', so the live browser test sees the state
+--   'Upload needed' for it (decision E11 of ui6-decisions.md).
+--
+-- THE FIXED IDS OF THE SCENARIO (they are the ids that the live spec asserts)
+--   transporter            e6e00000-0000-4000-8000-000000000001
+--   truck                  e6e00000-0000-4000-8000-000000000002
+--   driver                 e6e00000-0000-4000-8000-000000000003
+--   compliance document    e6e00000-0000-4000-8000-000000000004
+--   object_name            transporters/e6e00000-0000-4000-8000-000000000001
+--                          /compliance/e6e00000-0000-4000-8000-000000000004
+--
+--   The prefix 'e6e00000-' is used by NO other scenario of the seed, by no
+--   migration and by no test of tests/*.sql (the other fixed ids of the repo
+--   are 'e2e00000-', '00000000-', '0a000000-', '0b000000-', '0c000000-',
+--   '01000000-' ... '04000000-', 'ea000000-', 'e5000000-' and 'a0000202-').
+--
+-- THE OBJECT NAME IS THE PATH OF THE OBJECT
+--   The check constraint compliance_documents_object_name_check demands
+--   object_name = 'transporters/' || transporter_id::text
+--                              || '/compliance/' || id::text
+--   and the unique index compliance_documents_object_name_key demands that the
+--   path is written once.  The literal below is exactly that path.
+--
+-- THE SEED IS SQL ONLY - IT WRITES NO OBJECT AND NO BYTE
+--   This block inserts NOTHING into storage.objects and it uploads no file:
+--   the seed is a .sql file and it has no Storage client.  The document of
+--   this scenario therefore shows 'Upload needed' in the live project, and the
+--   live spec makes its OWN rows and its OWN tiny PDF/PNG bytes.
+--
+-- THE STAMPS BELONG TO THE SERVER
+--   The seed runs as postgres, the owner of the tables, without a session: so
+--   auth.uid() is NULL and private.onboarding_stamps() (BEFORE INSERT) writes
+--     created_by  := auth.uid()   -> NULL
+--     created_at  := now()
+--     uploaded_by := auth.uid()   -> NULL
+--     uploaded_at := now()
+--   That trigger OVERWRITES whatever an INSERT lists in those four columns, so
+--   the seed does NOT list them: a value written there would be discarded and
+--   it would only pretend that the seed owns the stamps.  The row therefore
+--   carries the server's own uploaded_at/created_at and a NULL actor - the
+--   same NULL actor that every other row of the seed carries.  The columns
+--   uploaded_at/created_at are NOT NULL and are never left empty.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   Every row is inserted only when its fixed id is absent: a row that is
+--   already there stays exactly as it is and NOTHING is written.
+--
+-- IT NEVER DELETES AND IT NEVER UPDATES ANOTHER ROW
+--   The block only inserts the rows of its own scenario.  There is no delete,
+--   no truncate, no update and no disabled trigger.
+--
+-- EVERYTHING IS SYNTHETIC
+--   There is no real company, no real person, no real address and no real
+--   document: the transporter, the truck, the driver, the document type and
+--   the filename are invented for the tests.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_transporter uuid := 'e6e00000-0000-4000-8000-000000000001';
+  v_truck       uuid := 'e6e00000-0000-4000-8000-000000000002';
+  v_driver      uuid := 'e6e00000-0000-4000-8000-000000000003';
+  v_document    uuid := 'e6e00000-0000-4000-8000-000000000004';
+begin
+  -- THE TRANSPORTER OF THE SCENARIO
+  --
+  -- The status is 'draft': private.transporters_guard() (BEFORE INSERT) makes
+  -- a transporter be born as a draft or as pending an approval and it rewrites
+  -- every other status to 'draft' - a transporter is never born approved.  The
+  -- seed does not bypass that guard, so it writes the status that the server
+  -- keeps.
+  if not exists (select 1 from public.transporters t where t.id = v_transporter) then
+    insert into public.transporters (id, name, sage_code, sage_name, status)
+    values (v_transporter, 'E2E UI6 Transporter', 'E2EUI6',
+            'E2E UI6 Transporter', 'draft');
+  end if;
+
+  -- THE TRUCK OF THE SCENARIO - the truck of the transporter above
+  if not exists (select 1 from public.transporter_vehicles v where v.id = v_truck) then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry, driver_licence_expiry)
+    values (v_truck, v_transporter, 'E2E-UI6-01', 'E2E-GIT-UI6-001',
+            'E2E UI6 Insurer', 500000.00, date '2030-06-30', date '2031-06-30');
+  end if;
+
+  -- THE DRIVER OF THE SCENARIO - the driver of the transporter above
+  if not exists (select 1 from public.transporter_drivers d where d.id = v_driver) then
+    insert into public.transporter_drivers
+      (id, transporter_id, full_name, licence_number, licence_expiry, phone)
+    values (v_driver, v_transporter, 'E2E UI6 Driver', 'E2E-LIC-UI6-001',
+            date '2031-06-30', '0800000006');
+  end if;
+
+  -- THE COMPLIANCE DOCUMENT OF THE SCENARIO - the transporter-level document:
+  -- no vehicle, no driver, no expiry, and NO object in the bucket
+  if not exists (select 1 from public.compliance_documents c where c.id = v_document) then
+    insert into public.compliance_documents
+      (id, transporter_id, vehicle_id, driver_id, document_type, expiry_date,
+       bucket_id, object_name, original_filename)
+    values (v_document, v_transporter, null, null, 'GIT policy', null,
+            'onboarding-documents',
+            'transporters/e6e00000-0000-4000-8000-000000000001/compliance/e6e00000-0000-4000-8000-000000000004',
+            'e2e-ui6-metadata-only.pdf');
+  end if;
+end
+$$;
+
 commit;

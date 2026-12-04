@@ -244,7 +244,7 @@ tests.
 **THE THREE SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
 plain-SQL suite), then the two suites that `scripts/test.sh` does NOT run:
 `tests/race_r7.sh` (the races of the review round 7) and
-`scripts/test-seed.sh` (the seed of the suite - 78 assertions).  Both of them use the
+`scripts/test-seed.sh` (the seed of the suite - 149 assertions).  Both of them use the
 database of the runner and the env of the job, and neither of them joins the
 total of the suite: the runner counts its own assertions only.
 

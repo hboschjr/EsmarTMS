@@ -6,8 +6,9 @@
 #
 #   The seed carries MANY data scenarios - the loads of the closing of UI-1,
 #   the loads of UI-2A, the load of the money of UI-2B, the over-cover ML and
-#   the closed LC of UI-3 and the closed LEG of UI-4 - and the script proves
-#   the IDEMPOTENCY of EVERY one of them in the three phases below.
+#   the closed LC of UI-3, the closed LEG of UI-4, the customer of UI-4b, the
+#   transporter of UI-5 and the compliance document of UI-6 - and the script
+#   proves the IDEMPOTENCY of EVERY one of them in the three phases below.
 #
 #   PHASE 1 - a fresh database
 #     1. drops and creates the database `tms_seed_test`
@@ -86,7 +87,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=103
+planned=149
 passed=0
 failed=0
 number=0
@@ -254,6 +255,116 @@ check_ui5_fixtures() {
 # the notes of the scenarios as a SQL list
 SCENARIO_NOTES_SQL="'E2E deliver', 'E2E cancel', 'E2E git-block', 'E2E leg-deliver', 'E2E leg-cancel', 'E2E detail-deliver', 'E2E detail-cancel', 'E2E mgmt-deliver'"
 
+# --- the fixtures of UI-6 ----------------------------------------------------
+#
+# THE SCENARIO 'E2E ui6 compliance' (web/e2e/seed.sql, block 8)
+#   A SYNTHETIC transporter of its own - 'E2E UI6 Transporter' with the Sage
+#   code 'E2EUI6' - with ONE truck of it, ONE driver of it and ONE
+#   compliance_documents row that is METADATA ONLY.  The seed is SQL only: it
+#   writes no object and no byte into storage.objects, so the document has no
+#   object in the bucket and the live browser test sees 'Upload needed'.
+#
+# THE FIXED IDS
+#   They are the ids of the seed and the live spec asserts the same ones.
+UI6_TRANSPORTER='e6e00000-0000-4000-8000-000000000001'
+UI6_TRUCK='e6e00000-0000-4000-8000-000000000002'
+UI6_DRIVER='e6e00000-0000-4000-8000-000000000003'
+UI6_DOCUMENT='e6e00000-0000-4000-8000-000000000004'
+UI6_OBJECT='transporters/e6e00000-0000-4000-8000-000000000001/compliance/e6e00000-0000-4000-8000-000000000004'
+UI6_IDS_SQL="'$UI6_TRANSPORTER', '$UI6_TRUCK', '$UI6_DRIVER', '$UI6_DOCUMENT'"
+
+# the number of the rows of the scenario 'E2E ui6 compliance' - one
+# transporter, one truck, one driver and one compliance document
+ui6_row_count() {
+  count_of "select
+      (select count(*) from public.transporters t where t.id = '$UI6_TRANSPORTER')
+    + (select count(*) from public.transporter_vehicles v where v.id = '$UI6_TRUCK')
+    + (select count(*) from public.transporter_drivers d where d.id = '$UI6_DRIVER')
+    + (select count(*) from public.compliance_documents c where c.id = '$UI6_DOCUMENT')"
+}
+
+# the counts of the rows of the OTHER scenarios: the fingerprint that the
+# scenario 'E2E ui6 compliance' may never change.  The four rows of UI-6 are
+# left out of it.
+other_scenario_counts() {
+  count_of "select
+      (select count(*) from public.loads) || '/' ||
+      (select count(*) from public.legs) || '/' ||
+      (select count(*) from public.customers) || '/' ||
+      (select count(*) from public.transporters t where t.id <> '$UI6_TRANSPORTER') || '/' ||
+      (select count(*) from public.transporter_vehicles v where v.id <> '$UI6_TRUCK') || '/' ||
+      (select count(*) from public.transporter_drivers d where d.id <> '$UI6_DRIVER') || '/' ||
+      (select count(*) from public.customer_contacts) || '/' ||
+      (select count(*) from public.pod_checklist_items) || '/' ||
+      (select count(*) from public.compliance_documents c where c.id <> '$UI6_DOCUMENT')"
+}
+
+# the same fingerprint WITHOUT the loads and the legs of 'E2E deliver': a load
+# that a test delivered makes the seed add a NEW load and a NEW leg for that
+# scenario, and that is the seed's own promise - not a change of UI-6
+other_scenario_counts_but_deliver() {
+  count_of "select
+      (select count(*) from public.loads l where l.notes <> 'E2E deliver') || '/' ||
+      (select count(*) from public.legs g where g.load_id not in (select l.id from public.loads l where l.notes = 'E2E deliver')) || '/' ||
+      (select count(*) from public.customers) || '/' ||
+      (select count(*) from public.transporters t where t.id <> '$UI6_TRANSPORTER') || '/' ||
+      (select count(*) from public.transporter_vehicles v where v.id <> '$UI6_TRUCK') || '/' ||
+      (select count(*) from public.transporter_drivers d where d.id <> '$UI6_DRIVER') || '/' ||
+      (select count(*) from public.customer_contacts) || '/' ||
+      (select count(*) from public.pod_checklist_items) || '/' ||
+      (select count(*) from public.compliance_documents c where c.id <> '$UI6_DOCUMENT')"
+}
+
+# check_ui6_fixtures <where> - the rows of the scenario with the EXACT values
+# that the seed writes
+check_ui6_fixtures() {
+  local where="$1"
+
+  check_number "there is exactly one transporter 'E2E UI6 Transporter' $where" "1" \
+    "$(count_of "select count(*) from public.transporters t where t.id = '$UI6_TRANSPORTER' and t.name = 'E2E UI6 Transporter' and t.sage_code = 'E2EUI6' and t.sage_name = 'E2E UI6 Transporter' and t.status = 'draft'")"
+
+  check_number "the truck of 'E2E UI6 Transporter' is the fixed truck of the scenario $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v where v.id = '$UI6_TRUCK' and v.transporter_id = '$UI6_TRANSPORTER' and v.registration = 'E2E-UI6-01' and v.git_policy_number = 'E2E-GIT-UI6-001' and v.git_insurer = 'E2E UI6 Insurer' and v.git_cover_limit_zar = 500000.00 and v.git_expiry = date '2030-06-30' and v.driver_licence_expiry = date '2031-06-30'")"
+
+  check_number "the driver of 'E2E UI6 Transporter' is the fixed driver of the scenario $where" "1" \
+    "$(count_of "select count(*) from public.transporter_drivers d where d.id = '$UI6_DRIVER' and d.transporter_id = '$UI6_TRANSPORTER' and d.full_name = 'E2E UI6 Driver' and d.licence_number = 'E2E-LIC-UI6-001' and d.licence_expiry = date '2031-06-30' and d.phone = '0800000006'")"
+
+  check_number "there is exactly one compliance document of 'E2E ui6 compliance' $where" "1" \
+    "$(count_of "select count(*) from public.compliance_documents c where c.id = '$UI6_DOCUMENT'")"
+
+  check_number "the document of 'E2E ui6 compliance' carries the exact expected values $where" "1" \
+    "$(count_of "select count(*) from public.compliance_documents c where c.id = '$UI6_DOCUMENT' and c.transporter_id = '$UI6_TRANSPORTER' and c.vehicle_id is null and c.driver_id is null and c.document_type = 'GIT policy' and c.expiry_date is null and c.bucket_id = 'onboarding-documents' and c.object_name = '$UI6_OBJECT' and c.original_filename = 'e2e-ui6-metadata-only.pdf' and c.uploaded_at is not null and c.created_at is not null")"
+
+  check_number "there is no object of the document of 'E2E ui6 compliance' in the bucket $where" "0" \
+    "$(count_of "select count(*) from storage.objects o where o.bucket_id = 'onboarding-documents' and o.name = '$UI6_OBJECT'")"
+}
+
+# check_ui6_repeat <where> <rows before> <other counts before> - the seed
+# applied again may neither double a row of the scenario, nor update one, nor
+# insert one a second time, nor change the counts of the other scenarios.
+#
+# THE PROOF THAT NO ROW WAS UPDATED is the audit trail: the trigger
+# private.audit_row() writes an 'UPDATE' row for EVERY update of a row, so a
+# scenario that was applied again and changed nothing leaves no 'UPDATE' row.
+check_ui6_repeat() {
+  local where="$1"
+  local rows_before="$2"
+  local others_before="$3"
+
+  check_number "the rows of 'E2E ui6 compliance' did not double $where" "$rows_before" \
+    "$(ui6_row_count)"
+
+  check_number "the rows of 'E2E ui6 compliance' were not updated $where" "0" \
+    "$(count_of "select count(*) from public.audit_log a where a.record_id in ($UI6_IDS_SQL) and a.action = 'UPDATE'")"
+
+  check_number "the rows of 'E2E ui6 compliance' were inserted exactly once $where" "4" \
+    "$(count_of "select count(*) from public.audit_log a where a.record_id in ($UI6_IDS_SQL) and a.action = 'INSERT'")"
+
+  check_number "the scenario 'E2E ui6 compliance' did not change the counts of the other scenarios $where" "$others_before" \
+    "$(other_scenario_counts)"
+}
+
+
 # ===========================================================================
 # PHASE 1 - a fresh database
 # ===========================================================================
@@ -270,6 +381,12 @@ build_database
 echo
 echo "-- applying web/e2e/seed.sql (the first time)"
 apply_seed "the first apply on a fresh database"
+
+# the rows of 'E2E ui6 compliance' and the counts of the other scenarios after
+# the FIRST apply: the reference of the checks of the second and of the third
+ui6_rows_first="$(ui6_row_count)"
+ui6_others_first="$(other_scenario_counts)"
+ui6_others_first_but_deliver="$(other_scenario_counts_but_deliver)"
 
 echo
 echo "-- applying web/e2e/seed.sql (the second time - the seed must top up)"
@@ -388,6 +505,13 @@ echo "-- the checks of the fixtures of UI-5"
 
 check_ui5_fixtures "after the second apply"
 
+# --- the fixtures of UI-6 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-6"
+
+check_ui6_fixtures "after the second apply"
+check_ui6_repeat "after the second apply" "$ui6_rows_first" "$ui6_others_first"
+
 # --- a delivered load and the third apply --------------------------------
 echo
 echo "-- marking one 'E2E deliver' load delivered"
@@ -430,6 +554,29 @@ echo
 echo "-- the checks of the fixtures of UI-5 after the third apply"
 
 check_ui5_fixtures "after the third apply"
+
+# --- the fixtures of UI-6 ----------------------------------------------------
+#
+# The third apply follows a load that a test delivered, so the seed adds a NEW
+# load and a NEW leg for 'E2E deliver' - that is the promise of the seed and
+# not a change of UI-6.  The counts of the other scenarios are therefore
+# compared WITHOUT the loads and the legs of 'E2E deliver'.
+echo
+echo "-- the checks of the fixtures of UI-6 after the third apply"
+
+check_ui6_fixtures "after the third apply"
+
+check_number "the third apply did not double the rows of 'E2E ui6 compliance'" "$ui6_rows_first" \
+  "$(ui6_row_count)"
+
+check_number "the third apply did not update the rows of 'E2E ui6 compliance'" "0" \
+  "$(count_of "select count(*) from public.audit_log a where a.record_id in ($UI6_IDS_SQL) and a.action = 'UPDATE'")"
+
+check_number "the third apply did not insert the rows of 'E2E ui6 compliance' a second time" "4" \
+  "$(count_of "select count(*) from public.audit_log a where a.record_id in ($UI6_IDS_SQL) and a.action = 'INSERT'")"
+
+check_number "the third apply did not change the counts of the other scenarios (the new load of 'E2E deliver' aside)" "$ui6_others_first_but_deliver" \
+  "$(other_scenario_counts_but_deliver)"
 
 # ===========================================================================
 # PHASE 2 - a database that ALREADY holds the rows of the OLD seed
@@ -542,6 +689,20 @@ echo "-- the checks of the fixtures of UI-5 on the database of the old seed"
 
 check_ui5_fixtures "on the database of the old seed"
 
+# --- the fixtures of UI-6 ----------------------------------------------------
+#
+# The legacy path - a database that ALREADY holds the rows of the old seed -
+# must neither drop nor change the rows of 'E2E ui6 compliance': they carry the
+# exact values of the seed and they are complete.
+echo
+echo "-- the checks of the fixtures of UI-6 on the database of the old seed"
+
+check_ui6_fixtures "on the database of the old seed"
+
+# the reference of the checks after the second apply
+ui6_rows_legacy="$(ui6_row_count)"
+ui6_others_legacy="$(other_scenario_counts)"
+
 # --- the seed, a second time ---------------------------------------------
 echo
 echo "-- applying web/e2e/seed.sql (the second time on the database of the old seed - the seed must top up)"
@@ -580,6 +741,13 @@ echo
 echo "-- the checks of the fixtures of UI-5 after the second apply on the database of the old seed"
 
 check_ui5_fixtures "after the second apply on the database of the old seed"
+
+# --- the fixtures of UI-6 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-6 after the second apply on the database of the old seed"
+
+check_ui6_fixtures "after the second apply on the database of the old seed"
+check_ui6_repeat "after the second apply on the database of the old seed" "$ui6_rows_legacy" "$ui6_others_legacy"
 
 # ===========================================================================
 # PHASE 3 - the fixtures that AGE
@@ -724,6 +892,12 @@ customers_before="$(count_of "select count(*) from public.customers")"
 contacts_before="$(count_of "select count(*) from public.customer_contacts")"
 pod_items_before="$(count_of "select count(*) from public.pod_checklist_items")"
 
+# the rows of 'E2E ui6 compliance' and the counts of the other scenarios
+# before the second apply: the days do not touch them and the top-up may not
+# change them
+ui6_rows_before="$(ui6_row_count)"
+ui6_others_before="$(other_scenario_counts)"
+
 echo
 echo "-- applying web/e2e/seed.sql (the second time - the seed must top up and REFRESH the dates)"
 seed_status=0
@@ -789,6 +963,18 @@ echo
 echo "-- the checks of the fixtures of UI-5 after the days have passed"
 
 check_ui5_fixtures "after the days have passed"
+
+# --- the fixtures of UI-6 ----------------------------------------------------
+#
+# The days pass and the seed refreshes the dates of the GIT scenarios: the
+# rows of 'E2E ui6 compliance' are still there, they still carry the exact
+# values of the seed and the top-up changed neither them nor the other
+# scenarios.
+echo
+echo "-- the checks of the fixtures of UI-6 after the days have passed"
+
+check_ui6_fixtures "after the days have passed"
+check_ui6_repeat "after the days have passed" "$ui6_rows_before" "$ui6_others_before"
 
 # --- 6. the database goes away ----------------------------------------------
 echo

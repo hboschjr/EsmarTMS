@@ -5166,6 +5166,12 @@ let approvalReadError: string | null = null;
 /** The words of a refusal of the section. */
 let approvalMessage: string | null = null;
 
+/** True when the reader that is on the screen just lost his interface. */
+let theReaderJustLostTheInterface = false;
+
+/** True when the page of no access comes after the paint that is on its way. */
+let noAccessAfterThePaint = false;
+
 /** The final step that waits for an answer - null when there is none. */
 let approvalFinal: {
   id: string;
@@ -5375,16 +5381,17 @@ async function handleApprovalCreateSave(
 ): Promise<void> {
   if (writing) return;
 
-  const operation = approvalCreateOpen;
-
-  if (operation === null) return;
-
-  // THE FORM IS OF AN OPEN THAT IS GONE - it sends NOTHING.
+  // THE FORM IS OF AN OPEN THAT IS GONE - it sends NOTHING.  The reader is
+  // told: a write that is not made is never silent.
   if (!carriesTheUi7Token(form)) {
     if (userId === theIdOfTheReader()) paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
 
     return;
   }
+
+  const operation = approvalCreateOpen;
+
+  if (operation === null) return;
 
   const role = profile?.role ?? null;
 
@@ -6510,6 +6517,14 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   //   NOTHING.  The stamp of the render and the stamp of the screen are looked
   //   at before anything is painted.
   void paintTheComplianceSection(transporterId, trucks, drivers, stamp, screen);
+
+  // THE READER THAT LOST HIS INTERFACE IS TAKEN TO THE PAGE OF NO ACCESS -
+  // but the paint of the screen that is on the screen comes first.
+  if (noAccessAfterThePaint) {
+    noAccessAfterThePaint = false;
+
+    navigate('/no-access');
+  }
 }
 
 /**
@@ -7207,6 +7222,9 @@ async function render(): Promise<void> {
   // EVERY render takes a number: it tells the painters of an older render
   // that their screen is not on the page any more.
   const stamp = beginRender();
+
+  theReaderJustLostTheInterface = false;
+
   const route = routeFromPath(window.location.pathname);
 
   // The page of the new password is shown with a session and without one.
@@ -7310,6 +7328,20 @@ async function render(): Promise<void> {
     profileFailed = failed;
     profileLoaded = true;
     startIdle();
+
+    // THE READER THAT JUST LOST HIS INTERFACE - the row of app_users says
+    // now that he is not active any more.  THE SCREEN THAT IS ON THE SCREEN
+    // IS PAINTED FIRST: the paint that follows the read of the new state is
+    // on its way, and the page of no access comes after it and not instead
+    // of it.
+    if (
+      storedBefore !== null &&
+      loaded !== null &&
+      storedBefore.active === true &&
+      loaded.active !== true
+    ) {
+      theReaderJustLostTheInterface = true;
+    }
   }
 
   // A broken read of the profile is NOT a user without a role: the server
@@ -7341,19 +7373,25 @@ async function render(): Promise<void> {
   // No access: NOT ONE question of the business data runs from here.
   if (screen === 'no-access') {
     if (route.name !== 'no-access') {
-      navigate('/no-access');
+      if (theReaderJustLostTheInterface) {
+        // THE SCREEN THAT IS ON THE SCREEN IS PAINTED FIRST - and the page of
+        // no access comes after that paint.
+        noAccessAfterThePaint = true;
+      } else {
+        navigate('/no-access');
+        return;
+      }
+    } else {
+      paint(
+        renderNoAccess({
+          onLogout: () => {
+            void handleLogout();
+          },
+        }),
+      );
+
       return;
     }
-
-    paint(
-      renderNoAccess({
-        onLogout: () => {
-          void handleLogout();
-        },
-      }),
-    );
-
-    return;
   }
 
   // THE ROOT - the screen of the role of the reader: administration lands on

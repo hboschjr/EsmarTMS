@@ -346,6 +346,36 @@ function bodyOfTheAnswer(answer: DirectAnswer): unknown {
 }
 
 /**
+ * The names of the objects that the answer of a DELETE of the Storage names.
+ *
+ *   The answer of the Storage server is a JSON list of the objects that were
+ *   deleted - an empty list when nothing was deleted.  An answer that is not
+ *   a JSON list names nothing.
+ *
+ * @param text  the body of the answer
+ * @returns the names of the objects that the answer names
+ */
+function theDeletedNamesOfTheAnswer(text: string): string[] {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+
+  if (!Array.isArray(parsed)) return [];
+
+  return parsed
+    .map((entry) =>
+      typeof entry === 'object' && entry !== null
+        ? (entry as { name?: unknown }).name
+        : undefined,
+    )
+    .filter((name): name is string => typeof name === 'string');
+}
+
+/**
  * The session of the reader in the browser.
  *
  *   The token is read into the test for the calls that go out with
@@ -1448,6 +1478,12 @@ test.describe('the guard of the database and of Storage', () => {
     ).toBeGreaterThanOrEqual(400);
 
     // THERE IS NO DELETE OF AN OBJECT.
+    //
+    // A DELETE that answers 200 with nothing removed is how Supabase Storage
+    // replies - the answer is NOT the proof, the object that survives is.  So
+    // the test accepts the refusal (>= 400) and the 200 of the Storage server
+    // (a 3xx or another 2xx is no answer of the rule), and it proves that the
+    // answer does not name the object.
     const deletedObject = await callTheProject(
       page,
       `/storage/v1/object/${BUCKET}`,
@@ -1458,9 +1494,12 @@ test.describe('the guard of the database and of Storage', () => {
     );
 
     expect(
-      deletedObject.status,
+      deletedObject.status === 200 || deletedObject.status >= 400,
       `the delete of the object answered ${deletedObject.status}`,
-    ).toBeGreaterThanOrEqual(400);
+    ).toBe(true);
+
+    // when the answer names the objects that were deleted, it may NOT name ours
+    expect(theDeletedNamesOfTheAnswer(deletedObject.text)).not.toContain(objectName);
 
     // THE ROW AND THE BYTES ARE STILL THERE - and the row is the row of before.
     expect(await theRowOfTheDocumentById(page, id)).toEqual(row);

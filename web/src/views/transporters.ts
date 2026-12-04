@@ -385,7 +385,18 @@ export interface TransporterDetailContext {
   onSaveDriver: (values: DriverValues, button: HTMLButtonElement) => void;
   onBack: () => void;
   onNavigate: (path: string) => void;
+  /**
+   * Whether the reader may read the compliance documents - the section of the
+   * documents is painted into the holder of it by the caller, once the rows
+   * and the folder were read.
+   */
+  withCompliance: boolean;
 }
+
+/**
+ * The name of the holder of the section of the compliance documents.
+ */
+export const COMPLIANCE_HOLDER = 'data-compliance-section';
 
 /**
  * Builds the detail of a transporter.
@@ -660,6 +671,10 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
       driverForm,
       driverTable,
     ),
+    // THE DOCUMENTS - the holder is filled by the caller when the rows and the
+    // folder of the documents were read: the screen of the transporter is
+    // usable while that read is on its way.
+    context.withCompliance ? el('div', { [COMPLIANCE_HOLDER]: '' }) : null,
   );
 }
 

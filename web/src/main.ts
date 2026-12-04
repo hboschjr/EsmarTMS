@@ -88,8 +88,16 @@ import {
   updateTruck,
   insertDriver,
   updateDriver,
+  fetchComplianceDocuments,
+  insertComplianceDocument,
+  updateComplianceDocument,
+  listComplianceObjects,
+  uploadComplianceObject,
+  isAConflictOfStorage,
+  signComplianceObject,
 } from './api';
 import type {
+  ComplianceDocumentRow,
   CustomerRow,
   ContactRow,
   DriverRow,
@@ -101,6 +109,7 @@ import type {
   MilestoneRow,
   OverrideRow,
   PodItemRow,
+  Row,
   TransporterDetailRow,
   TransporterRow,
   TruckDetailRow,
@@ -126,6 +135,7 @@ import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
 import {
   canClose,
+  canReadComplianceDocuments,
   canReadGitExpiryList,
   canReadOverrideHistory,
   canSeeFinancials,
@@ -175,6 +185,7 @@ import {
   renderGitExpiryList,
   renderTransporterDetail,
   renderTransporterList,
+  COMPLIANCE_HOLDER,
   DRIVER_CREATE_SCOPE,
   TRANSPORTER_CREATE_SCOPE,
   TRANSPORTER_EDIT_SCOPE,
@@ -197,6 +208,37 @@ import {
   validateTruck,
 } from './transporters';
 import type { DriverValues, TransporterValues, TruckValues } from './transporters';
+import {
+  complianceDocumentId,
+  complianceFileState,
+  complianceFolderPrefix,
+  complianceInsert,
+  complianceUploadOptions,
+  complianceUpdate,
+  listPageIsLast,
+  objectPathOfEntry,
+  retryDecision,
+  shouldListTheFolder,
+  SIGNED_URL_SECONDS,
+  signedUrlRefusal,
+  validateComplianceDocument,
+  validateComplianceFile,
+  validateDocumentType,
+  validateExpiryDate,
+  type ComplianceInsert,
+  type ComplianceValues,
+} from './compliance';
+import {
+  renderComplianceSection,
+  complianceFileOf,
+  complianceValuesOf,
+  COMPLIANCE_CREATE_SCOPE,
+  COMPLIANCE_EDIT_PREFIX,
+  COMPLIANCE_REPLACE_PREFIX,
+  COMPLIANCE_RETRY_PREFIX,
+  type ComplianceFormKind,
+  type OpenComplianceForm,
+} from './views/compliance';
 
 import './styles.css';
 
@@ -3955,6 +3997,784 @@ function clearUi5Forms(): void {
   driverTouched = new Set<string>();
 }
 
+// ---------------------------------------------------------------------------
+// UI-6 - THE COMPLIANCE DOCUMENTS OF A TRANSPORTER
+//
+// THE ROW FIRST AND THE OBJECT SECOND
+//   A document is a ROW of public.compliance_documents and an OBJECT of the
+//   private bucket.  The row is inserted before the object is uploaded, and
+//   an upload that fails leaves a row that says 'Upload needed' - never an
+//   object without a row.
+//
+// THE TOKEN OF AN OPEN FORM (E12)
+//   Every form of UI-6 carries the number of the open it belongs to, and a
+//   write looks at that number FIRST - before any request and before the flag
+//   of the write.  The number moves when a form is opened, when a form is
+//   thrown away, when the page or the session changes and when a new sign-in
+//   arrives (E15).
+//
+// THE SCREEN THAT IS GONE
+//   Every answer that comes late is dropped: the reader is on another page or
+//   in another session, and the answer belongs to the screen that asked.
+// ---------------------------------------------------------------------------
+
+/** The number of the open that the forms of UI-6 on the screen belong to. */
+let ui6OpenToken = 0;
+
+/**
+ * Whether a new sign-in waits for the paint that moves the token (E15).
+ *
+ * THE TOKEN MOVES WITH THE PAINT
+ *   A sign-in of the SAME user from another tab is followed by a paint of the
+ *   same screen, and the paint stamps the new number on the forms it builds.
+ *   The number therefore moves at the paint and not at the event: a form that
+ *   is still on the screen in the moment between the two keeps the number of
+ *   the open it belongs to, and the paint that replaces it - or that leaves
+ *   it, when the markup of the section is the same - makes it a form that may
+ *   write nothing.
+ */
+let ui6TokenMustMove = false;
+
+/** The form of a document that is open - null when none is. */
+let complianceFormOpen: OpenComplianceForm | null = null;
+
+/** The values that were typed in the form of a document. */
+let complianceDraft: ComplianceValues | null = null;
+
+/** The fields of the form of a document that the reader touched. */
+let complianceTouched = new Set<string>();
+
+/** The file that was chosen - it lives here and not in the DOM of the form. */
+let complianceFile: File | null = null;
+
+/** The refusal of the form of a document. */
+let complianceFormMessage: { scope: string; text: string } | null = null;
+
+/** The refusal of the section itself - the upload, the sign, the retry. */
+let complianceSectionMessage: string | null = null;
+
+/** The words of the refusal of the list of the folder - null when it worked. */
+let complianceListFailure: string | null = null;
+
+/** The rows of the documents that are on the screen. */
+let complianceDocuments: ComplianceDocumentRow[] = [];
+
+/** The paths of the objects of the folder - null when the list failed. */
+let complianceObjects: Set<string> | null = null;
+
+/** The signed link of the open of a document - the address of its file. */
+let complianceLink: { documentId: string; url: string } | null = null;
+
+/** Whether the link of the open was painted already. */
+let complianceLinkPainted = false;
+
+/**
+ * The words of a refusal that was thrown.
+ *
+ * @param error the refusal
+ * @returns the words of it
+ */
+function wordsOfTheRefusal(error: unknown): string {
+  if (error instanceof Error && error.message !== '') return error.message;
+
+  return 'The storage of the documents could not be reached.';
+}
+
+/**
+ * The origin of the project - the origin that a signed link has to carry.
+ *
+ * @returns the origin
+ */
+function originOfTheProject(): string {
+  try {
+    return new URL(config.supabaseUrl).origin;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Moves the token of the open forms of UI-6.
+ */
+function moveTheOpenToken(): void {
+  ui6OpenToken += 1;
+  ui6TokenMustMove = false;
+}
+
+/**
+ * Stamps the token of NOW on every form of UI-6 of a node that is painted.
+ *
+ * @param node the node that is painted
+ */
+function stampTheOpenToken(node: HTMLElement): void {
+  if (ui6TokenMustMove) moveTheOpenToken();
+
+  for (const form of node.querySelectorAll('form[data-form^="compliance-"]')) {
+    form.setAttribute('data-open-token', String(ui6OpenToken));
+  }
+}
+
+/**
+ * Whether the form that was sent carries the token of NOW (E12).
+ *
+ * @param form the form that was sent
+ * @returns true when the form belongs to the open of now
+ */
+function carriesTheTokenOfNow(form: HTMLFormElement | null): boolean {
+  if (form === null) return false;
+
+  const carried = form.getAttribute('data-open-token');
+
+  return carried !== null && carried === String(ui6OpenToken);
+}
+
+/**
+ * Whether the write that was sent is still the write of the form of NOW and of
+ * the session that sent it (E12).
+ *
+ * @param token  the token of the form that sent the write
+ * @param userId the id of the user that sent it
+ * @returns true when the write may go on
+ */
+function theWriteIsStillTheOne(token: number, userId: string | null): boolean {
+  return token === ui6OpenToken && session !== null && session.user.id === userId;
+}
+
+/**
+ * Throws the link of an open away - the address of a file never outlives the
+ * screen that asked for it.
+ */
+function dropTheLinkOfTheOpen(): void {
+  complianceLink = null;
+  complianceLinkPainted = false;
+}
+
+/**
+ * Throws the form of a document away - nothing is written by it any more.
+ */
+function throwAwayTheFormOfCompliance(): void {
+  moveTheOpenToken();
+
+  complianceFormOpen = null;
+  complianceDraft = null;
+  complianceTouched = new Set<string>();
+  complianceFile = null;
+  complianceFormMessage = null;
+}
+
+/**
+ * Throws the forms of UI-6 away.
+ *
+ * THE FORMS BELONG TO THE PAGE AND TO THE READER
+ *   A page that is left has no form any more and nothing is written by
+ *   leaving it: the values that were typed are not the values of the form of
+ *   the page that comes.  The token moves with them.
+ */
+function clearUi6Forms(): void {
+  moveTheOpenToken();
+
+  complianceFormOpen = null;
+  complianceDraft = null;
+  complianceTouched = new Set<string>();
+  complianceFile = null;
+  complianceFormMessage = null;
+  complianceSectionMessage = null;
+  complianceListFailure = null;
+  complianceDocuments = [];
+  complianceObjects = null;
+
+  dropTheLinkOfTheOpen();
+}
+
+/**
+ * Opens a form of a document - the token of the open moves with it.
+ *
+ * @param kind       what the form does
+ * @param documentId the document of the form - null for the add
+ */
+function openComplianceForm(kind: ComplianceFormKind, documentId: string | null): void {
+  if (writing) return;
+
+  moveTheOpenToken();
+
+  complianceFormOpen = { kind, documentId };
+  complianceDraft = null;
+  complianceTouched = new Set<string>();
+  complianceFile = null;
+  complianceFormMessage = null;
+  complianceSectionMessage = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of a document away - NOTHING is written.
+ */
+function handleComplianceCancel(): void {
+  if (writing) return;
+
+  throwAwayTheFormOfCompliance();
+  complianceSectionMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of a document.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader touched
+ */
+function handleComplianceTyped(values: ComplianceValues, touched: Set<string>): void {
+  complianceDraft = values;
+  complianceTouched = touched;
+}
+
+/**
+ * The file that the reader chose in the form of a document.
+ *
+ * @param file    the file - null when the choice was cleared
+ * @param values  the values of the form
+ * @param touched the fields that the reader touched
+ */
+function handleComplianceFile(
+  file: File | null,
+  values: ComplianceValues,
+  touched: Set<string>,
+): void {
+  complianceFile = file;
+  complianceDraft = values;
+  complianceTouched = touched;
+}
+
+/**
+ * Whether the row that the server returned is the row of the request.
+ *
+ * THE INTERFACE BELIEVES NOTHING BUT THE ROW OF THE SERVER
+ *   An object is uploaded for the row that the server returned and for
+ *   nothing else: a representation whose id or whose path is not the one of
+ *   the request is not the row of this document.
+ *
+ * @param row  the row that the server returned
+ * @param body the body of the request
+ * @returns true when the row is the row of the request
+ */
+function theAnswerIsTheRowOfTheRequest(row: Row | null, body: ComplianceInsert): boolean {
+  if (row === null) return false;
+
+  const id = typeof row.id === 'string' ? row.id.toLowerCase() : '';
+  const objectName = typeof row.object_name === 'string' ? row.object_name : '';
+
+  return id === body.id && objectName === body.object_name;
+}
+
+/**
+ * Saves the add or the replacement of a document - the row first and the
+ * object after it.
+ *
+ * @param scope the scope of the form
+ * @param values the values of the form
+ * @param file  the file of the form
+ */
+async function saveComplianceRow(
+  scope: string,
+  values: ComplianceValues,
+  file: File | null,
+): Promise<void> {
+  writing = true;
+  complianceFormMessage = null;
+  complianceSectionMessage = null;
+
+  const screen = takeScreenStamp();
+  const token = ui6OpenToken;
+  const userId = session?.user.id ?? null;
+
+  try {
+    // E8 - the whole form is refused in front of the reader: NOTHING is written.
+    const refusal = validateComplianceDocument({ values, file, badInput: false });
+
+    if (refusal !== null) {
+      complianceFormMessage = { scope, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    const transporterId = transporterOfTheScreen?.id ?? '';
+    const body = complianceInsert(
+      transporterId,
+      complianceDocumentId(() => crypto.randomUUID()),
+      values,
+    );
+    const result = await insertComplianceDocument(body as unknown as Row);
+
+    // E12 - the form that sent the row is the form of NOW and the session is
+    // the session that sent it.
+    if (!theWriteIsStillTheOne(token, userId)) return;
+
+    if (!result.ok || !theAnswerIsTheRowOfTheRequest(result.row, body)) {
+      complianceFormMessage = { scope, text: result.message ?? NO_CHANGE };
+
+      if (screenMoved(screen)) return;
+
+      await render();
+
+      return;
+    }
+
+    // THE OBJECT - the row of the server is there, and the upload NEVER
+    // overwrites an object.
+    const refusalOfStorage = await uploadComplianceObject(
+      body.object_name,
+      file as File,
+      complianceUploadOptions(file as File),
+    );
+
+    // E12 - the token is looked at again before anything else goes out.
+    if (!theWriteIsStillTheOne(token, userId)) return;
+    if (screenMoved(screen)) return;
+
+    throwAwayTheFormOfCompliance();
+
+    // E5 - the row stays and the object is missing: the row says 'Upload
+    // needed' and the reader retries it himself.  Nothing is retried here.
+    if (refusalOfStorage !== null) complianceSectionMessage = refusalOfStorage;
+
+    await render();
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Saves the metadata of a document - ONLY the fields that the reader touched.
+ *
+ * @param scope      the scope of the form
+ * @param documentId the document of the form
+ * @param values     the values of the form
+ */
+async function saveComplianceMetadata(
+  scope: string,
+  documentId: string,
+  values: ComplianceValues,
+): Promise<void> {
+  writing = true;
+  complianceFormMessage = null;
+  complianceSectionMessage = null;
+
+  const screen = takeScreenStamp();
+  const token = ui6OpenToken;
+  const userId = session?.user.id ?? null;
+
+  try {
+    const touched = complianceTouched;
+    const body = complianceUpdate(values, touched);
+
+    // NO CHANGE - NO WRITE: an untouched form sends nothing at all.
+    if (Object.keys(body).length === 0) {
+      complianceFormMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // E8 - a field that the reader touched is refused in front of him.
+    const refusalOfTheType = touched.has('document_type')
+      ? validateDocumentType(values.document_type)
+      : null;
+
+    if (refusalOfTheType !== null) {
+      complianceFormMessage = { scope, text: refusalOfTheType };
+
+      await render();
+
+      return;
+    }
+
+    const refusalOfTheDay = touched.has('expiry_date')
+      ? validateExpiryDate(values.expiry_date, false)
+      : null;
+
+    if (refusalOfTheDay !== null) {
+      complianceFormMessage = { scope, text: refusalOfTheDay };
+
+      await render();
+
+      return;
+    }
+
+    const result = await updateComplianceDocument(documentId, body as unknown as Row);
+
+    if (!theWriteIsStillTheOne(token, userId)) return;
+    if (screenMoved(screen)) return;
+
+    if (!result.ok) {
+      complianceFormMessage = { scope, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    throwAwayTheFormOfCompliance();
+
+    await render();
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Saves the retry of the upload of a document - the folder is listed FIRST.
+ *
+ * @param scope      the scope of the form
+ * @param documentId the document of the form
+ * @param file       the file of the form
+ */
+async function saveComplianceRetry(
+  scope: string,
+  documentId: string,
+  file: File | null,
+): Promise<void> {
+  writing = true;
+  complianceFormMessage = null;
+  complianceSectionMessage = null;
+
+  const screen = takeScreenStamp();
+  const token = ui6OpenToken;
+  const userId = session?.user.id ?? null;
+
+  try {
+    const refusal = validateComplianceFile(file);
+
+    if (refusal !== null) {
+      complianceFormMessage = { scope, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    const row = complianceDocuments.find((document) => document.id === documentId);
+    const objectName = typeof row?.object_name === 'string' ? row.object_name : '';
+
+    if (objectName === '') {
+      complianceFormMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const folder = complianceFolderPrefix(transporterOfTheScreen?.id ?? '');
+    let objects: Set<string>;
+
+    // E9 - the folder is listed again BEFORE anything is uploaded: an object
+    // that is there already is never uploaded a second time.
+    try {
+      objects = await listComplianceObjects(folder, objectPathOfEntry, listPageIsLast);
+    } catch (error) {
+      if (!theWriteIsStillTheOne(token, userId)) return;
+      if (screenMoved(screen)) return;
+
+      complianceFormMessage = { scope, text: wordsOfTheRefusal(error) };
+
+      await render();
+
+      return;
+    }
+
+    if (!theWriteIsStillTheOne(token, userId)) return;
+
+    const decision = retryDecision({ state: complianceFileState(objectName, objects) });
+
+    // THE OBJECT IS THERE - nothing is uploaded and the row is resolved.
+    if (decision === 'none') {
+      if (screenMoved(screen)) return;
+
+      throwAwayTheFormOfCompliance();
+
+      await render();
+
+      return;
+    }
+
+    const refusalOfStorage = await uploadComplianceObject(
+      objectName,
+      file as File,
+      complianceUploadOptions(file as File),
+    );
+
+    if (!theWriteIsStillTheOne(token, userId)) return;
+    if (screenMoved(screen)) return;
+
+    // THE CONFLICT - the object of the path was there first: nothing is
+    // overwritten and the folder is read again by the paint that follows.
+    if (refusalOfStorage !== null && isAConflictOfStorage(refusalOfStorage)) {
+      throwAwayTheFormOfCompliance();
+      complianceSectionMessage = refusalOfStorage;
+
+      await render();
+
+      return;
+    }
+
+    if (refusalOfStorage !== null) {
+      complianceFormMessage = { scope, text: refusalOfStorage };
+
+      await render();
+
+      return;
+    }
+
+    throwAwayTheFormOfCompliance();
+
+    await render();
+  } finally {
+    writing = false;
+  }
+}
+
+/**
+ * Saves the form of a document that was sent.
+ *
+ * E12 - the token of the form comes FIRST: before any request and before the
+ * flag of the write.
+ *
+ * @param form   the form that was sent
+ * @param _button the button that sent it
+ */
+async function handleComplianceSave(
+  form: HTMLFormElement,
+  _button: HTMLButtonElement,
+): Promise<void> {
+  if (!carriesTheTokenOfNow(form)) return;
+  if (writing) return;
+
+  const scope = form.getAttribute('data-form') ?? '';
+  const values = complianceValuesOf(form);
+  const file = complianceFile ?? complianceFileOf(form);
+
+  if (scope === COMPLIANCE_CREATE_SCOPE) {
+    await saveComplianceRow(scope, values, file);
+
+    return;
+  }
+
+  if (scope.startsWith(COMPLIANCE_EDIT_PREFIX)) {
+    await saveComplianceMetadata(scope, scope.slice(COMPLIANCE_EDIT_PREFIX.length), values);
+
+    return;
+  }
+
+  if (scope.startsWith(COMPLIANCE_REPLACE_PREFIX)) {
+    await saveComplianceRow(scope, values, file);
+
+    return;
+  }
+
+  if (scope.startsWith(COMPLIANCE_RETRY_PREFIX)) {
+    await saveComplianceRetry(scope, scope.slice(COMPLIANCE_RETRY_PREFIX.length), file);
+  }
+}
+
+/**
+ * Opens the file of a document - the signed link is asked for on demand and
+ * it lives in the screen that asked for it.
+ *
+ * @param documentId the document
+ */
+async function handleComplianceOpen(documentId: string): Promise<void> {
+  if (writing) return;
+
+  const row = complianceDocuments.find((document) => document.id === documentId);
+  const objectName = typeof row?.object_name === 'string' ? row.object_name : '';
+
+  if (objectName === '') return;
+
+  const screen = takeScreenStamp();
+  const userId = session?.user.id ?? null;
+  let url: string;
+
+  try {
+    url = await signComplianceObject(objectName, SIGNED_URL_SECONDS);
+  } catch (error) {
+    if (session === null || session.user.id !== userId) return;
+    if (screenMoved(screen)) return;
+
+    complianceSectionMessage = wordsOfTheRefusal(error);
+
+    await render();
+
+    return;
+  }
+
+  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+  if (session === null || session.user.id !== userId) return;
+  if (screenMoved(screen)) return;
+
+  // THE LINK HAS TO BE THE LINK OF THE OBJECT OF THE ROW.
+  const refusal = signedUrlRefusal(url, { origin: originOfTheProject(), objectName });
+
+  if (refusal !== null) {
+    complianceSectionMessage = refusal;
+
+    await render();
+
+    return;
+  }
+
+  complianceLink = { documentId, url };
+
+  await render();
+}
+
+/**
+ * The rows of the documents of a transporter and the objects of its folder.
+ */
+interface ComplianceRead {
+  /** The rows of the documents - in the order of the read. */
+  documents: ComplianceDocumentRow[];
+  /** The paths of the objects of the folder - null when the list failed. */
+  objects: Set<string> | null;
+  /** The words of the refusal of the list - null when it worked. */
+  failure: string | null;
+}
+
+/**
+ * Reads the documents of a transporter and the folder of them.
+ *
+ * A folder is listed only when the transporter has a row at all, and a list
+ * that fails NEVER says that an upload is needed: the state of the files is
+ * unknown and the words of Storage are shown.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the rows and the objects
+ */
+async function readTheComplianceDocuments(transporterId: string): Promise<ComplianceRead> {
+  const documents = await fetchComplianceDocuments(transporterId);
+
+  if (!shouldListTheFolder(documents)) {
+    return { documents, objects: new Set<string>(), failure: null };
+  }
+
+  const folder = complianceFolderPrefix(transporterId);
+
+  try {
+    const objects = await listComplianceObjects(folder, objectPathOfEntry, listPageIsLast);
+
+    return { documents, objects, failure: null };
+  } catch (error) {
+    return { documents, objects: null, failure: wordsOfTheRefusal(error) };
+  }
+}
+
+/**
+ * Paints the section of the documents into the holder of the screen.
+ *
+ * @param trucks  the trucks of the transporter
+ * @param drivers the drivers of the transporter
+ */
+function paintTheSectionOfTheDocuments(
+  trucks: TruckDetailRow[],
+  drivers: DriverDetailRow[],
+): void {
+  const holder = document.querySelector(`[${COMPLIANCE_HOLDER}]`);
+
+  if (holder === null) return;
+
+  // THE LINK OF AN OPEN DOES NOT SURVIVE A PAINT - the address of a file
+  // belongs to the screen that asked for it.
+  if (complianceLinkPainted) dropTheLinkOfTheOpen();
+  complianceLinkPainted = complianceLink !== null;
+
+  const section = renderComplianceSection({
+    role: profile?.role ?? null,
+    documents: complianceDocuments,
+    trucks,
+    drivers,
+    stateOf: (row) =>
+      complianceFileState(typeof row.object_name === 'string' ? row.object_name : '', complianceObjects),
+    sectionMessage: complianceListFailure ?? complianceSectionMessage,
+    formMessage: complianceFormMessage,
+    openForm: complianceFormOpen,
+    draft: complianceDraft,
+    touched: complianceTouched,
+    file: complianceFile,
+    link: complianceLink,
+    onAdd: () => {
+      openComplianceForm('create', null);
+    },
+    onEdit: (id) => {
+      openComplianceForm('edit', id);
+    },
+    onReplace: (id) => {
+      openComplianceForm('replace', id);
+    },
+    onRetry: (id) => {
+      openComplianceForm('retry', id);
+    },
+    onOpen: (id) => {
+      void handleComplianceOpen(id);
+    },
+    onCancel: handleComplianceCancel,
+    onTyped: handleComplianceTyped,
+    onFile: handleComplianceFile,
+    onSave: (form, button) => {
+      void handleComplianceSave(form, button);
+    },
+  });
+
+  // E12 - the forms of the section carry the token of the open of NOW.
+  stampTheOpenToken(section);
+
+  holder.replaceChildren(section);
+}
+
+/**
+ * Reads the documents of a transporter and paints the section of them.
+ *
+ * @param transporterId the id of the transporter
+ * @param trucks        the trucks of the transporter
+ * @param drivers       the drivers of the transporter
+ * @param stamp         the stamp of the render
+ * @param screen        the stamp of the screen
+ */
+async function paintTheComplianceSection(
+  transporterId: string,
+  trucks: TruckDetailRow[],
+  drivers: DriverDetailRow[],
+  stamp: RenderStamp,
+  screen: ScreenStamp,
+): Promise<void> {
+  let read: ComplianceRead;
+
+  try {
+    read = await readTheComplianceDocuments(transporterId);
+  } catch (error) {
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+    if (!isCurrent(stamp) || screenMoved(screen)) return;
+
+    complianceDocuments = [];
+    complianceObjects = null;
+    complianceListFailure = wordsOfTheRefusal(error);
+
+    paintTheSectionOfTheDocuments(trucks, drivers);
+
+    return;
+  }
+
+  if (!isCurrent(stamp) || screenMoved(screen)) return;
+
+  complianceDocuments = read.documents;
+  complianceObjects = read.objects;
+  complianceListFailure = read.failure;
+
+  paintTheSectionOfTheDocuments(trucks, drivers);
+}
+
 /**
  * Opens the form of a new transporter.
  */
@@ -4582,6 +5402,7 @@ async function paintTransporterList(stamp: RenderStamp): Promise<void> {
  * @param stamp         the stamp of the render
  */
 async function paintTransporterDetail(transporterId: string, stamp: RenderStamp): Promise<void> {
+  const screen = takeScreenStamp();
   let transporter: TransporterDetailRow | null;
   let trucks: TruckDetailRow[];
   let drivers: DriverDetailRow[];
@@ -4615,6 +5436,12 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   // THE TRANSPORTER THAT IS ON THE SCREEN - the id of the transporter is the
   // id of the writes of its forms.
   transporterOfTheScreen = transporter;
+
+  // THE SCREEN BEFORE THE DOCUMENTS
+  //   The screen of the transporter is painted first and the section of the
+  //   documents is painted into its holder when the rows and the folder were
+  //   read: the reader may leave the screen while that read is on its way.
+  const mayReadTheDocuments = canReadComplianceDocuments(profile?.role ?? null);
 
   paint(
     renderTransporterDetail({
@@ -4658,8 +5485,20 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
       onNavigate: (path) => {
         navigate(path);
       },
+      withCompliance: mayReadTheDocuments,
     }),
   );
+
+  // A READER THAT MAY NOT READ THE DOCUMENTS GETS NO READ OF THEM AT ALL.
+  if (!mayReadTheDocuments) return;
+
+  // THE SECTION IS PAINTED WHEN ITS READ IS DONE
+  //   The screen of the transporter is already on the screen and the address of
+  //   the browser follows it: the reader may leave the screen while the read of
+  //   the documents is on its way, and the answer that comes late paints
+  //   NOTHING.  The stamp of the render and the stamp of the screen are looked
+  //   at before anything is painted.
+  void paintTheComplianceSection(transporterId, trucks, drivers, stamp, screen);
 }
 
 /**
@@ -5616,6 +6455,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // THE FORMS OF UI-5 DIE WITH THE SESSION - the transporters, the trucks
     // and the drivers are the work of the reader that opened them.
     clearUi5Forms();
+
+    // THE FORMS OF UI-6 DIE WITH THE SESSION - the documents of a transporter
+    // are the work of the reader that opened them, and the token of the open
+    // moves with them: nothing of this session may be written under the next.
+    clearUi6Forms();
   }
 
   authUserId = nextUserId;
@@ -5662,6 +6506,14 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
 
     session = nextSession;
     profileLoaded = false;
+
+    // E15 - A NEW SIGN-IN MOVES THE TOKEN OF THE OPEN FORMS OF UI-6, also the
+    // sign-in of the SAME user from another tab.  The token moves with the
+    // paint that follows: the form of the screen that is painted again carries
+    // the number of the new open, and a form that survives that paint carries
+    // a number that is not the number of now and may write NOTHING.  A token
+    // that was only REFRESHED is not a sign-in and moves nothing.
+    if (event === 'SIGNED_IN') ui6TokenMustMove = true;
 
     if (event === 'PASSWORD_RECOVERY') {
       // The link of the reset was exchanged for a session: the new password
@@ -5721,6 +6573,10 @@ onRouteChange(() => {
   // the page that was left is not the draft of the form of the page that
   // comes.
   clearUi5Forms();
+
+  // THE FORMS OF UI-6 BELONG TO THE PAGE - the documents, the file that was
+  // chosen and the link of an open die with the page that is left.
+  clearUi6Forms();
 
   actionMessage = null;
 

@@ -315,7 +315,10 @@ test.describe('the detail of a transporter', () => {
 
     await openTransporter(page, TRANSPORTER_UI5_ONE);
 
-    await expect(page.getByText('E2E UI5 Schedule')).toBeVisible();
+    // THE EXACT WORDS - the section of the requests of UI-7 shows the
+    // payment schedule of the transporter as the opaque text that it is, so
+    // the schedule is asked for by the words of the schedule alone.
+    await expect(page.getByText('E2E UI5 Schedule', { exact: true })).toBeVisible();
     await expect(page.getByText('approved')).toBeVisible();
 
     // THE METADATA IS NOT AN INPUT - there is no field for it at all.
@@ -618,7 +621,14 @@ test.describe('the edit of a transporter', () => {
 
     await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
 
-    expect(requestsOf(state, 'approval_requests')).toEqual([]);
+    // THE EDIT OF A TRANSPORTER ASKS FOR NO APPROVAL REQUEST - it creates
+    // none and it decides none.  The READ of the requests belongs to the
+    // section of UI-7 and it is a read.
+    const writes = requestsOf(state, 'approval_requests').filter(
+      (request) => request.method !== 'GET',
+    );
+
+    expect(writes).toEqual([]);
   });
 
   test('writes NOTHING when the reader cancels', async ({ context, page }) => {

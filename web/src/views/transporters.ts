@@ -163,6 +163,15 @@ export function driverValuesOf(form: HTMLFormElement): DriverValues {
 /** What a form of UI-5 needs. */
 export interface Ui5FormContext {
   message: Ui5Message | null;
+  /**
+   * Whether the form is the form of the open of NOW.
+   *
+   * THE TYPING IN A FORM THAT IS OVER
+   *   A form that is still on the screen while the paint that takes its place
+   *   is on its way belongs to a paint that is over: what is typed in it
+   *   belongs to NO form and it may never fill the form that comes.
+   */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   onCancel: () => void;
   onSave: (button: HTMLButtonElement) => void;
 }
@@ -208,6 +217,10 @@ function buildForm(
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) return;
 
+    // THE TYPING IN A FORM THAT IS OVER - it belongs to NO form: the draft and
+    // the touched set of the form that comes are not touched by it.
+    if (!context.isTheFormOfTheOpen(form)) return;
+
     touched.add(target.name);
     read(form);
   });
@@ -228,6 +241,8 @@ export interface TransporterListContext {
   creating: boolean;
   draft: TransporterValues | null;
   touched: Set<string>;
+  /** Whether the form is the form of the open of NOW. */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   onCreate: () => void;
   onCancelCreate: () => void;
   onTyped: (values: TransporterValues, touched: Set<string>) => void;
@@ -325,6 +340,7 @@ export function renderTransporterList(context: TransporterListContext): HTMLElem
         context.touched,
         {
           message: context.message,
+          isTheFormOfTheOpen: context.isTheFormOfTheOpen,
           onCancel: context.onCancelCreate,
           onSave: (button) => {
             const form = button.closest('form');
@@ -369,6 +385,8 @@ export interface TransporterDetailContext {
   driverForm: OpenChildForm | null;
   driverDraft: DriverValues | null;
   driverTouched: Set<string>;
+  /** Whether the form is the form of the open of NOW. */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   onEdit: () => void;
   onCancelEdit: () => void;
   onEditTyped: (values: TransporterValues, touched: Set<string>) => void;
@@ -483,6 +501,7 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
         context.editTouched,
         {
           message: context.message,
+          isTheFormOfTheOpen: context.isTheFormOfTheOpen,
           onCancel: context.onCancelEdit,
           onSave: (button) => {
             const form = button.closest('form');
@@ -572,6 +591,7 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
           context.truckTouched,
           {
             message: context.message,
+            isTheFormOfTheOpen: context.isTheFormOfTheOpen,
             onCancel: context.onCancelTruck,
             onSave: (button) => {
               const form = button.closest('form');
@@ -655,6 +675,7 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
           context.driverTouched,
           {
             message: context.message,
+            isTheFormOfTheOpen: context.isTheFormOfTheOpen,
             onCancel: context.onCancelDriver,
             onSave: (button) => {
               const form = button.closest('form');

@@ -137,6 +137,15 @@ export interface ContactFormContext {
   message: Ui4bMessage | null;
   values: ContactValues;
   touched: Set<string>;
+  /**
+   * Whether the form is the form of the open of NOW.
+   *
+   * THE TYPING IN A FORM THAT IS OVER
+   *   A form that is still on the screen while the paint that takes its place
+   *   is on its way belongs to a paint that is over: what is typed in it
+   *   belongs to NO form and it may never fill the form that comes.
+   */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   onTyped: (values: ContactValues, touched: Set<string>) => void;
   onCancel: () => void;
   onSave: (values: ContactValues, button: HTMLButtonElement) => void;
@@ -182,6 +191,10 @@ function contactForm(scope: string, context: ContactFormContext): HTMLElement {
 
     if (!(target instanceof HTMLInputElement)) return;
 
+    // THE TYPING IN A FORM THAT IS OVER - it belongs to NO form: the draft and
+    // the touched set of the form that comes are not touched by it.
+    if (!context.isTheFormOfTheOpen(form)) return;
+
     context.touched.add(target.name);
 
     context.onTyped(contactValuesOf(form), context.touched);
@@ -201,6 +214,15 @@ export interface PodFormContext {
   message: Ui4bMessage | null;
   values: PodItemValues;
   touched: Set<string>;
+  /**
+   * Whether the form is the form of the open of NOW.
+   *
+   * THE TYPING IN A FORM THAT IS OVER
+   *   A form that is still on the screen while the paint that takes its place
+   *   is on its way belongs to a paint that is over: what is typed in it
+   *   belongs to NO form and it may never fill the form that comes.
+   */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   onTyped: (values: PodItemValues, touched: Set<string>) => void;
   onCancel: () => void;
   onSave: (values: PodItemValues, button: HTMLButtonElement) => void;
@@ -243,6 +265,10 @@ function podForm(scope: string, context: PodFormContext): HTMLElement {
     const target = event.target;
 
     if (!(target instanceof HTMLInputElement)) return;
+
+    // THE TYPING IN A FORM THAT IS OVER - it belongs to NO form: the draft and
+    // the touched set of the form that comes are not touched by it.
+    if (!context.isTheFormOfTheOpen(form)) return;
 
     context.touched.add(target.name);
 
@@ -296,6 +322,8 @@ export interface CustomerDetailContext {
   podDraft: PodItemValues | null;
   /** The fields of the form of the item that the reader typed in. */
   podTouched: Set<string>;
+  /** Whether the form is the form of the open of NOW. */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   /** The reader opens the form of the edit of the customer. */
   onEditCustomer: () => void;
   /** The reader throws the form of the edit of the customer away. */
@@ -543,6 +571,7 @@ export function renderCustomerDetail(context: CustomerDetailContext): HTMLElemen
           message: context.message,
           values: context.customerDraft ?? customerDefaults,
           touched: context.customerTouched,
+          isTheFormOfTheOpen: context.isTheFormOfTheOpen,
           onTyped: context.onCustomerTyped,
           onCancel: context.onCancelCustomer,
           onSave: context.onSaveCustomer,
@@ -556,6 +585,7 @@ export function renderCustomerDetail(context: CustomerDetailContext): HTMLElemen
           message: context.message,
           values: context.contactDraft ?? contactDefaults,
           touched: context.contactTouched,
+          isTheFormOfTheOpen: context.isTheFormOfTheOpen,
           onTyped: context.onContactTyped,
           onCancel: context.onCancelContact,
           onSave: context.onSaveContact,
@@ -569,6 +599,7 @@ export function renderCustomerDetail(context: CustomerDetailContext): HTMLElemen
           message: context.message,
           values: context.podDraft ?? podDefaults,
           touched: context.podTouched,
+          isTheFormOfTheOpen: context.isTheFormOfTheOpen,
           onTyped: context.onPodTyped,
           onCancel: context.onCancelPodItem,
           onSave: context.onSavePodItem,

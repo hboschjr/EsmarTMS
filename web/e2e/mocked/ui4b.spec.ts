@@ -3157,3 +3157,674 @@ test.describe('U4b-D1 .. U4b-D6: the role of the SAME reader goes down while a f
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR #18 (UI-6) - THE SHOULD-FIXES OF DENNIS FOR THE FORMS OF UI-4b.
+//
+// 1) THE TYPING IN A FORM THAT IS OVER FILLS THE FORM THAT IS NEXT
+//    The open token of UI-4b guards the SAVE of a form - and nothing else.
+//    The input listener of a form of a contact (views/customer-detail.ts, line
+//    180) and of a form of an item of the checklist (line 242) call
+//    handleContactTyped and handlePodTyped (main.ts), and those write the
+//    GLOBAL draft and the GLOBAL touched set without looking at the token of
+//    the form they were called from.  When an opener (the Edit of another row)
+//    moves the token on and its paint is HELD, the form that is over is still
+//    on the screen: what is typed in it belongs to NO form, and the form that
+//    is next must show the row of its own row - and send nothing at all.
+//
+// 2) THE CONTROLS OF A FORM OF UI-4b DO NOT WAIT FOR THE WRITE
+//    The four saves of UI-4b (main.ts, lines 3443, 3577, 3729 and 3891)
+//    disable the button of the form and NOTHING else, and they return in
+//    SILENCE when the form is not the form of the token of now.  The saving
+//    of UI-5 holds every control of the form that was submitted (main.ts,
+//    line 4155) and tells the reader that nothing was saved (line 4122).
+//
+// EVERY RED TEST OF THIS BLOCK FAILS ON AN ASSERTION ABOUT THE DEFECT - and
+// never on a locator and never on a timeout.
+// ---------------------------------------------------------------------------
+
+/** The stale full name of a contact - it belongs to NO row. */
+const STALE_CONTACT_NAME = 'E2E UI6 SI3 STALE CONTACT';
+
+/** The stale document type of an item of the checklist - it belongs to NO row. */
+const STALE_DOCUMENT_TYPE = 'E2E UI6 SI4 STALE DOCUMENT';
+
+test.describe('PR #18: the typing in a form that is over fills the form that is next', () => {
+  test('SI-3: the EDIT form of a contact shows the name of the row and sends NOTHING after a typing in the CREATE form that is over', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    // THE FORM OF THE CREATE OF A CONTACT IS ON THE SCREEN.
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const createForm = page.locator(FORM.contactCreate);
+
+    await expect(createForm).toBeVisible();
+
+    // THE READ OF THE CUSTOMERS IS HELD - the paint of the Edit may not land
+    // before the typing of the form that is still on the screen.
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      // THE SECOND OPEN OF THE SAME PAGE - handleContactEdit moves the token
+      // on and the paint of it is held: the DOM still shows the CREATE form.
+      const row = page.locator(`tr[data-id="${CONTACT_UI4B_ONE.id}"]`);
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBefore);
+
+      // THE FORM THAT IS STILL ON THE SCREEN IS THE FORM OF THE OPEN THAT IS
+      // OVER - the token moved on when the Edit was opened.
+      await expect(createForm).toBeVisible();
+
+      // THE TYPING IN THE FORM THAT IS OVER - it belongs to NO form at all.
+      await createForm.locator('input[name="full_name"]').fill(STALE_CONTACT_NAME);
+    } finally {
+      release();
+    }
+
+    // THE PAINT OF THE EDIT CAME - the form of the edit of the contact is on
+    // the screen now.
+    const editForm = page.locator(contactEditForm(CONTACT_UI4B_ONE.id));
+
+    await expect(editForm).toBeVisible();
+
+    // THE FORM SHOWS THE ROW OF THE CONTACT.  RED today: the form shows the
+    // typing of the form that is over.
+    await expect
+      .soft(
+        editForm.locator('input[name="full_name"]'),
+        'the form of the edit shows the typing of the form that is over',
+      )
+      .toHaveValue(CONTACT_UI4B_ONE.full_name ?? '');
+
+    // THE BARRIER OF THE WRITE - a write that must never come.
+    const wrote = aWriteCameTo(page, 'customer_contacts');
+
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await wrote;
+
+    const patches = patchCallsOf(state, 'customer_contacts');
+
+    // NO PATCH OF THE CONTACT - the touched set of the form was not touched by
+    // the typing of the form that is over.
+    expect.soft(patches, 'the Save of the NEW form sent a PATCH of the contact').toHaveLength(0);
+    expect.soft(
+      patches.map((patch) => patch.body),
+      'the Save of the NEW form sent the stale value',
+    ).not.toContainEqual({ full_name: STALE_CONTACT_NAME });
+
+    // THE ROW OF THE CONTACT IS THE ROW THAT IT WAS.
+    expect.soft(
+      state.contacts.find((contact) => contact.id === CONTACT_UI4B_ONE.id)?.full_name,
+      'the row of the contact carries the stale value',
+    ).toBe(CONTACT_UI4B_ONE.full_name);
+  });
+
+  test('SI-4: the EDIT form of an item of the checklist shows the type of the row and sends NOTHING after a typing in the CREATE form that is over', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    // THE FORM OF THE CREATE OF AN ITEM OF THE CHECKLIST IS ON THE SCREEN.
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const createForm = page.locator(FORM.podCreate);
+
+    await expect(createForm).toBeVisible();
+
+    // THE READ OF THE CUSTOMERS IS HELD - the paint of the Edit may not land
+    // before the typing of the form that is still on the screen.
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      const row = page.locator(`tr[data-id="${POD_ITEM_UI4B_ONE.id}"]`);
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBefore);
+
+      await expect(createForm).toBeVisible();
+
+      await createForm.locator('input[name="document_type"]').fill(STALE_DOCUMENT_TYPE);
+    } finally {
+      release();
+    }
+
+    const editForm = page.locator(podEditForm(POD_ITEM_UI4B_ONE.id));
+
+    await expect(editForm).toBeVisible();
+
+    // THE FORM SHOWS THE ROW OF THE ITEM.  RED today: the form shows the
+    // typing of the form that is over.
+    await expect
+      .soft(
+        editForm.locator('input[name="document_type"]'),
+        'the form of the edit shows the typing of the form that is over',
+      )
+      .toHaveValue(POD_ITEM_UI4B_ONE.document_type ?? '');
+
+    const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await wrote;
+
+    const patches = patchCallsOf(state, 'pod_checklist_items');
+
+    expect.soft(patches, 'the Save of the NEW form sent a PATCH of the item').toHaveLength(0);
+    expect.soft(
+      patches.map((patch) => patch.body),
+      'the Save of the NEW form sent the stale value',
+    ).not.toContainEqual({ document_type: STALE_DOCUMENT_TYPE });
+
+    expect.soft(
+      state.podItems.find((item) => item.id === POD_ITEM_UI4B_ONE.id)?.document_type,
+      'the row of the item carries the stale value',
+    ).toBe(POD_ITEM_UI4B_ONE.document_type);
+  });
+
+  test('SI-3c: the EDIT form of a contact shows the name of the row when NO read is held', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    // NO READ IS HELD - the paint of the Edit lands at once and the form of
+    // the edit shows the row of the contact.  This is the CONTROL of SI-3: it
+    // is GREEN today and it has to stay green.
+    const row = page.locator(`tr[data-id="${CONTACT_UI4B_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const editForm = page.locator(contactEditForm(CONTACT_UI4B_ONE.id));
+
+    await expect(editForm).toBeVisible();
+
+    await expect(editForm.locator('input[name="full_name"]')).toHaveValue(
+      CONTACT_UI4B_ONE.full_name ?? '',
+    );
+
+    // AND THE SAVE OF A FORM THAT CHANGED NOTHING SENDS NOTHING.
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await page.waitForTimeout(500);
+
+    expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+    expect(state.contacts.find((contact) => contact.id === CONTACT_UI4B_ONE.id)?.full_name).toBe(
+      CONTACT_UI4B_ONE.full_name,
+    );
+  });
+});
+
+test.describe('PR #18: the form of UI-4b that is over says that NOTHING was saved', () => {
+  test('4b-F8a: the stale EDIT form of a customer says that NOTHING was saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="name"]').fill('E2E UI6 Customer Of The Silent Save');
+
+    // THE READ OF THE CUSTOMERS IS HELD - the paint of the Add contact may
+    // not land before the save of the form that is still on the screen.
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      // THE SECOND OPEN - the token of the open forms moves on and the paint
+      // of it is held: the form of the screen is a form that is over.
+      await page.getByRole('button', { name: /^add contact$/i }).click();
+
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'customers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the customer sent a write').toBe(false);
+      expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+      expect(insertCallsOf(state, 'customers')).toHaveLength(0);
+
+      // THE ROW OF THE FAKE IS THE ROW THAT IT WAS.
+      expect(
+        state.customers.find((customer) => customer.id === CUSTOMER_UI4B_ONE.id)?.name,
+      ).toBe(CUSTOMER_UI4B_ONE.name);
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.  RED today: the save
+      // of the stale form is a no-op and the form says nothing at all.
+      //
+      // THE PAINT - the fix of the defect paints the form with the message,
+      // and the paint of a stale save that says nothing paints nothing at
+      // all: the words are read AFTER the paint had its chance.
+      await page.waitForTimeout(500);
+
+      const words = await form.locator('[role="alert"]').allTextContents();
+
+      expect(
+        words.join(' | '),
+        'the save of the stale form said NOTHING to the reader',
+      ).toContain(NO_CHANGE);
+    } finally {
+      release();
+    }
+  });
+
+  test('4b-F8b: the stale CREATE form of a contact says that NOTHING was saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="full_name"]').fill('E2E UI6 Contact Of The Silent Save');
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      const row = page.locator(`tr[data-id="${CONTACT_UI4B_ONE.id}"]`);
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the contact sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.  RED today.
+      //
+      // THE PAINT - the fix of the defect paints the form with the message,
+      // and the paint of a stale save that says nothing paints nothing at
+      // all: the words are read AFTER the paint had its chance.
+      await page.waitForTimeout(500);
+
+      const words = await form.locator('[role="alert"]').allTextContents();
+
+      expect(
+        words.join(' | '),
+        'the save of the stale form said NOTHING to the reader',
+      ).toContain(NO_CHANGE);
+    } finally {
+      release();
+    }
+  });
+
+  test('4b-F8c: the stale CREATE form of an item of the checklist says that NOTHING was saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="document_type"]').fill('E2E UI6 POD Of The Silent Save');
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      const row = page.locator(`tr[data-id="${POD_ITEM_UI4B_ONE.id}"]`);
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the item sent a write').toBe(false);
+      expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.  RED today.
+      //
+      // THE PAINT - the fix of the defect paints the form with the message,
+      // and the paint of a stale save that says nothing paints nothing at
+      // all: the words are read AFTER the paint had its chance.
+      await page.waitForTimeout(500);
+
+      const words = await form.locator('[role="alert"]').allTextContents();
+
+      expect(
+        words.join(' | '),
+        'the save of the stale form said NOTHING to the reader',
+      ).toContain(NO_CHANGE);
+    } finally {
+      release();
+    }
+  });
+});
+
+test.describe('PR #18: the controls of a form of UI-4b wait for the write', () => {
+  test('4b-F10a: the EDIT of a customer - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+    const input = form.locator('input[name="name"]');
+
+    await expect(form).toBeVisible();
+
+    await input.fill('E2E UI6 Customer Typed In Flight');
+
+    // THE WRITE IS HELD - the answer of the server is not there yet.
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE BARRIER OF THE WRITE - the request is in the log of the fake.
+      await expect.poll(() => patchCallsOf(state, 'customers').length).toBe(1);
+
+      // THE INPUTS OF THE FORM THAT WAS SUBMITTED ARE DISABLED - RED today:
+      // the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => state.requests.length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
+    }
+
+    expect(patchCallsOf(state, 'customers')).toHaveLength(1);
+  });
+
+  test('4b-F10b: the CREATE of a contact - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+    const input = form.locator('input[name="full_name"]');
+
+    await expect(form).toBeVisible();
+
+    await input.fill('E2E UI6 Contact Typed In Flight');
+
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await expect.poll(() => insertCallsOf(state, 'customer_contacts').length).toBe(1);
+
+      // RED today: the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => state.requests.length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
+    }
+
+    expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(1);
+  });
+
+  test('4b-F10c: the EDIT of a contact - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const row = page.locator(`tr[data-id="${CONTACT_UI4B_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(contactEditForm(CONTACT_UI4B_ONE.id));
+    const input = form.locator('input[name="full_name"]');
+
+    await expect(form).toBeVisible();
+
+    await input.fill('E2E UI6 Contact Typed In Flight');
+
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await expect.poll(() => patchCallsOf(state, 'customer_contacts').length).toBe(1);
+
+      // RED today: the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => state.requests.length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
+    }
+
+    expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(1);
+  });
+
+  test('4b-F10d: the CREATE of an item of the checklist - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+    const input = form.locator('input[name="document_type"]');
+
+    await expect(form).toBeVisible();
+
+    await input.fill('E2E UI6 POD Typed In Flight');
+
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await expect.poll(() => insertCallsOf(state, 'pod_checklist_items').length).toBe(1);
+
+      // RED today: the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => state.requests.length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
+    }
+
+    expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(1);
+  });
+
+  test('4b-F10e: the EDIT of an item of the checklist - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const row = page.locator(`tr[data-id="${POD_ITEM_UI4B_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(podEditForm(POD_ITEM_UI4B_ONE.id));
+    const input = form.locator('input[name="document_type"]');
+
+    await expect(form).toBeVisible();
+
+    await input.fill('E2E UI6 POD Typed In Flight');
+
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await expect.poll(() => patchCallsOf(state, 'pod_checklist_items').length).toBe(1);
+
+      // RED today: the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => state.requests.length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
+    }
+
+    expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(1);
+  });
+});

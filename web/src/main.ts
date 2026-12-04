@@ -3353,6 +3353,22 @@ function isTheFormOfTheOpenToken(button: HTMLButtonElement): boolean {
 
   if (form === null) return false;
 
+  return isTheFormOfTheUi4bOpen(form);
+}
+
+/**
+ * Whether the form is the form of the token of NOW.
+ *
+ * THE TYPING OF A FORM THAT IS OVER
+ *   The token guards the SAVE of a form - and the typing of it as well: a
+ *   form that is still on the screen while the paint that takes its place is
+ *   on its way carries the token of a paint that is over, and what is typed in
+ *   it belongs to NO form.
+ *
+ * @param form the form
+ * @returns true when the form belongs to the open of now
+ */
+function isTheFormOfTheUi4bOpen(form: HTMLFormElement): boolean {
   return form.getAttribute('data-open-token') === String(ui4bOpenToken);
 }
 
@@ -3476,15 +3492,28 @@ async function handleCustomerCreateSave(
 
   // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
   // marked as writing: a stale submit leaves the button as it was.
-  if (!isTheFormOfTheOpenToken(button)) return;
+  //
+  // AND THE READER IS TOLD - the form that is still on the screen is the form
+  // that writes nothing: a save that returns without a word reads as a save
+  // that worked.
+  if (!isTheFormOfTheOpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   if (!creatingCustomer) return;
 
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteCustomers(profile?.role ?? null)) return;
 
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
-  button.disabled = true;
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -3546,7 +3575,7 @@ async function handleCustomerCreateSave(
     await openTheCustomer(id);
   } finally {
     writing = false;
-    button.disabled = false;
+    releaseTheForm();
   }
 }
 
@@ -3610,15 +3639,28 @@ async function handleCustomerEditSave(
 
   // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
   // marked as writing: a stale submit leaves the button as it was.
-  if (!isTheFormOfTheOpenToken(button)) return;
+  //
+  // AND THE READER IS TOLD - the form that is still on the screen is the form
+  // that writes nothing: a save that returns without a word reads as a save
+  // that worked.
+  if (!isTheFormOfTheOpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   if (!editingCustomer) return;
 
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteCustomers(profile?.role ?? null)) return;
 
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
-  button.disabled = true;
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -3679,7 +3721,7 @@ async function handleCustomerEditSave(
     await render();
   } finally {
     writing = false;
-    button.disabled = false;
+    releaseTheForm();
   }
 }
 
@@ -3760,19 +3802,32 @@ async function handleContactSave(
 ): Promise<void> {
   if (writing) return;
 
-  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
-  // marked as writing: a stale submit leaves the button as it was.
   const open = contactForm;
 
-  if (!isTheFormOfTheOpenToken(button)) return;
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  //
+  // AND THE READER IS TOLD - the form that is still on the screen is the form
+  // that writes nothing: a save that returns without a word reads as a save
+  // that worked.
+  if (!isTheFormOfTheOpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   if (open === null) return;
 
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteCustomers(profile?.role ?? null)) return;
 
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
-  button.disabled = true;
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -3841,7 +3896,7 @@ async function handleContactSave(
     await render();
   } finally {
     writing = false;
-    button.disabled = false;
+    releaseTheForm();
   }
 }
 
@@ -3922,19 +3977,32 @@ async function handlePodSave(
 ): Promise<void> {
   if (writing) return;
 
-  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
-  // marked as writing: a stale submit leaves the button as it was.
   const open = podForm;
 
-  if (!isTheFormOfTheOpenToken(button)) return;
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  //
+  // AND THE READER IS TOLD - the form that is still on the screen is the form
+  // that writes nothing: a save that returns without a word reads as a save
+  // that worked.
+  if (!isTheFormOfTheOpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   if (open === null) return;
 
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteCustomers(profile?.role ?? null)) return;
 
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
-  button.disabled = true;
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -3999,7 +4067,7 @@ async function handlePodSave(
     await render();
   } finally {
     writing = false;
-    button.disabled = false;
+    releaseTheForm();
   }
 }
 
@@ -4126,6 +4194,22 @@ function isTheFormOfTheUi5OpenToken(button: HTMLButtonElement): boolean {
 
   if (form === null) return false;
 
+  return isTheFormOfTheUi5Open(form);
+}
+
+/**
+ * Whether the form is the form of the token of NOW.
+ *
+ * THE TYPING OF A FORM THAT IS OVER
+ *   The token guards the SAVE of a form - and the typing of it as well: a
+ *   form that is still on the screen while the paint that takes its place is
+ *   on its way carries the token of a paint that is over, and what is typed in
+ *   it belongs to NO form.
+ *
+ * @param form the form
+ * @returns true when the form belongs to the open of now
+ */
+function isTheFormOfTheUi5Open(form: HTMLFormElement): boolean {
   return form.getAttribute('data-open-token') === String(ui5OpenToken);
 }
 
@@ -4413,6 +4497,23 @@ function carriesTheTokenOfNow(form: HTMLFormElement | null): boolean {
 }
 
 /**
+ * Whether the form is the form of the open of NOW - the token of the form of a
+ * document and the token of the open of now.
+ *
+ * THE TYPING OF A FORM THAT IS OVER
+ *   The token guards the SAVE of a form - and the typing of it as well: a
+ *   form that is still on the screen while the paint that takes its place is
+ *   on its way carries the token of a paint that is over, and what is typed in
+ *   it belongs to NO form.
+ *
+ * @param form the form
+ * @returns true when the form belongs to the open of now
+ */
+function isTheFormOfTheUi6Open(form: HTMLFormElement): boolean {
+  return carriesTheTokenOfNow(form);
+}
+
+/**
  * The words of a save that the role of the reader may not do (E17).
  *
  * A refusal for the role is never silent: the reader is told in the section of
@@ -4600,12 +4701,19 @@ function theAnswerIsTheRowOfTheRequest(row: Row | null, body: ComplianceInsert):
  * @param scope the scope of the form
  * @param values the values of the form
  * @param file  the file of the form
+ * @param button the button that saves the form
  */
 async function saveComplianceRow(
   scope: string,
   values: ComplianceValues,
   file: File | null,
+  button: HTMLButtonElement,
 ): Promise<void> {
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
   complianceFormMessage = null;
   complianceSectionMessage = null;
@@ -4680,6 +4788,7 @@ async function saveComplianceRow(
     await render();
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -4689,12 +4798,19 @@ async function saveComplianceRow(
  * @param scope      the scope of the form
  * @param documentId the document of the form
  * @param values     the values of the form
+ * @param button     the button that saves the form
  */
 async function saveComplianceMetadata(
   scope: string,
   documentId: string,
   values: ComplianceValues,
+  button: HTMLButtonElement,
 ): Promise<void> {
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
   complianceFormMessage = null;
   complianceSectionMessage = null;
@@ -4766,6 +4882,7 @@ async function saveComplianceMetadata(
     await render();
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -4775,12 +4892,19 @@ async function saveComplianceMetadata(
  * @param scope      the scope of the form
  * @param documentId the document of the form
  * @param file       the file of the form
+ * @param button     the button that saves the form
  */
 async function saveComplianceRetry(
   scope: string,
   documentId: string,
   file: File | null,
+  button: HTMLButtonElement,
 ): Promise<void> {
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
+
   writing = true;
   complianceFormMessage = null;
   complianceSectionMessage = null;
@@ -4893,6 +5017,7 @@ async function saveComplianceRetry(
     await render();
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -4903,11 +5028,11 @@ async function saveComplianceRetry(
  * flag of the write.
  *
  * @param form   the form that was sent
- * @param _button the button that sent it
+ * @param button the button that sent it
  */
 async function handleComplianceSave(
   form: HTMLFormElement,
-  _button: HTMLButtonElement,
+  button: HTMLButtonElement,
 ): Promise<void> {
   // E17 - THE ROLE OF THE READER COMES FIRST.  A role that may not write the
   // compliance documents sends nothing at all - whatever the token of the form
@@ -4922,7 +5047,18 @@ async function handleComplianceSave(
     return;
   }
 
-  if (!carriesTheTokenOfNow(form)) return;
+  // E12 - the token of the form comes FIRST: before any request and before the
+  // flag of the write.
+  //
+  // AND THE READER IS TOLD - the form that is still on the screen is the form
+  // that writes nothing: a save that returns without a word reads as a save
+  // that worked.
+  if (!carriesTheTokenOfNow(form)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   if (writing) return;
 
   const scope = form.getAttribute('data-form') ?? '';
@@ -4930,25 +5066,25 @@ async function handleComplianceSave(
   const file = complianceFile ?? complianceFileOf(form);
 
   if (scope === COMPLIANCE_CREATE_SCOPE) {
-    await saveComplianceRow(scope, values, file);
+    await saveComplianceRow(scope, values, file, button);
 
     return;
   }
 
   if (scope.startsWith(COMPLIANCE_EDIT_PREFIX)) {
-    await saveComplianceMetadata(scope, scope.slice(COMPLIANCE_EDIT_PREFIX.length), values);
+    await saveComplianceMetadata(scope, scope.slice(COMPLIANCE_EDIT_PREFIX.length), values, button);
 
     return;
   }
 
   if (scope.startsWith(COMPLIANCE_REPLACE_PREFIX)) {
-    await saveComplianceRow(scope, values, file);
+    await saveComplianceRow(scope, values, file, button);
 
     return;
   }
 
   if (scope.startsWith(COMPLIANCE_RETRY_PREFIX)) {
-    await saveComplianceRetry(scope, scope.slice(COMPLIANCE_RETRY_PREFIX.length), file);
+    await saveComplianceRetry(scope, scope.slice(COMPLIANCE_RETRY_PREFIX.length), file, button);
   }
 }
 
@@ -5094,6 +5230,7 @@ function paintTheSectionOfTheDocuments(
     onCancel: handleComplianceCancel,
     onTyped: handleComplianceTyped,
     onFile: handleComplianceFile,
+    isTheFormOfTheOpen: isTheFormOfTheUi6Open,
     onSave: (form, button) => {
       void handleComplianceSave(form, button);
     },
@@ -5734,6 +5871,10 @@ function handleTransporterCreateOpen(): void {
 function handleTransporterCreateCancel(): void {
   if (writing) return;
 
+  // THE TOKEN MOVES ON - the form that is still on the screen belongs to a
+  // paint that is over: its save writes NOTHING.
+  ui5OpenToken += 1;
+
   creatingTransporter = false;
   transporterCreateValues = null;
   transporterCreateTouched = new Set<string>();
@@ -5778,6 +5919,14 @@ async function handleTransporterCreateSave(
     return;
   }
 
+  // THE FORM OF THE SCREEN - a form that was thrown away writes NOTHING, not
+  // even when the token of the paint that is on the screen is the token of now.
+  if (!creatingTransporter) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteTransporters(profile?.role ?? null)) return;
@@ -5788,7 +5937,6 @@ async function handleTransporterCreateSave(
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
-  ui5Message = null;
 
   const stamp = takeScreenStamp();
 
@@ -5813,6 +5961,12 @@ async function handleTransporterCreateSave(
     }
 
     submittedFormsOfUi5.add(TRANSPORTER_CREATE_SCOPE);
+
+    // THE MESSAGE OF THE FORM IS EMPTY - the refusal of the last write goes
+    // away with the write that goes out now.  IT IS NOT EMPTYED BEFORE THE
+    // BRANCH ABOVE: a second save of a form whose write was refused keeps the
+    // words of the server.
+    ui5Message = null;
 
     const result = await insertTransporter(transporterInsert(values));
 
@@ -5886,6 +6040,10 @@ function handleTransporterEditOpen(): void {
 function handleTransporterEditCancel(): void {
   if (writing) return;
 
+  // THE TOKEN MOVES ON - the form that is still on the screen belongs to a
+  // paint that is over: its save writes NOTHING.
+  ui5OpenToken += 1;
+
   editingTransporter = false;
   transporterEditValues = null;
   transporterEditTouched = new Set<string>();
@@ -5930,6 +6088,14 @@ async function handleTransporterEditSave(
     return;
   }
 
+  // THE FORM OF THE SCREEN - a form that was thrown away writes NOTHING, not
+  // even when the token of the paint that is on the screen is the token of now.
+  if (!editingTransporter) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteTransporters(profile?.role ?? null)) return;
@@ -5940,7 +6106,6 @@ async function handleTransporterEditSave(
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
-  ui5Message = null;
 
   const stamp = takeScreenStamp();
 
@@ -5975,6 +6140,12 @@ async function handleTransporterEditSave(
     }
 
     submittedFormsOfUi5.add(TRANSPORTER_EDIT_SCOPE);
+
+    // THE MESSAGE OF THE FORM IS EMPTY - the refusal of the last write goes
+    // away with the write that goes out now.  IT IS NOT EMPTYED BEFORE THE
+    // BRANCH ABOVE: a second save of a form whose write was refused keeps the
+    // words of the server.
+    ui5Message = null;
 
     const transporterId = transporterOfTheScreen?.id ?? '';
     const result = await updateTransporter(transporterId, body);
@@ -6052,6 +6223,10 @@ function handleTruckEdit(truckId: string): void {
 function handleTruckCancel(): void {
   if (writing) return;
 
+  // THE TOKEN MOVES ON - the form that is still on the screen belongs to a
+  // paint that is over: its save writes NOTHING and it never creates a truck.
+  ui5OpenToken += 1;
+
   truckForm = null;
   truckValues = null;
   truckTouched = new Set<string>();
@@ -6093,6 +6268,14 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     return;
   }
 
+  // THE FORM OF THE SCREEN - a form that was thrown away writes NOTHING: the
+  // edit of a truck that was cancelled may NEVER create a second truck.
+  if (truckForm === null) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteTransporters(profile?.role ?? null)) return;
@@ -6103,7 +6286,6 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
-  ui5Message = null;
 
   const stamp = takeScreenStamp();
 
@@ -6141,6 +6323,12 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     }
 
     submittedFormsOfUi5.add(scope);
+
+    // THE MESSAGE OF THE FORM IS EMPTY - the refusal of the last write goes
+    // away with the write that goes out now.  IT IS NOT EMPTYED BEFORE THE
+    // BRANCH ABOVE: a second save of a form whose write was refused keeps the
+    // words of the server.
+    ui5Message = null;
 
     const transporterId = transporterOfTheScreen?.id ?? '';
 
@@ -6233,6 +6421,10 @@ function handleDriverEdit(driverId: string): void {
 function handleDriverCancel(): void {
   if (writing) return;
 
+  // THE TOKEN MOVES ON - the form that is still on the screen belongs to a
+  // paint that is over: its save writes NOTHING and it never creates a driver.
+  ui5OpenToken += 1;
+
   driverForm = null;
   driverValues = null;
   driverTouched = new Set<string>();
@@ -6274,6 +6466,14 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     return;
   }
 
+  // THE FORM OF THE SCREEN - a form that was thrown away writes NOTHING: the
+  // edit of a driver that was cancelled may NEVER create a second driver.
+  if (driverForm === null) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
   // writes NOTHING, whatever the form of the screen is.
   if (!canWriteTransporters(profile?.role ?? null)) return;
@@ -6284,7 +6484,6 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
-  ui5Message = null;
 
   const stamp = takeScreenStamp();
 
@@ -6322,6 +6521,12 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     }
 
     submittedFormsOfUi5.add(scope);
+
+    // THE MESSAGE OF THE FORM IS EMPTY - the refusal of the last write goes
+    // away with the write that goes out now.  IT IS NOT EMPTYED BEFORE THE
+    // BRANCH ABOVE: a second save of a form whose write was refused keeps the
+    // words of the server.
+    ui5Message = null;
 
     const transporterId = transporterOfTheScreen?.id ?? '';
 
@@ -6385,6 +6590,11 @@ async function openTheTransporter(transporterId: string): Promise<void> {
 
   await paintTransporterDetail(transporterId, stamp);
 
+  // THE ANSWER THAT COMES LATE MOVES NOTHING - the reader walked away while
+  // the detail was on its way: the paint of the transporter is stale and paints
+  // nothing, and the address of the browser stays where the reader walked.
+  if (!isCurrent(stamp)) return;
+
   navigate(`/transporters/${transporterId}`);
 }
 
@@ -6419,6 +6629,7 @@ async function paintTransporterList(stamp: RenderStamp): Promise<void> {
         creating: creatingTransporter,
         draft: transporterCreateValues,
         touched: transporterCreateTouched,
+        isTheFormOfTheOpen: isTheFormOfTheUi5Open,
         onCreate: handleTransporterCreateOpen,
         onCancelCreate: handleTransporterCreateCancel,
         onTyped: handleTransporterCreateTyped,
@@ -6505,6 +6716,7 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
         driverForm,
         driverDraft: driverValues,
         driverTouched,
+        isTheFormOfTheOpen: isTheFormOfTheUi5Open,
         onEdit: handleTransporterEditOpen,
         onCancelEdit: handleTransporterEditCancel,
         onEditTyped: handleTransporterEditTyped,
@@ -6665,6 +6877,7 @@ async function paintCustomers(stamp: RenderStamp): Promise<void> {
       creating: creatingCustomer,
       draft: customerCreateValues,
       touched: customerCreateTouched,
+      isTheFormOfTheOpen: isTheFormOfTheUi4bOpen,
       onCreate: handleCustomerCreateOpen,
       onCancelCreate: handleCustomerCreateCancel,
       onTyped: handleCustomerCreateTyped,
@@ -6740,6 +6953,7 @@ async function paintCustomer(customerId: string, stamp: RenderStamp): Promise<vo
       podForm,
       podDraft: podValues,
       podTouched,
+      isTheFormOfTheOpen: isTheFormOfTheUi4bOpen,
       onEditCustomer: handleCustomerEditOpen,
       onCancelCustomer: handleCustomerEditCancel,
       onCustomerTyped: handleCustomerEditTyped,

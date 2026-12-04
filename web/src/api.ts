@@ -2109,7 +2109,10 @@ export async function fetchTrucksOfTransporter(
     .from('transporter_vehicles')
     .select(TRUCK_COLUMNS)
     .eq('transporter_id', transporterId)
-    .order('registration', { ascending: true });
+    .order('registration', { ascending: true })
+    // THE ORDER CARRIES A TIEBREAK - two trucks of the same registration are in
+    // the order of their id: the order of every other list of the interface.
+    .order('id', { ascending: true });
 
   if (error) throw error;
 
@@ -2131,7 +2134,10 @@ export async function fetchDriversOfTransporter(
     .from('transporter_drivers')
     .select(DRIVER_COLUMNS)
     .eq('transporter_id', transporterId)
-    .order('full_name', { ascending: true });
+    .order('full_name', { ascending: true })
+    // THE ORDER CARRIES A TIEBREAK - two drivers of the same name are in the
+    // order of their id: the order of every other list of the interface.
+    .order('id', { ascending: true });
 
   if (error) throw error;
 

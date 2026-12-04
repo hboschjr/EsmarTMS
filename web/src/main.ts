@@ -6368,9 +6368,12 @@ async function render(): Promise<void> {
     //   before the paint that follows - and the token of the open moves with
     //   them: a save needs no paint.
     //
-    //   A read that FAILED is NOT a role change: the interface was told nothing
-    //   about the role, and the screen of that failure carries no form at all.
-    if (!failed && theProfileIsAnotherOne(storedBefore, loaded)) clearUi6Forms();
+    //   E18 - A READ THAT FAILED THROWS THE FORMS AWAY AS WELL: the interface
+    //   was told nothing about the role, the screen of that failure carries no
+    //   form at all, and the reader who tries again may be under a role that
+    //   the interface never read.  A role that became another one is another
+    //   role - the failed read may not hide the change.
+    if (failed || theProfileIsAnotherOne(storedBefore, loaded)) clearUi6Forms();
 
     profile = loaded;
     profileFailed = failed;

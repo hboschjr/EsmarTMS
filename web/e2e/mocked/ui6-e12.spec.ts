@@ -25,6 +25,7 @@ import { waitForTheQuiet } from './support/paint';
 import {
   DOCUMENT_UI6_ONE,
   DOCUMENT_UI6_TWO,
+  NO_CHANGE,
   PDF_OF_UI6,
   PDF_OF_UI6_TWO,
   chooseTheFile,
@@ -1366,6 +1367,332 @@ test.describe('the token moves at the sign-in of the same user (E16)', () => {
       expect(state.storageObjects).toHaveLength(objectsBefore + 1);
     } finally {
       release();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR #18 (UI-6) - THE SHOULD-FIXES OF DENNIS FOR THE FORMS OF UI-6.
+//
+// 1) THE TYPING IN A FORM THAT IS OVER FILLS THE FORM THAT IS NEXT
+//    The open token of UI-6 guards the SAVE of a form - and nothing else.
+//    The input listener of the form of a document (views/compliance.ts, line
+//    371) and its change listener (line 381) call handleComplianceTyped
+//    (main.ts, line 4506), and that writes the GLOBAL draft and the GLOBAL
+//    touched set without looking at the token of the form it was called from.
+//    When an opener (the Edit metadata of a row) moves the token on and its
+//    paint is HELD, the form that is over is still on the screen: what is
+//    typed in it belongs to NO form, and the form that is next must show the
+//    row of its own row - and send nothing at all.
+//
+// 2) THE CONTROLS OF A FORM OF UI-6 DO NOT WAIT FOR THE WRITE
+//    handleComplianceSave (main.ts, line 4861) returns in SILENCE when the
+//    form is not the form of the token of now, and it holds NO control of the
+//    form while its write is in flight.  The saving of UI-5 holds every
+//    control of the form that was submitted (main.ts, line 4155) and tells
+//    the reader that nothing was saved (line 4122).
+//
+// THE READ THAT IS HELD - THE PAINT OF THE TRANSPORTER
+//   The section of the documents is painted into the holder of the screen of
+//   the transporter, and that screen is painted again when the open of a form
+//   moves the token on: the click of 'Edit metadata' calls render() (main.ts,
+//   line 4485), and the render reads the transporter FIRST.  The read of the
+//   transporters is therefore the read that keeps the form that is over on
+//   the screen while the token moves on.
+//
+// EVERY RED TEST OF THIS BLOCK FAILS ON AN ASSERTION ABOUT THE DEFECT - and
+// never on a locator and never on a timeout.
+// ---------------------------------------------------------------------------
+
+/** The stale document type - it belongs to NO row. */
+const STALE_DOCUMENT_TYPE = 'E2E UI6 SI5 STALE DOCUMENT TYPE';
+
+test.describe('PR #18: the typing in a form that is over fills the form that is next', () => {
+  test('SI-5: the EDIT form of the metadata of a document shows the type of the row and sends NOTHING after a typing in the ADD form that is over', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    // THE FORM OF THE ADD OF A DOCUMENT IS ON THE SCREEN.
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const addForm = theFormOfTheAdd(page);
+
+    await expect(addForm).toBeVisible();
+
+    // THE READ OF THE PAINT OF THE TRANSPORTER IS HELD - the paint of the
+    // Edit metadata may not land before the typing of the form that is still
+    // on the screen.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      // THE SECOND OPEN OF THE SAME PAGE - openComplianceForm moves the token
+      // on and the paint of it is held: the DOM still shows the ADD form.
+      const row = theRowOfTheDocument(page, DOCUMENT_UI6_ONE.document_type);
+
+      await row.getByRole('button', { name: /^edit metadata$/i }).click();
+
+      await theHeldPaintCame(state, 'transporters', readsBefore);
+
+      // THE FORM THAT IS STILL ON THE SCREEN IS THE FORM OF THE OPEN THAT IS
+      // OVER - the token moved on when the Edit metadata was opened.
+      await expect(addForm).toBeVisible();
+
+      // THE TYPING IN THE FORM THAT IS OVER - it belongs to NO form at all.
+      await addForm.locator('[name="document_type"]').fill(STALE_DOCUMENT_TYPE);
+    } finally {
+      release();
+    }
+
+    // THE PAINT OF THE EDIT CAME - the form of the edit of the metadata is on
+    // the screen now.
+    const editForm = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(editForm).toBeVisible();
+
+    // THE FORM SHOWS THE ROW OF THE DOCUMENT.  RED today: the form shows the
+    // typing of the form that is over.
+    await expect
+      .soft(
+        editForm.locator('[name="document_type"]'),
+        'the form of the edit shows the typing of the form that is over',
+      )
+      .toHaveValue(DOCUMENT_UI6_ONE.document_type ?? '');
+
+    // THE BARRIER OF THE NOTHING - a write that must never come.
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await nothingCame(page, state);
+
+    // NO PATCH OF THE DOCUMENT - the touched set of the form was not touched
+    // by the typing of the form that is over.
+    expect.soft(
+      theUpdatesOfTheDocuments(state),
+      'the Save of the NEW form sent a PATCH of the document',
+    ).toHaveLength(0);
+    expect.soft(
+      theInsertsOfTheDocuments(state),
+      'the Save of the NEW form sent an INSERT of a document',
+    ).toHaveLength(0);
+
+    // THE ROW OF THE DOCUMENT IS THE ROW THAT IT WAS.
+    expect.soft(
+      state.complianceDocuments.find((document) => document.id === DOCUMENT_UI6_ONE.id)
+        ?.document_type,
+      'the row of the document carries the stale value',
+    ).toBe(DOCUMENT_UI6_ONE.document_type);
+  });
+
+  test('SI-5c: the EDIT form of the metadata of a document shows the type of the row when NO read is held', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    // NO READ IS HELD - the paint of the Edit metadata lands at once and the
+    // form of the edit shows the row of the document.  This is the CONTROL of
+    // SI-5: it is GREEN today and it has to stay green.
+    const row = theRowOfTheDocument(page, DOCUMENT_UI6_ONE.document_type);
+
+    await row.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const editForm = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(editForm).toBeVisible();
+
+    await expect(editForm.locator('[name="document_type"]')).toHaveValue(
+      DOCUMENT_UI6_ONE.document_type ?? '',
+    );
+  });
+});
+
+test.describe('PR #18: the form of UI-6 that is over says that NOTHING was saved', () => {
+  test('UI6-F8: the stale ADD form of a document says that NOTHING was saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const addForm = theFormOfTheAdd(page);
+
+    await expect(addForm).toBeVisible();
+
+    await fillTheDocument(addForm, 'E2E UI6 UI6 Of The Silent Save', 'Transporter', '2027-06-01');
+    await chooseTheFile(addForm, PDF_OF_UI6);
+
+    // THE READ OF THE PAINT OF THE TRANSPORTER IS HELD - the paint of the
+    // Edit metadata may not land before the save of the form that is still
+    // on the screen.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      const row = theRowOfTheDocument(page, DOCUMENT_UI6_ONE.document_type);
+
+      await row.getByRole('button', { name: /^edit metadata$/i }).click();
+
+      await theHeldPaintCame(state, 'transporters', readsBefore);
+
+      // THE FORM THAT IS STILL ON THE SCREEN IS A FORM THAT IS OVER.
+      await expect(addForm).toBeVisible();
+
+      await addForm.getByRole('button', { name: /^save$/i }).click();
+
+      await nothingCame(page, state);
+
+      // NOTHING WAS WRITTEN - the form is over and it may never write.
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.  RED today: the save
+      // of the form that is over is a no-op and the form says nothing at all.
+      //
+      // THE PAINT - the fix of the defect paints the form with the message,
+      // and the paint of a stale save that says nothing paints nothing at
+      // all: the words are read AFTER the paint had its chance.
+      await page.waitForTimeout(500);
+
+      const words = await addForm.locator('[role="alert"]').allTextContents();
+
+      expect(
+        words.join(' | '),
+        'the save of the form that is over said NOTHING to the reader',
+      ).toContain(NO_CHANGE);
+    } finally {
+      release();
+    }
+  });
+});
+
+test.describe('PR #18: the controls of a form of UI-6 wait for the write', () => {
+  test('UI6-F10a: the ADD of a document - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+    const input = form.locator('[name="document_type"]');
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 Document Typed In Flight', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    // THE WRITE IS HELD - the answer of the server is not there yet.
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE BARRIER OF THE WRITE - the request is in the log of the fake.
+      await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+
+      // THE INPUTS OF THE FORM THAT WAS SUBMITTED ARE DISABLED - RED today:
+      // the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => callsOf(state).length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
+    }
+  });
+
+  test('UI6-F10b: the EDIT of the metadata of a document - the reader is not left without a word', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const row = theRowOfTheDocument(page, DOCUMENT_UI6_ONE.document_type);
+
+    await row.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+    const input = form.locator('[name="document_type"]');
+
+    await expect(form).toBeVisible();
+
+    await input.fill('E2E UI6 Document Typed In Flight');
+
+    // THE WRITE IS HELD - the answer of the server is not there yet.
+    const release = holdWrites(state);
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE BARRIER OF THE WRITE - the request is in the log of the fake.
+      await expect.poll(() => theUpdatesOfTheDocuments(state).length).toBe(1);
+
+      // THE INPUTS OF THE FORM THAT WAS SUBMITTED ARE DISABLED - RED today:
+      // the input is enabled and the typing is lost without a word.
+      await expect
+        .soft(
+          input,
+          'the input of the submitted form stayed ENABLED while its write was in flight',
+        )
+        .toBeDisabled();
+    } finally {
+      try {
+        await waitForTheQuiet(page, () => callsOf(state).length, async () => {
+          release();
+        });
+      } finally {
+        release();
+      }
     }
   });
 });

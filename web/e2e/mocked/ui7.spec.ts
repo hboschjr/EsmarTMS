@@ -61,10 +61,12 @@ import {
 //     the words of the server are shown UNCHANGED.
 //
 // THE TWO PERSONS
-//   The first user (operations) prepares the requests and the second user
-//   (management, and finance where the schedule is concerned) decides them -
-//   and only the decider finishes the work.  The requester may never decide
-//   and may never finish.
+//   The requests of the fixtures were RAISED by the SECOND user of the fake
+//   (the MANAGEMENT of the fake) and the READER of this file is the FIRST
+//   user: he decides them and only he finishes them.  The requester may
+//   never decide and may never finish.  The role of the reader is the role
+//   of the state - he decides a transporter approval as management and a
+//   schedule confirmation as finance.
 //
 // THE MONEY
 //   UI-7 shows and writes NO amount: the payment schedule is opaque text and

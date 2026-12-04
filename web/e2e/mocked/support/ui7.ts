@@ -238,7 +238,16 @@ export const REQUEST_ID = {
   secondApprovedTransporter: 'a7e00000-0000-4000-8000-000000000007',
 } as const;
 
-/** A request that waits for a decision - the requester is the SECOND user, so the signed-in first user (USER_ID) is another user and may decide it. */
+/**
+ * A request that waits for a decision - the requester is the SECOND user.
+ *
+ * WHY THE REQUESTER IS THE SECOND USER
+ *   The user that signs in is the FIRST user of the fake and the reader of the
+ *   tests.  The SECOND user is the MANAGEMENT of the fake and he raised these
+ *   requests: the reader is therefore ANOTHER user than the requester, and
+ *   only another user may decide a request (D4) and carry its final step
+ *   (D5 - the final actor is the user that approved the request).
+ */
 export const REQUEST_UI7_PENDING_TRANSPORTER: MockApprovalRequest = {
   id: REQUEST_ID.pendingTransporter,
   operation: OPERATIONS.transporter,
@@ -252,7 +261,10 @@ export const REQUEST_UI7_PENDING_TRANSPORTER: MockApprovalRequest = {
   consumed_at: null,
 };
 
-/** A schedule request that waits for a decision. */
+/**
+ * A schedule request that waits for a decision - the requester is the SECOND
+ * user and the reader is another user than the requester.
+ */
 export const REQUEST_UI7_PENDING_SCHEDULE: MockApprovalRequest = {
   id: REQUEST_ID.pendingSchedule,
   operation: OPERATIONS.schedule,
@@ -266,7 +278,16 @@ export const REQUEST_UI7_PENDING_SCHEDULE: MockApprovalRequest = {
   consumed_at: null,
 };
 
-/** A request of the SECOND user that the signed-in first user (USER_ID) has approved - it may carry the final step for USER_ID. */
+/**
+ * A request that the READER has approved - it may carry the final step of the
+ * reader and of nobody else.
+ *
+ * WHY decided_by IS THE FIRST USER
+ *   The final step belongs to the user that APPROVED the request (D5) and not
+ *   to anybody else that may decide one.  The reader of the tests is the
+ *   FIRST user, so the row carries his id and the requester is the SECOND
+ *   user: the two are not the same person and the row is eligible.
+ */
 export const REQUEST_UI7_APPROVED_TRANSPORTER: MockApprovalRequest = {
   id: REQUEST_ID.approvedTransporter,
   operation: OPERATIONS.transporter,
@@ -280,7 +301,10 @@ export const REQUEST_UI7_APPROVED_TRANSPORTER: MockApprovalRequest = {
   consumed_at: null,
 };
 
-/** A schedule request that the second user has approved. */
+/**
+ * A schedule request that the READER has approved - it may carry the final
+ * step of the reader and of nobody else.
+ */
 export const REQUEST_UI7_APPROVED_SCHEDULE: MockApprovalRequest = {
   id: REQUEST_ID.approvedSchedule,
   operation: OPERATIONS.schedule,
@@ -294,7 +318,13 @@ export const REQUEST_UI7_APPROVED_SCHEDULE: MockApprovalRequest = {
   consumed_at: null,
 };
 
-/** A request that already carried a final step - it is single use. */
+/**
+ * A request that already carried a final step - it is single use.
+ *
+ *   The reader raised it and the SECOND user decided it and finished it: it is
+ *   history, it may never carry a final step again and its stamps are the
+ *   ones of the second user.
+ */
 export const REQUEST_UI7_CONSUMED_TRANSPORTER: MockApprovalRequest = {
   id: REQUEST_ID.consumedTransporter,
   operation: OPERATIONS.transporter,
@@ -308,7 +338,11 @@ export const REQUEST_UI7_CONSUMED_TRANSPORTER: MockApprovalRequest = {
   consumed_at: '2026-02-01T11:05:00.000Z',
 };
 
-/** A request that was rejected - it may never carry a final step. */
+/**
+ * A request that was rejected - it may never carry a final step.
+ *
+ *   The reader raised it and the SECOND user rejected it: it is history.
+ */
 export const REQUEST_UI7_REJECTED_TRANSPORTER: MockApprovalRequest = {
   id: REQUEST_ID.rejectedTransporter,
   operation: OPERATIONS.transporter,
@@ -322,7 +356,10 @@ export const REQUEST_UI7_REJECTED_TRANSPORTER: MockApprovalRequest = {
   consumed_at: null,
 };
 
-/** A second approved request - the oldest one carries the final step. */
+/**
+ * A second approved request of the reader - the OLDEST one carries the final
+ * step and not this one.
+ */
 export const REQUEST_UI7_SECOND_APPROVED_TRANSPORTER: MockApprovalRequest = {
   id: REQUEST_ID.secondApprovedTransporter,
   operation: OPERATIONS.transporter,

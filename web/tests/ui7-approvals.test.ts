@@ -1114,6 +1114,25 @@ function codeOf(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 }
 
+/**
+ * A WRITE of innerHTML - the text of the database would become markup.
+ *
+ * A COMPARISON of innerHTML is NOT a write and may not be reported: main.ts
+ * reads the markup of the app to know whether the screen has to be painted
+ * again (`app.innerHTML === node.outerHTML`) and that read writes nothing.
+ *
+ * THE WRITES THAT THE SCAN CATCHES
+ *   x.innerHTML = ...      x.innerHTML += ...
+ *   x.innerHTML ??= ...    x.innerHTML &&= ...    x.innerHTML ||= ...
+ *   x['innerHTML'] = ...
+ *
+ * THE READS THAT THE SCAN LEAVES ALONE
+ *   x.innerHTML === y      x.innerHTML == y       x.innerHTML != y
+ *   x.innerHTML !== y      x.innerHTML >= y       x.innerHTML <= y
+ */
+const WRITE_OF_MARKUP =
+  /(?:\.\s*innerHTML|\[\s*['"`]innerHTML['"`]\s*\])\s*(?:\*\*|\?\?|&&|\|\||[+\-*/%&|^])?\s*=(?!=)/;
+
 describe('the guard of the sources of UI-7', () => {
   it('has NO innerHTML anywhere - the text of the database is never markup', () => {
     const offences: string[] = [];
@@ -1122,9 +1141,7 @@ describe('the guard of the sources of UI-7', () => {
     for (const file of filesOf(root)) {
       const text = codeOf(readFileSync(file, 'utf8'));
 
-      // a COMPARISON of innerHTML is not a write of markup - only an
-      // assignment is one
-      if (/innerHTML\s*\+?=(?!=)/.test(text)) offences.push(`${relative(root, file)} uses innerHTML`);
+      if (WRITE_OF_MARKUP.test(text)) offences.push(`${relative(root, file)} uses innerHTML`);
     }
 
     expect(offences).toEqual([]);

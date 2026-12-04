@@ -1438,7 +1438,9 @@ test.describe('the confirmation of a payment schedule', () => {
     });
   });
 
-  test('management decides a schedule request of another user (administration) and finishes it', async ({ context }) => {
+  test('administration raises the request, management decides it and confirms the payment schedule', async ({
+    context,
+  }) => {
     skipWithoutPreview();
     skipWithoutProject();
     skipWithout('ADMINISTRATION');

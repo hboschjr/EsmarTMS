@@ -704,18 +704,26 @@ select tap.is_true($sql$
 
 -- ===========================================================================
 -- 11 - NO UPDATE and NO DELETE of an object, for ANY role
+--
+-- The PERMISSIVE policies are counted here: a permissive UPDATE policy would
+-- let the roles change an object, so there must be none.  The RESTRICTIVE
+-- policies of 20261204110000_ui6_storage_restrictive.sql are the guard of the
+-- hosted project (the door is closed at the RLS layer, see the migration) and
+-- they are counted by tests/32_ui6_storage_restrictive.sql.
 -- ===========================================================================
 select tap.is_count($sql$
   select count(*) from pg_policies
-   where schemaname = 'storage' and tablename = 'objects' and cmd = 'UPDATE';$sql$,
+   where schemaname = 'storage' and tablename = 'objects'
+     and permissive = 'PERMISSIVE' and cmd = 'UPDATE';$sql$,
   0,
-  'P3-05ah: there is no UPDATE policy on storage.objects');
+  'P3-05ah: there is no PERMISSIVE UPDATE policy on storage.objects');
 
 select tap.is_count($sql$
   select count(*) from pg_policies
-   where schemaname = 'storage' and tablename = 'objects' and cmd = 'DELETE';$sql$,
+   where schemaname = 'storage' and tablename = 'objects'
+     and permissive = 'PERMISSIVE' and cmd = 'DELETE';$sql$,
   0,
-  'P3-05ai: there is no DELETE policy on storage.objects');
+  'P3-05ai: there is no PERMISSIVE DELETE policy on storage.objects');
 
 select tap.is_count($sql$
   select count(*) from information_schema.role_table_grants

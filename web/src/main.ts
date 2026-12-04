@@ -130,6 +130,7 @@ import {
   canReadOverrideHistory,
   canSeeFinancials,
   canWriteCustomers,
+  canWriteTransporters,
   landingPathFor,
   routeFor,
   type Profile,
@@ -155,7 +156,7 @@ import {
   type OverrideValues,
   type PickLists,
 } from './views/load-detail';
-import { renderLoads, type LoadValues } from './views/loads';
+import { alertBox, renderLoads, type LoadValues } from './views/loads';
 import { renderLogin, clearPasswordField } from './views/login';
 import { renderNoAccess } from './views/no-access';
 import { PROFILE_ERROR, renderProfileError } from './views/profile-error';
@@ -3379,6 +3380,10 @@ async function handleCustomerCreateSave(
   if (!isTheFormOfTheOpenToken(button)) return;
   if (!creatingCustomer) return;
 
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteCustomers(profile?.role ?? null)) return;
+
   writing = true;
   button.disabled = true;
   ui4bMessage = null;
@@ -3508,6 +3513,10 @@ async function handleCustomerEditSave(
   // marked as writing: a stale submit leaves the button as it was.
   if (!isTheFormOfTheOpenToken(button)) return;
   if (!editingCustomer) return;
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteCustomers(profile?.role ?? null)) return;
 
   writing = true;
   button.disabled = true;
@@ -3658,6 +3667,10 @@ async function handleContactSave(
 
   if (!isTheFormOfTheOpenToken(button)) return;
   if (open === null) return;
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteCustomers(profile?.role ?? null)) return;
 
   writing = true;
   button.disabled = true;
@@ -3816,6 +3829,10 @@ async function handlePodSave(
 
   if (!isTheFormOfTheOpenToken(button)) return;
   if (open === null) return;
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteCustomers(profile?.role ?? null)) return;
 
   writing = true;
   button.disabled = true;
@@ -4013,6 +4030,77 @@ function isTheFormOfTheUi5OpenToken(button: HTMLButtonElement): boolean {
   return form.getAttribute('data-open-token') === String(ui5OpenToken);
 }
 
+/**
+ * Tells the reader of a form of UI-5 that NOTHING was saved.
+ *
+ * THE REFUSAL THAT WAS SILENT
+ *   The form that saved belongs to a paint that is over and the paint that
+ *   takes its place is not on the screen yet: the form that the reader sees is
+ *   the form that writes nothing.  Nothing is written AND the reader is told,
+ *   in the form that is still on the screen, that nothing was: a save that
+ *   returns without a word reads as a save that worked.
+ *
+ * THE WORD IS THE WORD OF THE FORM
+ *   The form keeps ONE message: the alert that is already in it is the alert
+ *   that says it, and a form that has none gets one in the place of the
+ *   message of the form.  The paint that is on its way paints the form again
+ *   and the word goes with it.
+ *
+ * @param button the button that saved the form
+ */
+function sayThatNothingWasSaved(button: HTMLButtonElement): void {
+  const form = button.closest('form');
+
+  if (form === null) return;
+
+  const message = form.querySelector('[role="alert"]');
+
+  if (message !== null) {
+    message.textContent = NO_CHANGE;
+
+    return;
+  }
+
+  const grid = form.querySelector('.form-grid') ?? form;
+
+  grid.appendChild(alertBox(NO_CHANGE));
+}
+
+/**
+ * Holds the controls of the form that was submitted while its write is in
+ * flight.
+ *
+ * THE TYPING THAT COMES AFTER SAVE
+ *   The write of a form is in flight for a while: the form that was sent is
+ *   the form that the server will store.  What is typed after Save is not sent
+ *   with it, and the form closes when the write is saved - the typing would be
+ *   lost without a word.  The controls of THAT form are therefore disabled
+ *   while its write is in flight, and they come back when the write is refused
+ *   or fails and the form stays open with its draft.
+ *
+ * @param button the button that saved the form
+ * @returns the release of the controls
+ */
+function holdTheControlsOfTheForm(button: HTMLButtonElement): () => void {
+  const form = button.closest('form');
+
+  if (form === null) return () => {};
+
+  const controls = Array.from(
+    form.querySelectorAll('input, select, textarea, button'),
+  ) as (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement)[];
+
+  // Only the controls that were enabled are held - a control that was disabled
+  // before the save stays disabled after it.
+  const held = controls.filter((control) => control.disabled !== true);
+
+  for (const control of held) control.disabled = true;
+
+  return () => {
+    for (const control of held) control.disabled = false;
+  };
+}
+
 /** The days of the calendar - a day of the office is 'YYYY-MM-DD'. */
 const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -4146,7 +4234,22 @@ async function handleTransporterCreateSave(
 
   // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
   // writes NOTHING: not under the reader who left it and not under the next.
-  if (!isTheFormOfTheUi5OpenToken(button)) return;
+  // And the reader of the form that is still on the screen is TOLD that
+  // nothing was saved.
+  if (!isTheFormOfTheUi5OpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteTransporters(profile?.role ?? null)) return;
+
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
   ui5Message = null;
@@ -4219,6 +4322,7 @@ async function handleTransporterCreateSave(
     await openTheTransporter(id);
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -4282,7 +4386,22 @@ async function handleTransporterEditSave(
 
   // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
   // writes NOTHING: not under the reader who left it and not under the next.
-  if (!isTheFormOfTheUi5OpenToken(button)) return;
+  // And the reader of the form that is still on the screen is TOLD that
+  // nothing was saved.
+  if (!isTheFormOfTheUi5OpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteTransporters(profile?.role ?? null)) return;
+
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
   ui5Message = null;
@@ -4349,6 +4468,7 @@ async function handleTransporterEditSave(
     await render();
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -4429,7 +4549,22 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
 
   // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
   // writes NOTHING: not under the reader who left it and not under the next.
-  if (!isTheFormOfTheUi5OpenToken(button)) return;
+  // And the reader of the form that is still on the screen is TOLD that
+  // nothing was saved.
+  if (!isTheFormOfTheUi5OpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteTransporters(profile?.role ?? null)) return;
+
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
   ui5Message = null;
@@ -4514,6 +4649,7 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     await render();
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -4594,7 +4730,22 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
 
   // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
   // writes NOTHING: not under the reader who left it and not under the next.
-  if (!isTheFormOfTheUi5OpenToken(button)) return;
+  // And the reader of the form that is still on the screen is TOLD that
+  // nothing was saved.
+  if (!isTheFormOfTheUi5OpenToken(button)) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
+  // THE ROLE OF NOW MAY WRITE - a role that went down while the form was open
+  // writes NOTHING, whatever the form of the screen is.
+  if (!canWriteTransporters(profile?.role ?? null)) return;
+
+  // THE CONTROLS OF THE FORM WAIT - the write of THIS form is in flight: what
+  // is typed in it now would never be sent and the form closes when the write
+  // is saved.  The controls come back when the form stays open.
+  const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
   ui5Message = null;
@@ -4679,6 +4830,7 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     await render();
   } finally {
     writing = false;
+    releaseTheForm();
   }
 }
 
@@ -5595,6 +5747,17 @@ async function render(): Promise<void> {
     // The read took time: the render may not be the current one any more and
     // the user may have signed out in the meantime.
     if (!isCurrent(stamp)) return;
+
+    // THE ROLE OF THE SAME READER MOVED - the row of app_users is read again
+    // on a refresh of the token of the SAME user, and the role of the row may
+    // have gone down while the forms of UI-4b and of UI-5 were open.  Those
+    // forms were opened under the role that was: they are thrown away with
+    // their drafts, and every form that is on the screen belongs to a paint
+    // that is over.
+    if (profile !== null && loaded !== null && profile.role !== loaded.role) {
+      clearUi4bForms();
+      clearUi5Forms();
+    }
 
     profile = loaded;
     profileFailed = failed;

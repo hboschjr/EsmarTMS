@@ -103,6 +103,15 @@ export interface CustomerFormContext {
    *   nothing is lost between two typings.
    */
   touched: Set<string>;
+  /**
+   * Whether the form is the form of the open of NOW.
+   *
+   * THE TYPING IN A FORM THAT IS OVER
+   *   A form that is still on the screen while the paint that takes its place
+   *   is on its way belongs to a paint that is over: what is typed in it
+   *   belongs to NO form and it may never fill the form that comes.
+   */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   /** The reader typed in the form. */
   onTyped: (values: CustomerValues, touched: Set<string>) => void;
   /** The reader threw the form away. */
@@ -153,6 +162,10 @@ export function customerForm(scope: string, context: CustomerFormContext): HTMLE
 
     if (!(target instanceof HTMLInputElement)) return;
 
+    // THE TYPING IN A FORM THAT IS OVER - it belongs to NO form: the draft and
+    // the touched set of the form that comes are not touched by it.
+    if (!context.isTheFormOfTheOpen(form)) return;
+
     context.touched.add(target.name);
 
     context.onTyped(customerValuesOf(form), context.touched);
@@ -181,6 +194,8 @@ export interface CustomersContext {
   draft: CustomerValues | null;
   /** The fields of the form of a new customer that the reader typed in. */
   touched: Set<string>;
+  /** Whether the form is the form of the open of NOW. */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   /** The reader opens the form of a new customer. */
   onCreate: () => void;
   /** The reader throws the form of a new customer away. */
@@ -275,6 +290,7 @@ export function renderCustomers(context: CustomersContext): HTMLElement {
           message: context.message,
           values: context.draft ?? {},
           touched: context.touched,
+          isTheFormOfTheOpen: context.isTheFormOfTheOpen,
           onTyped: context.onTyped,
           onCancel: context.onCancelCreate,
           onSave: context.onSave,

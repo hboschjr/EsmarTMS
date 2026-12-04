@@ -825,10 +825,12 @@ test.describe('the drivers of a transporter', () => {
 
     await openTransporter(page, TRANSPORTER_UI5_ONE);
 
+    // THE ROW OF THE DRIVER - the name of a driver is NOT the name of a row:
+    // two drivers of the tests carry the same name and the order of the list
+    // is the order of the server.  The licence number names the row.
     await page
       .getByRole('row')
-      .filter({ hasText: 'E2E UI5 Driver Alpha' })
-      .first()
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
       .getByRole('button', { name: /^edit$/i })
       .click();
 

@@ -227,6 +227,15 @@ export interface ComplianceContext {
   file: File | null;
   /** The signed link of an open - the address of the file of a document. */
   link: { documentId: string; url: string } | null;
+  /**
+   * Whether the form is the form of the open of NOW.
+   *
+   * THE TYPING IN A FORM THAT IS OVER
+   *   A form that is still on the screen while the paint that takes its place
+   *   is on its way belongs to a paint that is over: what is typed in it
+   *   belongs to NO form and it may never fill the form that comes.
+   */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   onAdd: () => void;
   onEdit: (id: string) => void;
   onReplace: (id: string) => void;
@@ -374,12 +383,20 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
     if (!(target instanceof HTMLInputElement)) return;
     if (target.type === 'file') return;
 
+    // THE TYPING IN A FORM THAT IS OVER - it belongs to NO form: the draft and
+    // the touched set of the form that comes are not touched by it.
+    if (!context.isTheFormOfTheOpen(form)) return;
+
     touched.add(target.name);
     context.onTyped(complianceValuesOf(form), touched);
   });
 
   form.addEventListener('change', (event) => {
     const target = event.target;
+
+    // THE CHOICE IN A FORM THAT IS OVER - the file of a form that is over
+    // belongs to NO form: it may never be the file of the form that comes.
+    if (!context.isTheFormOfTheOpen(form)) return;
 
     if (target instanceof HTMLInputElement && target.type === 'file') {
       const file = target.files?.[0] ?? null;

@@ -1833,4 +1833,116 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 9 - THE SCENARIO 'E2E ui7 approvals' - THE APPROVALS OF UI-7
+--
+-- WHAT IT MAKES
+--   THREE SYNTHETIC DRAFT transporters of their own, with FIXED ids:
+--
+--     e7e00000-0000-4000-8000-000000000001  'E2E UI7 Transporter Approval'
+--                                          the Sage code 'E2EUI7A'
+--                                          the transporter of the APPROVAL
+--                                          flow: it is a draft and it carries
+--                                          NO payment schedule
+--     e7e00000-0000-4000-8000-000000000002  'E2E UI7 Transporter Schedule'
+--                                          the Sage code 'E2EUI7S'
+--                                          a payment schedule of LITERAL text
+--     e7e00000-0000-4000-8000-000000000003  'E2E UI7 Transporter No Schedule'
+--                                          the Sage code 'E2EUI7N'
+--                                          NO payment schedule at all: a
+--                                          MISSING schedule is allowed and it
+--                                          may be confirmed
+--
+-- THE FIXED IDS OF THE SCENARIO (they are the ids that the live spec asserts)
+--   transporter of the approval    e7e00000-0000-4000-8000-000000000001
+--   transporter of the schedule    e7e00000-0000-4000-8000-000000000002
+--   transporter of no schedule     e7e00000-0000-4000-8000-000000000003
+--
+--   The prefix 'e7e00000-' is used by NO other scenario of the seed, by no
+--   migration and by no test of tests/*.sql (the other fixed ids of the repo
+--   are 'e2e00000-', '00000000-', '0a000000-', '0b000000-', '0c000000-',
+--   '01000000-' ... '04000000-', 'e6000000-', 'e6e00000-', 'e7000000-',
+--   'ea000000-', 'e5000000-' and 'a0000202-').
+--
+-- THE PAYMENT SCHEDULE IS OPAQUE TEXT
+--   'payment_schedule' is a TEXT column (20261121090100_tables.sql:33): the
+--   seed writes a LITERAL sentence - '30 days after the invoice' - and it
+--   never parses it, never turns it into a number and never writes it again.
+--   Text that looks like a number is still text: the seed neither reads nor
+--   computes with it, and the seed writes no money at all.
+--
+-- THERE IS NO HISTORY OF REQUESTS
+--   The scenario has NO row of public.approval_requests: a request is a row
+--   of the BUSINESS and the seed does not write one.  The browser tests write
+--   their OWN requests through the session of a real user, and the history
+--   that they make stays - the seed never resets it and never deletes it.
+--
+-- THE STATUS IS 'draft'
+--   private.transporters_guard() (BEFORE INSERT) makes a transporter be born
+--   as a draft or as pending an approval and it rewrites every other status
+--   to 'draft' - a transporter is never born approved.  The seed does not
+--   bypass that guard, so it writes the status that the server keeps.
+--
+--   The same trigger NULLS approved_by, approved_at, payment_schedule_confirmed_by
+--   and payment_schedule_confirmed_at on an INSERT: the seed therefore does
+--   NOT list them - a value written there would be discarded and it would
+--   only pretend that the seed owns the stamps.
+--
+-- THE STAMPS BELONG TO THE SERVER
+--   The seed runs as postgres, the owner of the tables, without a session: so
+--   auth.uid() is NULL and private.onboarding_stamps() (BEFORE INSERT) writes
+--     created_by := auth.uid()  -> NULL
+--     created_at := now()
+--   That trigger OVERWRITES whatever an INSERT lists in those two columns, so
+--   the seed does NOT list them: a value written there would be discarded and
+--   it would only pretend that the seed owns the stamps.  The row therefore
+--   carries the server's own created_at and a NULL actor - the same NULL
+--   actor that every other row of the seed carries.  The column created_at is
+--   NOT NULL and it is never left empty.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   Every row is inserted only when its fixed id is absent: a row that is
+--   already there stays exactly as it is and NOTHING is written.
+--
+-- IT NEVER DELETES AND IT NEVER UPDATES A ROW
+--   The block only inserts the three rows of its own scenario.  There is no
+--   delete, no truncate, no update, no reset of a history and no disabled
+--   trigger.
+--
+-- EVERYTHING IS SYNTHETIC
+--   There is no real company, no real person and no real address: the three
+--   transporters, their Sage codes and their payment schedule are invented
+--   for the tests.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_transporter_approval    uuid := 'e7e00000-0000-4000-8000-000000000001';
+  v_transporter_schedule    uuid := 'e7e00000-0000-4000-8000-000000000002';
+  v_transporter_no_schedule uuid := 'e7e00000-0000-4000-8000-000000000003';
+begin
+  -- THE TRANSPORTER OF THE APPROVAL FLOW - a draft without a payment schedule
+  if not exists (select 1 from public.transporters t where t.id = v_transporter_approval) then
+    insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+    values (v_transporter_approval, 'E2E UI7 Transporter Approval', 'E2EUI7A',
+            'E2E UI7 Transporter Approval', 'draft', null);
+  end if;
+
+  -- THE TRANSPORTER WITH THE LITERAL PAYMENT SCHEDULE - the text is opaque
+  -- and it is written ONCE
+  if not exists (select 1 from public.transporters t where t.id = v_transporter_schedule) then
+    insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+    values (v_transporter_schedule, 'E2E UI7 Transporter Schedule', 'E2EUI7S',
+            'E2E UI7 Transporter Schedule', 'draft', '30 days after the invoice');
+  end if;
+
+  -- THE TRANSPORTER WITHOUT A PAYMENT SCHEDULE - a missing schedule is
+  -- allowed (20261122100600_blank_schedule_null.sql)
+  if not exists (select 1 from public.transporters t where t.id = v_transporter_no_schedule) then
+    insert into public.transporters (id, name, sage_code, sage_name, status, payment_schedule)
+    values (v_transporter_no_schedule, 'E2E UI7 Transporter No Schedule', 'E2EUI7N',
+            'E2E UI7 Transporter No Schedule', 'draft', null);
+  end if;
+end
+$$;
+
 commit;

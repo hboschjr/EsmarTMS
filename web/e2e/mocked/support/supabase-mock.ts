@@ -532,6 +532,46 @@ export interface MockComplianceDocument {
 }
 
 /**
+ * A row of the approval requests - the shape of public.approval_requests (UI-7).
+ *
+ * THE TEN COLUMNS AND WHO OWNS THEM
+ *   operation, target_id and note are the columns that a browser may write when
+ *   it PREPARES a request - and nothing else is ever written by a browser.
+ *
+ * THE STAMPS BELONG TO THE SERVER
+ *   requested_by is stamped at the INSERT and the row is born 'pending'.
+ *   decided_by and decided_at are stamped when a decider decides it.
+ *   consumed_by and consumed_at are stamped when the final step consumes it -
+ *   and a consumed request may never change its status again.
+ *
+ * THERE IS NO requested_at
+ *   The table has no column of the creation: a request has no age and no
+ *   creation time, and neither the interface nor the fake may invent one.
+ */
+export interface MockApprovalRequest {
+  /** The id of the request - the browser supplies it, or the server makes it. */
+  id: string;
+  /** The operation of the request - one of the two that the app knows. */
+  operation: 'transporter_approval' | 'payment_schedule_confirmation';
+  /** The target of the request - the canonical id of the transporter. */
+  target_id: string;
+  /** The user that prepared the request - the server stamps it. */
+  requested_by: string;
+  /** The status of the request - 'pending', 'approved' or 'rejected'. */
+  status: 'pending' | 'approved' | 'rejected';
+  /** The note of the preparation - literal text, or null. */
+  note: string | null;
+  /** The user that decided the request - the server stamps it, or null. */
+  decided_by: string | null;
+  /** The moment of the decision - the server stamps it, or null. */
+  decided_at: string | null;
+  /** The user that consumed the request - the server stamps it, or null. */
+  consumed_by: string | null;
+  /** The moment of the consumption - the server stamps it, or null. */
+  consumed_at: string | null;
+}
+
+/**
  * An object of the private bucket of the fake - a row of storage.objects with
  * the bytes that the upload carried.
  *
@@ -969,6 +1009,12 @@ export interface MockState {
 
   /** The rows of public.compliance_documents. */
   complianceDocuments: MockComplianceDocument[];
+  /** The rows of public.approval_requests - the requests of UI-7. */
+  approvalRequests: MockApprovalRequest[];
+  /** The gate of the held answer of the reads of the approval requests. */
+  holdApprovalRequests: Promise<void> | null;
+  /** How many times the requests of UI-7 were read. */
+  approvalReads: number;
   /** The objects of the private bucket onboarding-documents. */
   storageObjects: MockStorageObject[];
   /**
@@ -1048,7 +1094,8 @@ export type HeldTable =
   | 'transporters'
   | 'transporter_vehicles'
   | 'transporter_drivers'
-  | 'compliance_documents';
+  | 'compliance_documents'
+  | 'approval_requests';
 
 /** The load that the tests of the values and of the phone use. */
 export const LOAD_ONE: MockLoad = {
@@ -1444,6 +1491,11 @@ export function freshState(): MockState {
     // UI-6 - a fresh fake starts with no document, no object and no token: a
     // test adds the rows that it needs itself.
     complianceDocuments: [],
+    // UI-7 - a fresh fake starts with no request: a test adds the rows that it
+    // needs itself.
+    approvalRequests: [],
+    holdApprovalRequests: null,
+    approvalReads: 0,
     storageObjects: [],
     signedTokens: [],
     calls: [],
@@ -1485,6 +1537,7 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
   if (table === 'transporter_vehicles') state.holdTransporterVehicles = gate;
   if (table === 'transporter_drivers') state.holdTransporterDrivers = gate;
   if (table === 'compliance_documents') state.holdComplianceDocuments = gate;
+  if (table === 'approval_requests') state.holdApprovalRequests = gate;
 
   return () => {
     if (table === 'loads') state.holdLoads = null;
@@ -1497,6 +1550,7 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
     if (table === 'transporter_vehicles') state.holdTransporterVehicles = null;
     if (table === 'transporter_drivers') state.holdTransporterDrivers = null;
     if (table === 'compliance_documents') state.holdComplianceDocuments = null;
+    if (table === 'approval_requests') state.holdApprovalRequests = null;
 
     release();
   };
@@ -2095,6 +2149,19 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
+    // THE APPROVAL REQUESTS (UI-7) - the preparation of a request.  The server
+    // owns the stamp of the requester and the row is born pending.
+    if (table === 'approval_requests') {
+      await insertApproval(
+        route,
+        state,
+        body,
+        subOf(request.headers()['authorization'] ?? null),
+      );
+
+      return;
+    }
+
     // The refusal of the server - the answer is shown UNCHANGED.
     if (state.postRefusal) {
       await json(route, 409, {
@@ -2224,6 +2291,20 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
         (body ?? {}) as Record<string, unknown>,
         subOf(request.headers()['authorization'] ?? null),
         request.headers()['prefer'] ?? null,
+      );
+
+      return;
+    }
+
+    // THE APPROVAL REQUESTS (UI-7) - the decision of a decider.  Only a
+    // pending request may be decided and the server owns the stamps.
+    if (table === 'approval_requests') {
+      await patchApproval(
+        route,
+        state,
+        id,
+        (body ?? {}) as Record<string, unknown>,
+        subOf(request.headers()['authorization'] ?? null),
       );
 
       return;
@@ -2805,6 +2886,18 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
 
   if (table === 'compliance_documents') {
     await readCompliance(
+      route,
+      state,
+      url,
+      id,
+      subOf(request.headers()['authorization'] ?? null),
+    );
+
+    return;
+  }
+
+  if (table === 'approval_requests') {
+    await readApprovalRequests(
       route,
       state,
       url,
@@ -4557,6 +4650,79 @@ async function patchOfUi5(
 
         return;
       }
+    }
+
+    // THE FINAL STEP OF UI-7 - the approval of a transporter and the
+    // confirmation of a payment schedule are NOT ordinary writes: they need
+    // an approved request that the caller decided and that the caller did not
+    // prepare, and they CONSUME that request.
+    if (Object.prototype.hasOwnProperty.call(body, 'status')) {
+      const refusal = refusalOfTheFinalTransporterStep(state, row, body, sub, role);
+
+      if (refusal !== null) {
+        await json(route, 409, { code: 'P0001', message: refusal, details: null, hint: null });
+
+        return;
+      }
+
+      // A transporter that is already approved matches no row: the answer is
+      // 200 with an empty list and the interface must not call that a success.
+      if (row.status === 'approved') {
+        await json(route, 200, []);
+
+        return;
+      }
+
+      const request = eligibleApprovalRequest(state, sub ?? '', 'transporter_approval', row.id);
+
+      row.status = 'approved';
+      row.approved_by = sub ?? null;
+      row.approved_at = new Date().toISOString();
+
+      if (request) {
+        request.consumed_by = sub ?? null;
+        request.consumed_at = new Date().toISOString();
+      }
+
+      await answerWithTheRow(route, 200, prefer, { ...row });
+
+      return;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'payment_schedule_confirmed_by')) {
+      const refusal = refusalOfTheFinalScheduleStep(state, row, body, sub, role);
+
+      if (refusal !== null) {
+        await json(route, 409, { code: 'P0001', message: refusal, details: null, hint: null });
+
+        return;
+      }
+
+      // A schedule that is already confirmed matches no row.
+      if (row.payment_schedule_confirmed_by !== null) {
+        await json(route, 200, []);
+
+        return;
+      }
+
+      const request = eligibleApprovalRequest(
+        state,
+        sub ?? '',
+        'payment_schedule_confirmation',
+        row.id,
+      );
+
+      row.payment_schedule_confirmed_by = sub ?? null;
+      row.payment_schedule_confirmed_at = new Date().toISOString();
+
+      if (request) {
+        request.consumed_by = sub ?? null;
+        request.consumed_at = new Date().toISOString();
+      }
+
+      await answerWithTheRow(route, 200, prefer, { ...row });
+
+      return;
     }
 
     for (const column of WRITABLE_TRANSPORTER_COLUMNS) {
@@ -6421,4 +6587,517 @@ export function orderOf(state: MockState): string[] {
       ? `${call.method} rest ${call.target}`
       : `${call.method} storage ${call.target} ${call.path}`,
   );
+}
+
+// ---------------------------------------------------------------------------
+// UI-7 - THE APPROVAL REQUESTS OF THE FAKE.
+// ---------------------------------------------------------------------------
+
+/**
+ * The roles that read the requests of a transporter - the four office roles.
+ */
+export const READ_ROLES_OF_UI7 = ['finance', 'administration', 'operations', 'management'];
+
+/**
+ * The roles that may PREPARE a request - the four office roles.
+ */
+export const CREATE_ROLES_OF_UI7 = ['finance', 'administration', 'operations', 'management'];
+
+/**
+ * The two operations of UI-7 - the app knows no other one.
+ */
+export const OPERATIONS_OF_UI7 = ['transporter_approval', 'payment_schedule_confirmation'] as const;
+
+/**
+ * The refusals of D17 - the words of the server, shown UNCHANGED.
+ *
+ * THEY ARE THE WORDS OF THE DATABASE
+ *   Every one of them is the message of a trigger or of a guard of the
+ *   migrations:
+ *     private.approval_requests_guard()  - the requests
+ *     private.transporters_guard()        - the final steps
+ *   The interface shows them exactly as they arrive - it never rewrites them
+ *   and never replaces them with a sentence of its own.
+ */
+export const REFUSALS_OF_UI7 = {
+  selfDecision: 'approval refused: the requester may not decide their own request',
+  wrongRoleTransporter: 'approval refused: only management may decide a transporter_approval request',
+  wrongRoleSchedule:
+    'approval refused: only finance or management may decide a payment_schedule_confirmation request',
+  wrongRoleApprove: 'approval refused: only management may approve a transporter',
+  wrongRoleConfirm: 'approval refused: only finance or management may confirm a payment schedule',
+  noApprovedTransporter:
+    'approval refused: there is no approved transporter_approval request for this transporter that was decided by another user',
+  noApprovedSchedule:
+    'approval refused: there is no approved payment_schedule_confirmation request for this transporter that was decided by another user',
+  financeOnlySchedule: 'approval refused: finance may only confirm the payment schedule of a transporter',
+  consumedStatus: 'approval refused: a consumed approval request may not change its status',
+  directConsumption:
+    'approval refused: the consumption of an approval request belongs to the final step',
+  decisionFields: 'approval refused: the decision fields belong to the decision branch',
+  fixedRequest:
+    'approval refused: the requester, the target and the operation of an approval request may not be changed',
+  approverBranch: 'approval refused: the approver belongs to the approval branch',
+  confirmerBranch: 'approval refused: the confirmer belongs to the confirmation branch',
+} as const;
+
+/**
+ * The order of the requests that may carry the final step.
+ *
+ * WHY THIS ORDER
+ *   The final step consumes ONE request - the oldest approved one that the
+ *   caller decided.  The order is decided_at ASC and a null decided_at LAST,
+ *   and then id ASC so that two rows of one moment never move.
+ *
+ * @param row  the row of a request
+ * @returns the number of the comparison
+ */
+function orderNumberOfTheApproval(row: MockApprovalRequest): number {
+  return row.decided_at === null ? 1 : 0;
+}
+
+/**
+ * The request that may carry the final step of the caller - the approved and
+ * unconsumed request of that target that the caller decided and that the
+ * caller did not prepare.
+ *
+ * @param state     the state of the fake
+ * @param userId    the id of the caller
+ * @param operation the operation of the request
+ * @param targetId  the id of the transporter
+ * @returns the request, or null when there is none
+ */
+export function eligibleApprovalRequest(
+  state: MockState,
+  userId: string,
+  operation: MockApprovalRequest['operation'],
+  targetId: string,
+): MockApprovalRequest | null {
+  const rows = state.approvalRequests
+    .filter(
+      (row) =>
+        row.operation === operation &&
+        sameId(row.target_id, targetId) &&
+        row.status === 'approved' &&
+        row.consumed_at === null &&
+        row.decided_by !== null &&
+        sameId(row.decided_by, userId) &&
+        !sameId(row.requested_by, userId),
+    )
+    .sort((left, right) => {
+      const byDecision = orderNumberOfTheApproval(left) - orderNumberOfTheApproval(right);
+
+      if (byDecision !== 0) return byDecision;
+
+      if (left.decided_at !== null && right.decided_at !== null && left.decided_at !== right.decided_at) {
+        return left.decided_at < right.decided_at ? -1 : 1;
+      }
+
+      return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+    });
+
+  return rows[0] ?? null;
+}
+
+/**
+ * The READ of the requests of a transporter.
+ *
+ * THE RLS
+ *   The four office roles read the requests of a transporter.  A role that
+ *   gets no interface reads NOTHING at all.
+ *
+ * @param route the route of Playwright
+ * @param state the state of the fake
+ * @param url   the address of the call
+ * @param id    the id of the address, when it carries one
+ * @param sub   the id of the caller
+ * @returns nothing - the answer is on the wire
+ */
+async function readApprovalRequests(
+  route: Route,
+  state: MockState,
+  url: URL,
+  id: string | null,
+  sub: string | null,
+): Promise<void> {
+  // THE ANSWER MAY BE LATE - a test holds it and lets the reader go away.
+  if (state.holdApprovalRequests) {
+    state.heldReads += 1;
+    await state.holdApprovalRequests;
+  }
+
+  state.approvalReads += 1;
+
+  const role = roleOfCaller(state, sub);
+
+  if (!READ_ROLES_OF_UI7.includes(role)) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  const target = idOf(url.searchParams.get('target_id'));
+  const status = url.searchParams.get('status');
+  const consumed = url.searchParams.get('consumed_at');
+
+  const rows = state.approvalRequests.filter((row) => {
+    if (id && !sameId(row.id, id)) return false;
+    if (target && !sameId(row.target_id, target)) return false;
+    if (status === 'eq.pending' && row.status !== 'pending') return false;
+    if (status === 'eq.approved' && row.status !== 'approved') return false;
+    if (consumed === 'is.null' && row.consumed_at !== null) return false;
+
+    return true;
+  });
+
+  const order = url.searchParams.get('order') ?? 'id.asc';
+
+  await json(route, 200, orderedBy(rows, order, valueOfTheApproval));
+}
+
+/**
+ * The value of a request - the column that the order of the query uses.
+ *
+ * @param row    the row of a request
+ * @param column the name of the column
+ * @returns the value
+ */
+function valueOfTheApproval(row: MockApprovalRequest, column: string): string | null {
+  if (column === 'id') return row.id;
+  if (column === 'operation') return row.operation;
+  if (column === 'status') return row.status;
+  if (column === 'target_id') return row.target_id;
+  if (column === 'requested_by') return row.requested_by;
+  if (column === 'decided_by') return row.decided_by;
+  if (column === 'decided_at') return row.decided_at;
+  if (column === 'consumed_by') return row.consumed_by;
+  if (column === 'consumed_at') return row.consumed_at;
+
+  return null;
+}
+
+/**
+ * A new id for a row that the browser did not name.
+ *
+ * @returns the id
+ */
+function randomUuid(): string {
+  return '00000000-0000-4000-8000-00000000' + Math.floor(Math.random() * 1e10).toString().padStart(10, '0');
+}
+
+/**
+ * The INSERT of a request - the preparation of an approval request.
+ *
+ * THE SERVER OWNS THE STAMPS
+ *   requested_by is the "sub" of the session and the row is born 'pending'.
+ *   What the client sent for requested_by, status, decided_by, decided_at,
+ *   consumed_by and consumed_at is THROWN AWAY: the trigger of the database
+ *   owns them.
+ *
+ * @param route the route of Playwright
+ * @param state the state of the fake
+ * @param body  the body that the browser sent
+ * @param sub   the id of the caller
+ * @returns nothing - the answer is on the wire
+ */
+async function insertApproval(
+  route: Route,
+  state: MockState,
+  body: unknown,
+  sub: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const role = roleOfCaller(state, sub);
+
+  // THE RLS OF THE INSERT - the four office roles may prepare a request.
+  if (!CREATE_ROLES_OF_UI7.includes(role)) {
+    await json(route, 409, {
+      code: 'P0001',
+      message:
+        'new row violates row-level security policy for table "approval_requests"',
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE CHECK OF THE OPERATION - the app knows two operations only.
+  const operation = payload.operation;
+
+  if (
+    typeof operation !== 'string' ||
+    !(OPERATIONS_OF_UI7 as readonly string[]).includes(operation)
+  ) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: `new row for relation "approval_requests" violates check constraint "approval_requests_operation_check"`,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  const target = payload.target_id;
+
+  if (typeof target !== 'string' || target.length === 0) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: `new row for relation "approval_requests" violates not-null constraint "approval_requests_target_id_check"`,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE NOTE - the text as it was typed, and null when it is blank.
+  const rawNote = payload.note;
+  const note =
+    typeof rawNote === 'string' && rawNote.trim().length > 0 ? rawNote : null;
+
+  const row: MockApprovalRequest = {
+    id: typeof payload.id === 'string' && payload.id.length > 0 ? payload.id : randomUuid(),
+    operation: operation as MockApprovalRequest['operation'],
+    target_id: target,
+    requested_by: sub ?? '',
+    status: 'pending',
+    note,
+    decided_by: null,
+    decided_at: null,
+    consumed_by: null,
+    consumed_at: null,
+  };
+
+  state.approvalRequests.push(row);
+
+  await json(route, 201, [row]);
+}
+
+/**
+ * The PATCH of a request - the DECISION of a decider.
+ *
+ * THE SERVER OWNS THE STAMPS
+ *   decided_by is the "sub" of the session and decided_at is the moment of the
+ *   write.  What the client sent for them is thrown away.
+ *
+ * THE PENDING ONLY
+ *   A request may be decided ONCE and only while it is pending: a decision of
+ *   a row that is not pending matches no row and the answer is 200 with an
+ *   empty list.
+ *
+ * @param route the route of Playwright
+ * @param state the state of the fake
+ * @param id    the id of the request of the address
+ * @param body  the body that the browser sent
+ * @param sub   the id of the caller
+ * @returns nothing - the answer is on the wire
+ */
+async function patchApproval(
+  route: Route,
+  state: MockState,
+  id: string | null,
+  body: unknown,
+  sub: string | null,
+): Promise<void> {
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const role = roleOfCaller(state, sub);
+
+  const row = state.approvalRequests.find((candidate) => sameId(candidate.id, id));
+
+  if (!row) {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  // THE CONSUMPTION BELONGS TO THE FINAL STEP - a client that names the
+  // consumption of a request is refused.
+  if ('consumed_by' in payload || 'consumed_at' in payload) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.directConsumption,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE DECISION FIELDS BELONG TO THE DECISION BRANCH - the client may not
+  // write them.
+  if ('decided_by' in payload || 'decided_at' in payload) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.decisionFields,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE REQUESTER, THE TARGET AND THE OPERATION ARE FIXED when the request is
+  // raised.
+  if ('requested_by' in payload || 'target_id' in payload || 'operation' in payload) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.fixedRequest,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  const status = payload.status;
+
+  // A CONSUMED REQUEST IS HISTORY - it may not change its status any more.
+  if (row.consumed_at !== null && status !== undefined && status !== row.status) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.consumedStatus,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE PENDING ONLY - a decision of a decided request matches no row and the
+  // answer is 200 with an empty list.
+  if (row.status !== 'pending') {
+    await json(route, 200, []);
+
+    return;
+  }
+
+  if (status !== 'approved' && status !== 'rejected') {
+    await json(route, 409, {
+      code: 'P0001',
+      message: `new row for relation "approval_requests" violates check constraint "approval_requests_status_check"`,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE ROLE OF THE DECISION - the words of the trigger of the database.
+  if (row.operation === 'transporter_approval' && role !== 'management') {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.wrongRoleTransporter,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  if (row.operation === 'payment_schedule_confirmation' && role !== 'finance' && role !== 'management') {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.wrongRoleSchedule,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  // THE REQUESTER MAY NEVER DECIDE THEIR OWN REQUEST.
+  if (sameId(row.requested_by, sub)) {
+    await json(route, 409, {
+      code: 'P0001',
+      message: REFUSALS_OF_UI7.selfDecision,
+      details: null,
+      hint: null,
+    });
+
+    return;
+  }
+
+  row.status = status;
+  row.decided_by = sub ?? null;
+  row.decided_at = new Date().toISOString();
+
+  await json(route, 200, [row]);
+}
+
+/**
+ * The FINAL STEP of a transporter approval - the write of the status.
+ *
+ * IT NEEDS AN APPROVED REQUEST
+ *   The management user writes 'approved' only when an approved and
+ *   unconsumed transporter_approval request of that transporter was decided by
+ *   ANOTHER user.  The write CONSUMES that request: it may never be used
+ *   again.
+ *
+ * @param state    the state of the fake
+ * @param row      the transporter
+ * @param payload  the body of the write
+ * @param sub      the id of the caller
+ * @param role     the role of the caller
+ * @returns null when the write is allowed, the words of the refusal otherwise
+ */
+function refusalOfTheFinalTransporterStep(
+  state: MockState,
+  row: MockTransporter,
+  payload: Record<string, unknown>,
+  sub: string | null,
+  role: string,
+): string | null {
+  if (role !== 'management') return REFUSALS_OF_UI7.wrongRoleApprove;
+
+  const request = eligibleApprovalRequest(
+    state,
+    sub ?? '',
+    'transporter_approval',
+    row.id,
+  );
+
+  if (!request) return REFUSALS_OF_UI7.noApprovedTransporter;
+
+  if (payload.approved_by !== undefined || payload.approved_at !== undefined) {
+    return REFUSALS_OF_UI7.approverBranch;
+  }
+
+  return null;
+}
+
+/**
+ * The FINAL STEP of a schedule confirmation - the write of the confirmer.
+ *
+ * @param state   the state of the fake
+ * @param row     the transporter
+ * @param payload the body of the write
+ * @param sub     the id of the caller
+ * @param role    the role of the caller
+ * @returns null when the write is allowed, the words of the refusal otherwise
+ */
+function refusalOfTheFinalScheduleStep(
+  state: MockState,
+  row: MockTransporter,
+  payload: Record<string, unknown>,
+  sub: string | null,
+  role: string,
+): string | null {
+  if (role !== 'finance' && role !== 'management') return REFUSALS_OF_UI7.wrongRoleConfirm;
+
+  if ('payment_schedule_confirmed_at' in payload) {
+    return REFUSALS_OF_UI7.confirmerBranch;
+  }
+
+  const request = eligibleApprovalRequest(
+    state,
+    sub ?? '',
+    'payment_schedule_confirmation',
+    row.id,
+  );
+
+  if (!request) return REFUSALS_OF_UI7.noApprovedSchedule;
+
+  return null;
 }

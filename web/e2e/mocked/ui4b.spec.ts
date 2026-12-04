@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE MOCKED TESTS OF UI-4b - THE CUSTOMERS, THE CONTACTS AND THE CHECKLIST.
@@ -48,6 +48,7 @@ import {
   INSERTED_CUSTOMER_ID,
   INSERTED_POD_ITEM_ID,
   USER_EMAIL_TWO,
+  USER_ID,
   USER_ID_TWO,
   freshState,
   holdTable,
@@ -57,6 +58,7 @@ import {
   patchCallsOf,
   requestsOf,
   requestsWithMethod,
+  writeSession,
   type MockState,
 } from './support/supabase-mock';
 import {
@@ -2197,5 +2199,961 @@ test.describe('S6: the edit of the checklist that the unique index refuses', () 
     await expect(
       rowAfter.getByRole('cell', { name: String(POD_ITEM_UI4B_TWO.display_order), exact: true }),
     ).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE FORMS THAT WRITE UNDER THE NEXT USER - H1 .. H6
+//
+// THE DEFECT (the 15h review of Dennis, the two must-fixes)
+//   The session of a browser belongs to its tabs.  When another tab signs in
+//   as ANOTHER user, the auth callback of this tab throws the forms of UI-4b
+//   away - but the page that is on the screen stays until the read of the next
+//   user lands.  A save of the form that is still there then writes with the
+//   token of the NEXT user:
+//
+//   H1/H2  the saves of the customer create and of the customer edit check
+//          only `writing`: the stamp of the screen is taken AFTER the switch,
+//          so `screenMoved` cannot see it and the write goes out.
+//   H3-H6  the guard of the contact and of the checklist compares the scope of
+//          the form that was sent with the scope of the form that is open - and
+//          the scopes are REUSABLE ('contact-create', 'contact-edit:<id>'): a
+//          second Add contact / Add document / Edit on the stale page puts the
+//          very same scope back into the state and the stale form matches.
+//
+// THE PROOF
+//   The read of the customers is HELD, so the page of the reader that is gone
+//   is the page that is on the screen; the save of that form must send
+//   NOTHING - and never a write whose `sub` is the second user.
+// ---------------------------------------------------------------------------
+
+/**
+ * The writes of a table that carried the token of the SECOND user - a write
+ * that belongs to the reader that is gone may never be sent under the session
+ * of the next one.
+ *
+ * @param state the state of the fake
+ * @param table the table of the writes
+ * @returns the number of the writes of the second user
+ */
+function writesOfTheNextUser(state: MockState, table: string): number {
+  const writes = [...insertCallsOf(state, table), ...patchCallsOf(state, table)];
+
+  return writes.filter((write) => write.sub === USER_ID_TWO).length;
+}
+
+/**
+ * Waits for the read of the customers that the paint of a change asks for - the
+ * test holds that read, so the page that was there stays on the screen.
+ *
+ * THE BARRIER OF THE STALE PAGE
+ *   A test that clicks Save before the read of the paint is on its way proves
+ *   nothing: the paint could still land and take the form away.  The barrier
+ *   waits for the request of that read - from here on the answer cannot arrive
+ *   before the release of the test.
+ *
+ * @param state       the state of the fake
+ * @param readsBefore the number of the reads of the customers before
+ */
+async function theHeldPaintCame(state: MockState, readsBefore: number): Promise<void> {
+  await expect
+    .poll(() => requestsToTheTable(state, 'customers', 'GET'))
+    .toBeGreaterThan(readsBefore);
+}
+
+/**
+ * Another tab of the same browser signs in as the second user and this tab
+ * hears of it - and the paint of the next user is on its way and HELD.
+ *
+ * @param context     the browser
+ * @param page        the page of the reader that is gone
+ * @param state       the state of the fake
+ * @param readsBefore the number of the reads of the customers before
+ */
+async function anotherUserSignsIn(
+  context: BrowserContext,
+  page: Page,
+  state: MockState,
+  readsBefore: number,
+): Promise<void> {
+  await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+  await waitForTheSessionOf(page, USER_ID_TWO);
+
+  await theHeldPaintCame(state, readsBefore);
+}
+
+test.describe('H1-H6: a form of UI-4b that is still on the screen after another user signed in', () => {
+  test('H1: the stale CREATE form of a customer sends NOTHING after another user signed in', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    await listenForSessions(page);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="name"]').fill('E2E UI4 Customer Of The Next User');
+
+    // THE READ OF THE CUSTOMERS IS HELD - the paint of the next user may not
+    // land before the save of the stale form.
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      // ANOTHER USER - the session of a browser belongs to its tabs.
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      // THE FORM OF THE READER THAT IS GONE IS STILL THE FORM OF THE SCREEN.
+      await expect(form).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'customers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new customer sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customers')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'customers')).toBe(0);
+
+      // THE "DATABASE" OF THE FAKE HAS NO ROW OF THE NEXT USER.
+      expect(state.customers.filter((customer) => customer.created_by === USER_ID_TWO)).toEqual(
+        [],
+      );
+    } finally {
+      release();
+    }
+  });
+
+  test('H2: the stale EDIT form of a customer sends NOTHING after another user signed in', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SWITCH - the listener of the stale form
+      // puts its own touched set back and the body of the write is not empty.
+      await form.locator('input[name="address"]').fill('E2E UI4 Address Of The Next User');
+
+      const wrote = aWriteCameTo(page, 'customers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the customer sent a write').toBe(false);
+      expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+      expect(insertCallsOf(state, 'customers')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'customers')).toBe(0);
+
+      // THE ROW OF THE CUSTOMER IS THE ROW THAT IT WAS.
+      const stored = state.customers.find((customer) => customer.id === CUSTOMER_UI4B_ONE.id);
+
+      expect(stored?.address).toBe(CUSTOMER_UI4B_ONE.address);
+    } finally {
+      release();
+    }
+  });
+
+  test('H3: the stale CREATE form of a contact sends NOTHING after another user signed in and a second Add contact', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="full_name"]').fill('E2E UI4 Contact Of The Next User');
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      // THE SECOND ADD CONTACT - on the page of the reader that is gone.  The
+      // state takes the scope of the create back and the stale form matches.
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+
+      await page.getByRole('button', { name: /^add contact$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new contact sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'customer_contacts')).toBe(0);
+
+      // THE CUSTOMER HAS NO CONTACT THAT THE NEXT USER MADE.
+      expect(
+        state.contacts.filter((contact) => contact.full_name === 'E2E UI4 Contact Of The Next User'),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('H4: the stale EDIT form of a contact sends NOTHING after another user signed in and a second Edit', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const row = page.locator(`tr[data-id="${CONTACT_UI4B_TWO.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(contactEditForm(CONTACT_UI4B_TWO.id));
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      // THE SECOND EDIT OF THE SAME CONTACT - on the page of the reader that
+      // is gone: the state takes the very same scope back.
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SECOND CLICK.
+      await form.locator('input[name="phone"]').fill('0800009999');
+
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the contact sent a write').toBe(false);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'customer_contacts')).toBe(0);
+
+      // THE ROW OF THE CONTACT IS THE ROW THAT IT WAS.
+      const stored = state.contacts.find((contact) => contact.id === CONTACT_UI4B_TWO.id);
+
+      expect(stored?.phone).toBe(CONTACT_UI4B_TWO.phone);
+    } finally {
+      release();
+    }
+  });
+
+  test('H5: the stale CREATE form of a document sends NOTHING after another user signed in and a second Add document', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="document_type"]').fill('E2E UI4 POD Of The Next User');
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+
+      await page.getByRole('button', { name: /^add document$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new document sent a write').toBe(false);
+      expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'pod_checklist_items')).toBe(0);
+
+      expect(
+        state.podItems.filter((item) => item.document_type === 'E2E UI4 POD Of The Next User'),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('H6: the stale EDIT form of a document sends NOTHING after another user signed in and a second Edit', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const row = page.locator(`tr[data-id="${POD_ITEM_UI4B_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(podEditForm(POD_ITEM_UI4B_ONE.id));
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SECOND CLICK.
+      await form.locator('input[name="document_type"]').fill('E2E UI4 POD Edited By The Next User');
+
+      const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the document sent a write').toBe(false);
+      expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'pod_checklist_items')).toBe(0);
+
+      const stored = state.podItems.find((item) => item.id === POD_ITEM_UI4B_ONE.id);
+
+      expect(stored?.document_type).toBe(POD_ITEM_UI4B_ONE.document_type);
+    } finally {
+      release();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE FORM OF A CUSTOMER THAT THE READER LEFT - R2-4k, R2-4e
+//
+// THE DEFECT (the 15e review of Dennis, the should-fix)
+//   The saves of the customer create and of the customer edit have no guard at
+//   all: a form that is still on the screen of a page that was left writes.
+//   The forms of the contact and of the checklist have that guard - these two
+//   tests are the same proof for the two forms of the customer.
+// ---------------------------------------------------------------------------
+
+test.describe('R2-4k / R2-4e: the form of a customer that is no longer open', () => {
+  test('R2-4k: the stale CREATE form of a customer sends NOTHING when it is saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await expect(page).toHaveURL(/\/customers$/);
+
+    await page.getByRole('button', { name: /^create customer$/i }).click();
+
+    const form = page.locator(FORM.customerCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="name"]').fill('E2E UI4 Customer Stale');
+
+    // THE WALK TO THE LOADS - the read of the loads is held, so the list of
+    // the customers is still on the screen after the walk.
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'customers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new customer sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customers')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+    } finally {
+      release();
+    }
+  });
+
+  test('R2-4e: the stale EDIT form of a customer sends NOTHING when it is saved', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE WALK - the listener of the stale form puts
+      // its own touched set back, so the body of the write is not empty.
+      await form.locator('input[name="address"]').fill('E2E UI4 Address After The Walk');
+
+      const wrote = aWriteCameTo(page, 'customers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the customer sent a write').toBe(false);
+      expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+      expect(insertCallsOf(state, 'customers')).toHaveLength(0);
+
+      const stored = state.customers.find((customer) => customer.id === CUSTOMER_UI4B_ONE.id);
+
+      expect(stored?.address).toBe(CUSTOMER_UI4B_ONE.address);
+    } finally {
+      release();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE FORM OF A CONTACT THAT IS NOT THE FORM THAT WAS OPENED - R2-4n
+//
+// THE MUTANT
+//   "The scope compare always passes" - the guard of the contact compares the
+//   scope of the form that was sent with the scope of the form that is open,
+//   and a mutant that compares nothing lets EVERY stale form through.  The
+//   walk-away tests of M1 open no form after the walk, so the mutant survives
+//   them: this test opens the edit of ANOTHER contact on the page that was
+//   left and saves the form that is still there.
+// ---------------------------------------------------------------------------
+
+test.describe('R2-4n: the stale form of a contact when another form of the same kind is open', () => {
+  test('R2-4n: the stale EDIT form of a contact sends NOTHING when the edit of ANOTHER contact was opened', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    const rowOfZulu = page.locator(`tr[data-id="${CONTACT_UI4B_TWO.id}"]`);
+
+    await rowOfZulu.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(contactEditForm(CONTACT_UI4B_TWO.id));
+
+    await expect(form).toBeVisible();
+
+    // THE WALK TO THE LOADS - the read of the loads is held, so the page of
+    // the customer stays on the screen.
+    const releaseTheLoads = holdTable(state, 'loads');
+    // AND THE READ OF THE DETAIL THAT FOLLOWS THE BACK OF THE BROWSER.
+    const releaseTheDetail = holdTable(state, 'customers');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      // THE BACK OF THE BROWSER - to the very same customer.
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await page.goBack();
+
+      await expect(page).toHaveURL(/\/customers\/[0-9a-f-]{36}$/i);
+
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      // THE EDIT OF ANOTHER CONTACT - on the page that was left.
+      const readsBeforeTheEdit = requestsToTheTable(state, 'customers', 'GET');
+
+      await page
+        .locator(`tr[data-id="${CONTACT_UI4B_ONE.id}"]`)
+        .getByRole('button', { name: /^edit$/i })
+        .click();
+
+      await theHeldPaintCame(state, readsBeforeTheEdit);
+
+      // THE FORM OF ZULU IS STILL THE FORM OF THE SCREEN - it is the stale one.
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SECOND EDIT - the mutant would write it.
+      await form.locator('input[name="phone"]').fill('0800009999');
+
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the contact sent a write').toBe(false);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+
+      const stored = state.contacts.find((contact) => contact.id === CONTACT_UI4B_TWO.id);
+
+      expect(stored?.phone).toBe(CONTACT_UI4B_TWO.phone);
+    } finally {
+      releaseTheDetail();
+      releaseTheLoads();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U4b-D1 .. U4b-D6 - THE ROLE OF THE SAME READER GOES DOWN WHILE A FORM OF
+// UI-4b IS OPEN (the should-fix of Dennis).
+//
+// THE DEFECT
+//   The auth callback of src/main.ts clears the forms of UI-4b and of UI-5 on
+//   a SIGNED_OUT, on a PASSWORD_RECOVERY and on a session of ANOTHER user -
+//   and on nothing else.  A role that goes DOWN under the very same user
+//   (administration becomes finance while the reader is at work) is not one of
+//   them:
+//     * a refresh of the token of the SAME user is not a change of the reader,
+//       so clearUi4bForms is not called and ui4bOpenToken does not move;
+//     * the row of app_users IS read again (profileLoaded = false) and the new
+//       role is stored - but nothing clears the form that is open;
+//     * no save handler of UI-4b asks the role whether it may write.
+//   The buttons of the new role are gone from the screen and the form of the
+//   old role is still there: the reader may still send a write.
+//
+// THE RLS STILL HOLDS
+//   The fake refuses a write of finance with the refusal of the RLS, so the
+//   database is not wrong: what these tests ask for is that the write is not
+//   SENT at all - a should-fix and not a must-fix.
+//
+// THE TRIGGER - NO SIGN OUT AND NO OTHER USER
+//   The row of app_users of the caller now says the other role and the token
+//   of the SAME user is refreshed: the session of the browser is written with
+//   a life of ONE tick of the SDK and the tab comes back, so that the SDK
+//   refreshes it.  Every test proves that the refresh really happened
+//   (refreshCalls), that NO logout went out (logoutCalls) and that the user of
+//   the fake is still the first one (currentUserId).
+//   THE PAGE IS NEVER RELOADED.
+//
+// THE RED OF THIS BLOCK
+//   D1/D3/D5 - the form is still on the screen when the app knows the role.
+//   D2/D4/D6 - the read of the paint is HELD, so the stale form is the form of
+//   the screen, and the Save of it sends a POST or a PATCH.
+// ---------------------------------------------------------------------------
+
+/**
+ * The role of the SAME reader goes down - the row of app_users of the caller
+ * now says the other role and the token of the same user is refreshed.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ * @param role  the role that the row of app_users says now
+ */
+async function theRoleOfTheSameReaderGoesDown(
+  page: Page,
+  state: MockState,
+  role: string,
+): Promise<void> {
+  // THE ROW OF app_users OF THE CALLER - the same user, another role.
+  state.role = role;
+
+  // THE SESSION OF THE BROWSER EXPIRES WITHIN ONE TICK OF THE SDK - the tick
+  // reads the session of the storage.
+  await writeSession(page, 30);
+
+  // THE TAB COMES BACK - the SDK starts its ticker again and the first tick
+  // refreshes a session that is about to expire.
+  await switchTab(page);
+
+  // THE TOKEN OF THE SAME USER WAS REALLY REFRESHED.
+  await expect.poll(() => state.refreshCalls.length, { timeout: 20_000 }).toBeGreaterThan(0);
+
+  // NO SIGN OUT AND NO OTHER USER - the reader of this tab is the reader that
+  // was there.
+  expect(state.logoutCalls, 'a logout went out').toEqual([]);
+  expect(state.currentUserId, 'the session belongs to another user').toBe(USER_ID);
+}
+
+/**
+ * Waits until the app KNOWS the new role - the buttons that write are gone
+ * from the screen of the customer, because the row of app_users was read
+ * again and the paint of the new role is on the screen.
+ *
+ * @param page the page of the browser
+ */
+async function theAppKnowsTheNewRole(page: Page): Promise<void> {
+  await expect(page.getByRole('button', { name: /^edit$/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^add contact$/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^add document$/i })).toHaveCount(0);
+}
+
+test.describe('U4b-D1 .. U4b-D6: the role of the SAME reader goes down while a form of UI-4b is open', () => {
+  test('U4b-D1: the EDIT form of a customer is GONE when the role of the same reader went down', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await expect(form).toBeVisible();
+
+    await theRoleOfTheSameReaderGoesDown(page, state, 'finance');
+
+    // THE APP KNOWS THE NEW ROLE - the buttons that write are gone.
+    await theAppKnowsTheNewRole(page);
+
+    // AND THE FORM OF THE ROLE THAT IS GONE IS GONE TOO.
+    await expect(form, 'the edit form of the customer is still on the screen').toHaveCount(0);
+  });
+
+  test('U4b-D2: the stale EDIT form of a customer sends NOTHING after the role of the same reader went down', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.customerEdit);
+
+    await expect(form).toBeVisible();
+
+    // THE READ OF THE CUSTOMERS IS HELD - the paint of the new role may not
+    // land before the save of the form that is still on the screen.
+    const release = holdTable(state, 'customers');
+
+    try {
+      const profileReadsBefore = requestsToTheTable(state, 'app_users', 'GET');
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await theRoleOfTheSameReaderGoesDown(page, state, 'finance');
+
+      // THE ROW OF app_users WAS READ AGAIN - the app has the new role.
+      await expect
+        .poll(() => requestsToTheTable(state, 'app_users', 'GET'))
+        .toBeGreaterThan(profileReadsBefore);
+
+      // THE PAINT OF THE NEW ROLE IS ON ITS WAY AND HELD.
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE DOWNGRADE - the body of the write is not
+      // empty and the save is not a "No change was saved.".
+      await form.locator('input[name="sage_code"]').fill('E2EUI4DOWNGRADED');
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'customers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the customer sent a write').toBe(false);
+      expect(patchCallsOf(state, 'customers')).toHaveLength(0);
+      expect(insertCallsOf(state, 'customers')).toHaveLength(0);
+
+      // THE ROW OF THE FAKE IS THE ROW THAT IT WAS.
+      const stored = state.customers.find((customer) => customer.id === CUSTOMER_UI4B_ONE.id);
+
+      expect(stored?.sage_code).toBe(CUSTOMER_UI4B_ONE.sage_code);
+    } finally {
+      release();
+    }
+  });
+
+  test('U4b-D3: the CREATE form of a contact is GONE when the role of the same reader went down', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await expect(form).toBeVisible();
+
+    await theRoleOfTheSameReaderGoesDown(page, state, 'finance');
+
+    await theAppKnowsTheNewRole(page);
+
+    await expect(form, 'the form of the new contact is still on the screen').toHaveCount(0);
+  });
+
+  test('U4b-D4: the stale CREATE form of a contact sends NOTHING after the role of the same reader went down', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add contact$/i }).click();
+
+    const form = page.locator(FORM.contactCreate);
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const profileReadsBefore = requestsToTheTable(state, 'app_users', 'GET');
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await theRoleOfTheSameReaderGoesDown(page, state, 'finance');
+
+      await expect
+        .poll(() => requestsToTheTable(state, 'app_users', 'GET'))
+        .toBeGreaterThan(profileReadsBefore);
+
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE DOWNGRADE - the body of the insert is the
+      // body of a real contact.
+      await form.locator('input[name="full_name"]').fill('E2E UI4 Contact Of The Downgrade');
+
+      const wrote = aWriteCameTo(page, 'customer_contacts');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the contact sent a write').toBe(false);
+      expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
+      expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
+
+      // THE CUSTOMER HAS NO CONTACT OF THE DOWNGRADE.
+      expect(
+        state.contacts.filter(
+          (contact) => contact.full_name === 'E2E UI4 Contact Of The Downgrade',
+        ),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('U4b-D5: the CREATE form of an item of the checklist is GONE when the role of the same reader went down', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await expect(form).toBeVisible();
+
+    await theRoleOfTheSameReaderGoesDown(page, state, 'finance');
+
+    await theAppKnowsTheNewRole(page);
+
+    await expect(form, 'the form of the new item is still on the screen').toHaveCount(0);
+  });
+
+  test('U4b-D6: the stale CREATE form of an item of the checklist sends NOTHING after the role of the same reader went down', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi4bRows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openCustomer(page, CUSTOMER_UI4B_ONE);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = page.locator(FORM.podCreate);
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'customers');
+
+    try {
+      const profileReadsBefore = requestsToTheTable(state, 'app_users', 'GET');
+      const readsBefore = requestsToTheTable(state, 'customers', 'GET');
+
+      await theRoleOfTheSameReaderGoesDown(page, state, 'finance');
+
+      await expect
+        .poll(() => requestsToTheTable(state, 'app_users', 'GET'))
+        .toBeGreaterThan(profileReadsBefore);
+
+      await theHeldPaintCame(state, readsBefore);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE DOWNGRADE - the body of the insert is the
+      // body of a real item.
+      await form.locator('input[name="document_type"]').fill('E2E UI4 POD Of The Downgrade');
+
+      const wrote = aWriteCameTo(page, 'pod_checklist_items');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the item sent a write').toBe(false);
+      expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+      expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
+
+      // THE CUSTOMER HAS NO ITEM OF THE DOWNGRADE.
+      expect(
+        state.podItems.filter((item) => item.document_type === 'E2E UI4 POD Of The Downgrade'),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
   });
 });

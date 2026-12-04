@@ -11,7 +11,7 @@ the drivers and the milestones) is built with that, the **clean-up PR 2**
 (the retry of the deadlock of the milestone) is built with that and the
 **clean-up PR 3** (the lock of the first attempt of the guard is not a close)
 is built with that: the suite
-has **1648 tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1166**
+has **1665 tests** - the **297** tests of the files 01 to 12 (PR1 and PR2), the **1166**
 tests of the files 13 to 30 (the onboarding records, the Storage objects, the
 delivered lock, the carried-over fixes, the review rounds 1 to 8 of Dennis -
 the must-fixes, the small should-fixes, the closure races, the decisions of
@@ -20,18 +20,22 @@ the indexes, the policies, the audit of the delivered legs and the money), the
 **107** tests of the file 31 (BE-1: the seven new columns of the loads, the
 three new columns of the legs, the table of the milestones, the normalisation
 of the text, the access matrix, the locks of the milestones and the rules of
-the milestones), the **16** tests of the concurrency test and the **62** tests
-of the upgrade test.  (A number of a MERGED file is history: the header of
-the migration of BE-1 names the "98 assertions" of the file 31 - that was the
-count of the TESTS-FIRST commit of BE-1, the commit that declared the rules
-before the migration existed; the file carries 107 assertions today.)  The migrations are **30** in all: the **nine** of PR1
+the milestones), the **17** tests of the file 32 (UI-6: the two RESTRICTIVE
+policies of storage.objects refuse the UPDATE and the DELETE of an onboarding
+object for anon and for authenticated), the **16** tests of the concurrency
+test and the **62** tests of the upgrade test.  (A number of a MERGED file is
+history: the header of the migration of BE-1 names the "98 assertions" of the
+file 31 - that was the count of the TESTS-FIRST commit of BE-1, the commit
+that declared the rules before the migration existed; the file carries 107
+assertions today.)  The migrations are **31** in all: the **nine** of PR1
 and PR2, the **17** of PR3 (the records, the rules, the Storage objects, the
 delivered lock, the review round 1, the cancelled lock, the blank payment
 schedule, the review round 2 and the review rounds 3 to 8), the **one** of the
 clean-up PR 1 (`20261123100000_cleanup1.sql`), the **one** of BE-1
 (`20261123110000_be1.sql`), the **one** of the clean-up PR 2
-(`20261123120000_cleanup2.sql`) and the **one** of the clean-up PR 3
-(`20261202090000_cleanup3.sql`).
+(`20261123120000_cleanup2.sql`), the **one** of the clean-up PR 3
+(`20261202090000_cleanup3.sql`) and the **one** of UI-6
+(`20261204110000_ui6_storage_restrictive.sql`).
 `SUMMARY: planned=823 passed=805 failed=18` before the migration of the
 cancelled lock (see `docs/test-run-pr3-r1-cancelled-before.txt`) - the 18 red
 assertions are the cancelled lock and the tests that its decision changed.
@@ -195,7 +199,7 @@ assertions were RED against the head 911a9c3:
 | --- | --- |
 | `supabase/local/00_supabase_stub.sql` | LOCAL ONLY imitation of Supabase (`anon` / `authenticated` / `service_role`, schema `auth`, `auth.users`, `auth.uid()`, `auth.jwt()`). Never deployed. |
 | `supabase/local/01_storage_stub.sql` | LOCAL ONLY imitation of the Supabase Storage (schema `storage`, `storage.buckets`, `storage.objects`, `storage.foldername()`, `storage.filename()`). Never deployed, and NEVER a migration - the storage schema belongs to the platform. |
-| `supabase/migrations/*.sql` | the real migrations, applied in filename order. They never touch the `auth` schema, so they stay valid on real Supabase.  The last one is `20261202090000_cleanup3.sql` (the clean-up PR 3: the lock of the FIRST attempt of the guard of the milestones is not a close - the error of the lock is re-raised on the first attempt and the second attempt refuses in the neutral words of the LOCKED parent).  The one before it is `20261123120000_cleanup2.sql` (the clean-up PR 2: the tables and the columns that nothing used are gone, and the columns of the money of the legs carry their own rules).  The one before that one is `20261123110000_be1.sql` (BE-1: the seven new columns of the loads, the three new columns of the legs, the table of the milestones and the rules of the driver). |
+| `supabase/migrations/*.sql` | the real migrations, applied in filename order. They never touch the `auth` schema, so they stay valid on real Supabase.  The last one is `20261204110000_ui6_storage_restrictive.sql` (UI-6, PR #18: two RESTRICTIVE policies on storage.objects refuse the UPDATE and the DELETE of an onboarding object for anon and for authenticated - a permissive policy that is added later may not open the door again).  The one before it is `20261202090000_cleanup3.sql` (the clean-up PR 3: the lock of the FIRST attempt of the guard of the milestones is not a close - the error of the lock is re-raised on the first attempt and the second attempt refuses in the neutral words of the LOCKED parent).  The one before that one is `20261123120000_cleanup2.sql` (the clean-up PR 2: the tables and the columns that nothing used are gone, and the columns of the money of the legs carry their own rules). |
 | `tests/helpers.sql` | the `tap` helper toolkit (`tap.ok`, `tap.is_count`, `tap.throws`, `tap.lives`, `tap.login`, ...). |
 | `tests/seed.sql` | shared seed data (made-up users, customers, transporters, vehicles, loads, legs, leg financials). |
 | `tests/NN_*.sql` | the test files, one per area, each with `-- plan: N` in the first line. |

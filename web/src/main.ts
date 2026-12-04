@@ -95,6 +95,11 @@ import {
   uploadComplianceObject,
   isAConflictOfStorage,
   signComplianceObject,
+  fetchApprovalRequests,
+  createApprovalRequest,
+  decideApprovalRequest,
+  approveTransporter,
+  confirmPaymentSchedule,
 } from './api';
 import type {
   ComplianceDocumentRow,
@@ -116,7 +121,7 @@ import type {
   VehicleRow,
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
-import { closeOpenConfirms, confirmClose } from './confirm';
+import { closeOpenConfirms, confirmClose, openActionConfirm } from './confirm';
 import {
   contactInsert,
   contactUpdate,
@@ -147,6 +152,21 @@ import {
   routeFor,
   type Profile,
 } from './roles';
+import {
+  APPROVAL_ACTION_GONE,
+  APPROVAL_ROLE_REFUSAL,
+  APPROVE_TRANSPORTER_DIALOG,
+  CONFIRM_SCHEDULE_DIALOG,
+  approvalDecision,
+  approvalInsert,
+  canCreateApprovals,
+  canReadApprovals,
+  mayDecideRequest,
+  mayFinaliseRequest,
+  type ApprovalOperation,
+  type ApprovalRow,
+} from './approvals';
+import { renderApprovalSection } from './views/approvals';
 import { isValidReason } from './reason';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
@@ -188,6 +208,7 @@ import {
   renderGitExpiryList,
   renderTransporterDetail,
   renderTransporterList,
+  APPROVAL_HOLDER,
   COMPLIANCE_HOLDER,
   DRIVER_CREATE_SCOPE,
   TRANSPORTER_CREATE_SCOPE,
@@ -5100,6 +5121,555 @@ async function paintTheComplianceSection(
   paintTheSectionOfTheDocuments(trucks, drivers);
 }
 
+// ---------------------------------------------------------------------------
+// UI-7 - THE APPROVAL REQUESTS OF A TRANSPORTER
+//
+// THE SECTION
+//   The requests live in a SECTION of the screen of the transporter, below
+//   the compliance documents.  There is no route and no nav item of their
+//   own: the reader opens a transporter and the requests are there.
+//
+// THE TOKEN OF THE OPEN
+//   Every form of UI-7 carries the token of the open that opened it.  The
+//   token moves on every open, on every throw-away, on every sign in - the
+//   same user as well - and on every change of the role.  A form whose token
+//   is old sends NOTHING: it may not write under a session that is not the
+//   session of the open.
+//
+// THE WRITES
+//   A write that is not made is NEVER silent: the reader is told, in the
+//   words of D18, that nothing was saved.
+//
+// THE MONEY
+//   No amount is read and no amount is written.  The payment schedule is
+//   opaque text and it is shown as it is stored.
+// ---------------------------------------------------------------------------
+
+/** The token of the open of UI-7 - it moves on every open. */
+let ui7OpenToken = 0;
+
+/** The operation of the open form of the preparation - null when none is. */
+let approvalCreateOpen: string | null = null;
+
+/** The note that was typed - it lives in the memory of the tab. */
+let approvalNoteDraft: string | null = null;
+
+/** The id of the request of the open form of a decision - null when none is. */
+let approvalDecisionOpen: string | null = null;
+
+/** The rows of the requests of the transporter of the screen. */
+let approvalRequests: ApprovalRow[] = [];
+
+/** The exact words of a read that FAILED - null when the read was fine. */
+let approvalReadError: string | null = null;
+
+/** The words of a refusal of the section. */
+let approvalMessage: string | null = null;
+
+/** The final step that waits for an answer - null when there is none. */
+let approvalFinal: {
+  id: string;
+  operation: string;
+  token: number;
+  userId: string | null;
+} | null = null;
+
+/**
+ * Moves the token of the open of UI-7.
+ */
+function moveTheUi7OpenToken(): void {
+  ui7OpenToken += 1;
+}
+
+/**
+ * Stamps the token of the open on the forms of UI-7 that are on the screen.
+ *
+ * @param node the node that was built
+ */
+function stampTheUi7OpenToken(node: HTMLElement): void {
+  for (const form of node.querySelectorAll('form[data-form^="approval-"]')) {
+    form.setAttribute('data-open-token', String(ui7OpenToken));
+  }
+}
+
+/**
+ * Whether the node carries the token of the open of NOW.
+ *
+ * @param node the node that was built
+ * @returns true when the node is of the open of now
+ */
+function carriesTheUi7Token(node: HTMLElement): boolean {
+  return node.getAttribute('data-open-token') === String(ui7OpenToken);
+}
+
+/**
+ * Throws the forms of UI-7 away - NOTHING is written.
+ *
+ * @param withTheDialog true when the pop-up of the final step goes as well
+ */
+function clearUi7Forms(withTheDialog = true): void {
+  moveTheUi7OpenToken();
+
+  approvalCreateOpen = null;
+  approvalNoteDraft = null;
+  approvalDecisionOpen = null;
+  approvalMessage = null;
+
+  if (withTheDialog) {
+    approvalFinal = null;
+
+    for (const dialog of document.querySelectorAll('dialog.action-confirm')) {
+      dialog.remove();
+    }
+  }
+}
+
+/**
+ * The id of the reader of now.
+ *
+ * @returns the id of the reader, or null when there is none
+ */
+function theIdOfTheReader(): string | null {
+  return session === null ? null : session.user.id;
+}
+
+/**
+ * Paints the section of the requests - and nothing else: no read, no write
+ * and no await, so that a message may be shown while a paint is on its way.
+ */
+function paintTheSectionOfTheApprovals(): void {
+  const holder = document.querySelector(`[${APPROVAL_HOLDER}]`);
+
+  if (holder === null) return;
+
+  const transporter = transporterOfTheScreen;
+
+  if (transporter === null) return;
+
+  const section = renderApprovalSection({
+    transporter: {
+      id: transporter.id,
+      status: transporter.status ?? 'draft',
+      payment_schedule: transporter.payment_schedule ?? null,
+      payment_schedule_confirmed_by: transporter.payment_schedule_confirmed_by ?? null,
+    },
+    requests: approvalRequests,
+    role: profile?.role ?? null,
+    userId: theIdOfTheReader(),
+    readError: approvalReadError,
+    openCreate: approvalCreateOpen,
+    draft: approvalNoteDraft,
+    openDecision: approvalDecisionOpen,
+    message: approvalMessage,
+    onRequestCreate: handleApprovalCreateOpen,
+    onCreateCancel: handleApprovalCreateCancel,
+    onCreateTyped: handleApprovalCreateTyped,
+    onCreateSave: handleApprovalCreateSave,
+    onDecideOpen: handleApprovalDecisionOpen,
+    onDecideCancel: handleApprovalDecisionCancel,
+    onDecideSubmit: handleApprovalDecisionSubmit,
+    onFinal: handleApprovalFinalOpen,
+  });
+
+  stampTheUi7OpenToken(section);
+
+  holder.replaceChildren(section);
+}
+
+/**
+ * Shows the words of a refusal of the section - the reader is told that
+ * nothing was saved.
+ *
+ * @param text the words
+ */
+function paintTheUi7MessageNow(text: string): void {
+  approvalMessage = text;
+
+  paintTheSectionOfTheApprovals();
+}
+
+/**
+ * Reads the requests of the transporter and paints the section of them.
+ *
+ * @param transporterId the id of the transporter
+ * @param stamp         the stamp of the render
+ * @param screen        the stamp of the screen
+ */
+async function paintTheApprovalSection(
+  transporterId: string,
+  stamp: RenderStamp,
+  screen: ScreenStamp,
+): Promise<void> {
+  let rows: ApprovalRow[] = [];
+  let failure: string | null = null;
+
+  try {
+    rows = await fetchApprovalRequests(transporterId);
+  } catch (error) {
+    failure = wordsOfTheRefusal(error);
+  }
+
+  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+  if (!isCurrent(stamp) || screenMoved(screen)) return;
+
+  approvalRequests = rows;
+  approvalReadError = failure;
+
+  paintTheSectionOfTheApprovals();
+}
+
+/**
+ * The reader asks for the form of the preparation of a request.
+ *
+ * @param operation the operation of the request
+ */
+function handleApprovalCreateOpen(operation: string): void {
+  if (writing) return;
+
+  // THE FORM IS AN OPEN - the token moves on with it.
+  moveTheUi7OpenToken();
+
+  approvalCreateOpen = operation;
+  approvalDecisionOpen = null;
+  approvalMessage = null;
+
+  void render();
+}
+
+/**
+ * The reader throws the form of the preparation away - NOTHING is written.
+ */
+function handleApprovalCreateCancel(): void {
+  if (writing) return;
+
+  moveTheUi7OpenToken();
+
+  approvalCreateOpen = null;
+  approvalNoteDraft = null;
+  approvalMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the preparation - the note lives in
+ * the memory of the tab, so that a redraw of the same reader keeps it.
+ *
+ * @param note the note that was typed
+ */
+function handleApprovalCreateTyped(note: string): void {
+  approvalNoteDraft = note;
+}
+
+/**
+ * The reader sends the form of the preparation.
+ *
+ * @param note    the note that was typed
+ * @param form    the form that was sent
+ * @param userId  the id of the reader of the open
+ */
+async function handleApprovalCreateSave(
+  note: string,
+  form: HTMLFormElement,
+  userId: string | null,
+): Promise<void> {
+  if (writing) return;
+
+  const operation = approvalCreateOpen;
+
+  if (operation === null) return;
+
+  // THE FORM IS OF AN OPEN THAT IS GONE - it sends NOTHING.
+  if (!carriesTheUi7Token(form)) {
+    if (userId === theIdOfTheReader()) paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  const role = profile?.role ?? null;
+
+  if (!canCreateApprovals(role)) {
+    paintTheUi7MessageNow(APPROVAL_ROLE_REFUSAL);
+
+    return;
+  }
+
+  const transporter = transporterOfTheScreen;
+
+  if (transporter === null) return;
+
+  const token = ui7OpenToken;
+
+  writing = true;
+  approvalMessage = null;
+
+  const result = await createApprovalRequest(
+    approvalInsert(transporter.id, operation as ApprovalOperation, note),
+  );
+
+  writing = false;
+
+  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+  if (token !== ui7OpenToken) return;
+
+  if (!result.ok) {
+    paintTheUi7MessageNow(result.message ?? NO_CHANGE);
+
+    return;
+  }
+
+  approvalCreateOpen = null;
+  approvalNoteDraft = null;
+
+  void render();
+}
+
+/**
+ * The reader asks for the form of the decision of a request.
+ *
+ * @param id the id of the request
+ */
+function handleApprovalDecisionOpen(id: string): void {
+  if (writing) return;
+
+  moveTheUi7OpenToken();
+
+  approvalDecisionOpen = id;
+  approvalCreateOpen = null;
+  approvalMessage = null;
+
+  void render();
+}
+
+/**
+ * The reader throws the form of a decision away - NOTHING is written.
+ */
+function handleApprovalDecisionCancel(): void {
+  if (writing) return;
+
+  moveTheUi7OpenToken();
+
+  approvalDecisionOpen = null;
+  approvalMessage = null;
+
+  void render();
+}
+
+/**
+ * The reader sends the form of the decision of a request.
+ *
+ * @param id       the id of the request
+ * @param decision the decision of the reader
+ * @param form     the form that was sent
+ * @param userId   the id of the reader of the open
+ */
+async function handleApprovalDecisionSubmit(
+  id: string,
+  decision: 'approved' | 'rejected',
+  form: HTMLFormElement,
+  userId: string | null,
+): Promise<void> {
+  if (writing) return;
+
+  // THE FORM IS OF AN OPEN THAT IS GONE - it sends NOTHING.
+  if (!carriesTheUi7Token(form)) {
+    if (userId === theIdOfTheReader()) paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  const role = profile?.role ?? null;
+  const row = approvalRequests.find((one) => one.id === id) ?? null;
+
+  if (row === null || !mayDecideRequest(row, theIdOfTheReader() ?? '', role)) {
+    paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  const token = ui7OpenToken;
+
+  writing = true;
+  approvalMessage = null;
+
+  const result = await decideApprovalRequest(id, approvalDecision(decision));
+
+  writing = false;
+
+  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+  if (token !== ui7OpenToken) return;
+
+  if (!result.ok) {
+    paintTheUi7MessageNow(result.message ?? NO_CHANGE);
+
+    return;
+  }
+
+  approvalDecisionOpen = null;
+
+  void render();
+}
+
+/**
+ * The reader asks for the final step of a request.
+ *
+ * @param id        the id of the request
+ * @param operation the operation of the request
+ */
+async function handleApprovalFinalOpen(id: string, operation: string): Promise<void> {
+  if (writing) return;
+
+  const role = profile?.role ?? null;
+  const callerId = theIdOfTheReader();
+  const transporter = transporterOfTheScreen;
+
+  if (transporter === null || callerId === null) return;
+
+  const row = approvalRequests.find((one) => one.id === id) ?? null;
+
+  if (row === null) return;
+
+  if (
+    !mayFinaliseRequest(
+      approvalRequests,
+      row,
+      callerId,
+      role,
+      operation,
+      {
+        status: transporter.status ?? 'draft',
+        payment_schedule_confirmed_by: transporter.payment_schedule_confirmed_by,
+      },
+    )
+  ) {
+    paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  const token = ui7OpenToken;
+
+  const wording =
+    operation === 'payment_schedule_confirmation'
+      ? CONFIRM_SCHEDULE_DIALOG
+      : APPROVE_TRANSPORTER_DIALOG;
+
+  // THE SCHEDULE IS OPAQUE TEXT - it is shown as it is stored and it is never
+  // parsed and never summed.
+  const detail =
+    operation === 'payment_schedule_confirmation'
+      ? transporter.payment_schedule ?? '-'
+      : null;
+
+  const confirm = openActionConfirm(wording, detail);
+
+  confirm.dialog.setAttribute('data-open-token', String(token));
+
+  approvalFinal = { id, operation, token, userId: callerId };
+
+  const yes = await confirm.answered;
+
+  if (approvalFinal !== null && approvalFinal.id === id) approvalFinal = null;
+
+  if (!yes) return;
+
+  await handleApprovalFinalWrite(id, operation, token, callerId);
+}
+
+/**
+ * The final step of a request - the read that comes first, the write that
+ * comes second.
+ *
+ * @param id        the id of the request
+ * @param operation the operation of the request
+ * @param token     the token of the open that opened the final step
+ * @param callerId  the id of the caller
+ */
+async function handleApprovalFinalWrite(
+  id: string,
+  operation: string,
+  token: number,
+  callerId: string,
+): Promise<void> {
+  const transporter = transporterOfTheScreen;
+
+  if (transporter === null) return;
+
+  // THE READ THAT COMES FIRST - the rows of the requests and the transporter
+  // are asked for AGAIN, so that the final step acts on what the database
+  // says NOW and not on what the screen said when it was opened.
+  let freshRequests: ApprovalRow[] = [];
+  let freshTransporter: TransporterDetailRow | null = null;
+
+  try {
+    [freshRequests, freshTransporter] = await Promise.all([
+      fetchApprovalRequests(transporter.id),
+      fetchTransporter(transporter.id),
+    ]);
+  } catch (error) {
+    if (token !== ui7OpenToken) return;
+
+    paintTheUi7MessageNow(wordsOfTheRefusal(error));
+
+    return;
+  }
+
+  // THE OPEN THAT OPENED THE FINAL STEP IS GONE - it writes NOTHING.
+  if (token !== ui7OpenToken) {
+    if (callerId === theIdOfTheReader()) paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  const role = profile?.role ?? null;
+  const row = freshRequests.find((one) => one.id === id) ?? null;
+
+  if (row === null || freshTransporter === null) {
+    paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  if (
+    !mayFinaliseRequest(
+      freshRequests,
+      row,
+      callerId,
+      role,
+      operation,
+      {
+        status: freshTransporter.status ?? 'draft',
+        payment_schedule_confirmed_by: freshTransporter.payment_schedule_confirmed_by,
+      },
+    )
+  ) {
+    paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  writing = true;
+  approvalMessage = null;
+
+  const result =
+    operation === 'payment_schedule_confirmation'
+      ? await confirmPaymentSchedule(freshTransporter.id, callerId)
+      : await approveTransporter(freshTransporter.id);
+
+  writing = false;
+
+  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+  if (token !== ui7OpenToken) return;
+
+  if (!result.ok) {
+    paintTheUi7MessageNow(result.message ?? NO_CHANGE);
+
+    return;
+  }
+
+  void render();
+}
+
 /**
  * Opens the form of a new transporter.
  */
@@ -5874,6 +6444,10 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   //   read: the reader may leave the screen while that read is on its way.
   const mayReadTheDocuments = canReadComplianceDocuments(profile?.role ?? null);
 
+  // THE REQUESTS OF THE TRANSPORTER - only the four office roles have an
+  // interface for them and only they send the read of them.
+  const mayReadTheApprovals = canReadApprovals(profile?.role ?? null);
+
   paint(
     stampTheUi5OpenToken(
       renderTransporterDetail({
@@ -5918,9 +6492,13 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
           navigate(path);
         },
         withCompliance: mayReadTheDocuments,
+        withApprovals: mayReadTheApprovals,
       }),
     ),
   );
+
+  // THE SECTION OF THE REQUESTS IS PAINTED WHEN ITS READ IS DONE
+  void paintTheApprovalSection(transporterId, stamp, screen);
 
   // A READER THAT MAY NOT READ THE DOCUMENTS GETS NO READ OF THEM AT ALL.
   if (!mayReadTheDocuments) return;
@@ -6709,7 +7287,13 @@ async function render(): Promise<void> {
     //   form at all, and the reader who tries again may be under a role that
     //   the interface never read.  A role that became another one is another
     //   role - the failed read may not hide the change.
-    if (failed || theProfileIsAnotherOne(storedBefore, loaded)) clearUi6Forms();
+    if (failed || theProfileIsAnotherOne(storedBefore, loaded)) {
+      clearUi6Forms();
+      // THE FORMS OF UI-7 GO WITH THEM - a reader whose role is another one,
+      // or whose active flag moved, may not use the forms of the requests
+      // that were opened under the role that was.
+      clearUi7Forms();
+    }
     // THE ROLE OF THE SAME READER MOVED - the row of app_users is read again
     // on a refresh of the token of the SAME user, and the role of the row may
     // have gone down while the forms of UI-4b and of UI-5 were open.  Those
@@ -6719,6 +7303,7 @@ async function render(): Promise<void> {
     if (profile !== null && loaded !== null && profile.role !== loaded.role) {
       clearUi4bForms();
       clearUi5Forms();
+      clearUi7Forms();
     }
 
     profile = loaded;
@@ -6866,7 +7451,16 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   // moment on - whatever the paint that follows does or does not do.  A token
   // that was only REFRESHED is not a sign-in and moves nothing: the form of
   // that reader stays the form of now.
-  if (event === 'SIGNED_IN') moveTheOpenToken();
+  if (event === 'SIGNED_IN') {
+    moveTheOpenToken();
+
+    // E16 FOR UI-7 - a sign-in moves the token of the open of the requests
+    // as well: the form of the reader that is gone writes NOTHING from this
+    // moment on - whatever the paint that follows does or does not do.  The
+    // pop-up of the final step stays on the screen: it writes nothing, and
+    // the reader may close it with the NO.
+    moveTheUi7OpenToken();
+  }
 
   // A CHANGE OF THE USER IS A CHANGE OF THE READER - the branch below runs on
   // a Log out, on a reset of the password and on a session of ANOTHER user.
@@ -6938,6 +7532,13 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // are the work of the reader that opened them, and the token of the open
     // moves with them: nothing of this session may be written under the next.
     clearUi6Forms();
+
+    // THE FORMS OF UI-7 DIE WITH THE SESSION - the requests of a transporter
+    // are the work of the reader that opened them, and the token of the open
+    // moves with them: nothing of this session may be written under the next.
+    // THE POP-UP OF THE FINAL STEP STAYS - it writes nothing, and a pop-up
+    // of an action is not the pop-up of a closing.
+    clearUi7Forms(event !== 'SIGNED_IN');
   }
 
   authUserId = nextUserId;
@@ -7051,6 +7652,13 @@ onRouteChange(() => {
   // THE FORMS OF UI-6 BELONG TO THE PAGE - the documents, the file that was
   // chosen and the link of an open die with the page that is left.
   clearUi6Forms();
+
+  // THE FORMS OF UI-7 BELONG TO THE PAGE - the requests of a transporter are
+  // opened on ONE transporter: the form of the transporter A may never walk
+  // to the transporter B, and the draft of the form of the page that was
+  // left is not the draft of the form of the page that comes.  THE POP-UP OF
+  // THE FINAL STEP STAYS - it writes nothing.
+  clearUi7Forms(false);
 
   actionMessage = null;
 

@@ -391,12 +391,23 @@ export interface TransporterDetailContext {
    * and the folder were read.
    */
   withCompliance: boolean;
+  /**
+   * Whether the reader may read the approval requests - the section of the
+   * requests is painted into the holder of it by the caller, once the rows
+   * were read.
+   */
+  withApprovals: boolean;
 }
 
 /**
  * The name of the holder of the section of the compliance documents.
  */
 export const COMPLIANCE_HOLDER = 'data-compliance-section';
+
+/**
+ * The name of the holder of the section of the approval requests.
+ */
+export const APPROVAL_HOLDER = 'data-approval-section';
 
 /**
  * Builds the detail of a transporter.
@@ -675,6 +686,10 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
     // folder of the documents were read: the screen of the transporter is
     // usable while that read is on its way.
     context.withCompliance ? el('div', { [COMPLIANCE_HOLDER]: '' }) : null,
+    // THE APPROVAL REQUESTS - the holder is filled by the caller when the
+    // rows of the requests were read: the screen of the transporter is usable
+    // while that read is on its way.
+    context.withApprovals ? el('div', { [APPROVAL_HOLDER]: '' }) : null,
   );
 }
 

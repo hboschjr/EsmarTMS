@@ -173,6 +173,31 @@ export function canDecideApprovals(
 }
 
 /**
+ * Whether the target of a preparation is ALREADY DONE.
+ *
+ * THE TARGET-STATE GATE
+ *   A transporter that is approved already may not be asked for an approval
+ *   again, and a schedule that is confirmed already may not be asked for a
+ *   confirmation again.  The state that counts is the state that the DATABASE
+ *   says now - the screen may be old.
+ *
+ * @param operation the operation of the request
+ * @param target    the state of the target
+ * @returns true when the request may not be made any more
+ */
+export function theTargetIsAlreadyDone(operation: string, target: ApprovalTarget): boolean {
+  if (operation === 'transporter_approval') {
+    return target.status.trim().toLowerCase() === 'approved';
+  }
+
+  if (operation === 'payment_schedule_confirmation') {
+    return target.payment_schedule_confirmed_by !== null;
+  }
+
+  return false;
+}
+
+/**
  * Whether the role may finish the approval of a transporter.
  *
  * @param role the role of the reader

@@ -42,6 +42,7 @@ import {
   formatSastInstant,
   mayDecideRequest,
   mayFinaliseRequest,
+  theTargetIsAlreadyDone,
   type ApprovalRow,
 } from '../approvals';
 import { alertBox } from './loads';
@@ -86,6 +87,12 @@ export interface ApprovalSectionContext {
   openDecision?: string | null;
   /** The words of a refusal of the section. */
   message?: string | null;
+  /**
+   * Whether the form is the form of the open of NOW - a form of an open that
+   * is over may never write and may never touch the draft of the open that
+   * comes.
+   */
+  isTheFormOfTheOpen: (form: HTMLFormElement) => boolean;
   /** The reader asks for the form of the preparation. */
   onRequestCreate?: (operation: string) => void;
   /** The reader throws the form of the preparation away. */
@@ -258,6 +265,12 @@ function approvalCreateForm(
   });
 
   form.addEventListener('input', () => {
+    // THE TYPING IN A FORM THAT IS OVER - it belongs to NO form: the draft of
+    // the preparation that comes is not touched by it.  The note of the reader
+    // that is gone may never travel with the request of the reader that is
+    // here.
+    if (!context.isTheFormOfTheOpen(form)) return;
+
     const control = form.elements.namedItem('note');
     const note = control instanceof HTMLTextAreaElement ? control.value : '';
 
@@ -347,7 +360,7 @@ export function renderApprovalSection(context: ApprovalSectionContext): HTMLElem
   const actions = el('div', { class: 'actions' });
 
   if (canCreateApprovals(context.role)) {
-    if (context.transporter.status !== 'approved') {
+    if (!theTargetIsAlreadyDone('transporter_approval', context.transporter)) {
       const request = el('button', { type: 'button', class: 'button' }, REQUEST_TRANSPORTER);
 
       request.addEventListener('click', () => {
@@ -357,7 +370,7 @@ export function renderApprovalSection(context: ApprovalSectionContext): HTMLElem
       actions.appendChild(request);
     }
 
-    if (context.transporter.payment_schedule_confirmed_by === null) {
+    if (!theTargetIsAlreadyDone('payment_schedule_confirmation', context.transporter)) {
       const request = el('button', { type: 'button', class: 'button' }, REQUEST_SCHEDULE);
 
       request.addEventListener('click', () => {

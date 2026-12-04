@@ -163,6 +163,7 @@ import {
   canReadApprovals,
   mayDecideRequest,
   mayFinaliseRequest,
+  theTargetIsAlreadyDone,
   type ApprovalOperation,
   type ApprovalRow,
 } from './approvals';
@@ -5335,6 +5336,28 @@ let theReaderJustLostTheInterface = false;
 /** True when the page of no access comes after the paint that is on its way. */
 let noAccessAfterThePaint = false;
 
+/**
+ * Takes the reader that just lost his interface to the page of no access.
+ *
+ * THE PAINT COMES FIRST
+ *   The screen that is on the screen is painted and the page of no access
+ *   comes after that paint - the screen of the detail of a transporter carries
+ *   the forms of UI-7 and the reader that lost his interface must be able to
+ *   see the form that he is trying to send and must be told that nothing was
+ *   saved.
+ *
+ * THE FLAG IS CONSUMED
+ *   The flag is taken once: a screen that comes later does not take the
+ *   reader to the page of no access a second time.
+ */
+function takeTheReaderWithoutAccessToNoAccess(): void {
+  if (!noAccessAfterThePaint) return;
+
+  noAccessAfterThePaint = false;
+
+  navigate('/no-access');
+}
+
 /** The final step that waits for an answer - null when there is none. */
 let approvalFinal: {
   id: string;
@@ -5426,6 +5449,7 @@ function paintTheSectionOfTheApprovals(): void {
     draft: approvalNoteDraft,
     openDecision: approvalDecisionOpen,
     message: approvalMessage,
+    isTheFormOfTheOpen: (form) => carriesTheUi7Token(form),
     onRequestCreate: handleApprovalCreateOpen,
     onCreateCancel: handleApprovalCreateCancel,
     onCreateTyped: handleApprovalCreateTyped,
@@ -5486,6 +5510,13 @@ async function paintTheApprovalSection(
 /**
  * The reader asks for the form of the preparation of a request.
  *
+ * THE DRAFT IS EMPTY
+ *   Every preparation is a preparation of its own: the note that was typed in
+ *   an open that is over - a form that was cancelled, a form of a reader that
+ *   is gone - is not the note of this one.  The draft lives in the memory of
+ *   the tab and a redraw of the SAME reader keeps it - but a NEW preparation
+ *   starts empty.
+ *
  * @param operation the operation of the request
  */
 function handleApprovalCreateOpen(operation: string): void {
@@ -5496,6 +5527,7 @@ function handleApprovalCreateOpen(operation: string): void {
 
   approvalCreateOpen = operation;
   approvalDecisionOpen = null;
+  approvalNoteDraft = null;
   approvalMessage = null;
 
   void render();
@@ -5528,6 +5560,13 @@ function handleApprovalCreateTyped(note: string): void {
 
 /**
  * The reader sends the form of the preparation.
+ *
+ * THE TARGET-STATE GATE
+ *   The target of the request is read AGAIN before the request is made: the
+ *   preparation acts on what the database says NOW and not on what the screen
+ *   said when the form was opened.  A transporter that is approved already and
+ *   a schedule that is confirmed already get NO request at all - the reader is
+ *   told the words of D18 and NOTHING is sent.
  *
  * @param note    the note that was typed
  * @param form    the form that was sent
@@ -5568,6 +5607,43 @@ async function handleApprovalCreateSave(
 
   writing = true;
   approvalMessage = null;
+
+  // THE READ OF THE TARGET THAT COMES FIRST - the target may be done already
+  // and the screen does not know it.
+  let fresh: TransporterDetailRow | null = null;
+  let failure: string | null = null;
+
+  try {
+    fresh = await fetchTransporter(transporter.id);
+  } catch (error) {
+    failure = wordsOfTheRefusalOfUi7(error);
+  }
+
+  writing = false;
+
+  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+  if (token !== ui7OpenToken) return;
+
+  if (failure !== null) {
+    paintTheUi7MessageNow(failure);
+
+    return;
+  }
+
+  // THE TARGET IS ALREADY DONE - the request is NOT made and NOTHING is sent.
+  if (
+    fresh === null ||
+    theTargetIsAlreadyDone(operation, {
+      status: fresh.status ?? 'draft',
+      payment_schedule_confirmed_by: fresh.payment_schedule_confirmed_by ?? null,
+    })
+  ) {
+    paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
+  writing = true;
 
   const result = await createApprovalRequest(
     approvalInsert(transporter.id, operation as ApprovalOperation, note),
@@ -5671,7 +5747,13 @@ async function handleApprovalDecisionSubmit(
     return;
   }
 
+  // THE DECISION IS DONE - the form of the decision is closed and the token of
+  // the open moves BEFORE the paint that follows: the form that is still on
+  // the screen is a form of an open that is gone and a second Approve of it
+  // sends NO second PATCH.
   approvalDecisionOpen = null;
+
+  moveTheUi7OpenToken();
 
   void render();
 }
@@ -5786,7 +5868,8 @@ async function handleApprovalFinalWrite(
   } catch (error) {
     if (token !== ui7OpenToken) return;
 
-    paintTheUi7MessageNow(wordsOfTheRefusal(error));
+    // THE WORDS OF THE ERROR OF THE SERVER - and not the words of the storage.
+    paintTheUi7MessageNow(wordsOfTheRefusalOfUi7(error));
 
     return;
   }
@@ -6752,24 +6835,21 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   // THE SECTION OF THE REQUESTS IS PAINTED WHEN ITS READ IS DONE
   void paintTheApprovalSection(transporterId, stamp, screen);
 
-  // A READER THAT MAY NOT READ THE DOCUMENTS GETS NO READ OF THEM AT ALL.
-  if (!mayReadTheDocuments) return;
-
   // THE SECTION IS PAINTED WHEN ITS READ IS DONE
   //   The screen of the transporter is already on the screen and the address of
   //   the browser follows it: the reader may leave the screen while the read of
   //   the documents is on its way, and the answer that comes late paints
   //   NOTHING.  The stamp of the render and the stamp of the screen are looked
   //   at before anything is painted.
-  void paintTheComplianceSection(transporterId, trucks, drivers, stamp, screen);
+  //
+  //   A READER THAT MAY NOT READ THE DOCUMENTS GETS NO READ OF THEM AT ALL.
+  if (mayReadTheDocuments) {
+    void paintTheComplianceSection(transporterId, trucks, drivers, stamp, screen);
+  }
 
   // THE READER THAT LOST HIS INTERFACE IS TAKEN TO THE PAGE OF NO ACCESS -
   // but the paint of the screen that is on the screen comes first.
-  if (noAccessAfterThePaint) {
-    noAccessAfterThePaint = false;
-
-    navigate('/no-access');
-  }
+  takeTheReaderWithoutAccessToNoAccess();
 }
 
 /**
@@ -7620,12 +7700,19 @@ async function render(): Promise<void> {
   // No access: NOT ONE question of the business data runs from here.
   if (screen === 'no-access') {
     if (route.name !== 'no-access') {
-      if (theReaderJustLostTheInterface) {
-        // THE SCREEN THAT IS ON THE SCREEN IS PAINTED FIRST - and the page of
-        // no access comes after that paint.
+      if (theReaderJustLostTheInterface && route.name === 'transporter') {
+        // THE SCREEN OF THE DETAIL OF A TRANSPORTER IS PAINTED FIRST - it
+        // carries the forms of UI-7 and the reader that lost his interface
+        // must see the form that he is trying to send and must be told that
+        // nothing was saved.  THE PAGE OF NO ACCESS COMES AFTER THAT PAINT.
         noAccessAfterThePaint = true;
       } else {
+        // EVERY OTHER SCREEN - the reader goes to the page of no access at
+        // once and NOT ONE question of the business data runs from here: the
+        // base 9c575dc did that and the reader that has no interface any more
+        // sees no list, no detail and no GIT.
         navigate('/no-access');
+
         return;
       }
     } else {

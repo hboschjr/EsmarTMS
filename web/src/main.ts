@@ -260,6 +260,7 @@ import {
   complianceValuesOf,
   COMPLIANCE_CREATE_SCOPE,
   COMPLIANCE_EDIT_PREFIX,
+  COMPLIANCE_LINK_MARK,
   COMPLIANCE_REPLACE_PREFIX,
   COMPLIANCE_RETRY_PREFIX,
   type ComplianceFormKind,
@@ -4628,6 +4629,33 @@ async function refuseTheWriteForTheRole(screen: ScreenStamp): Promise<void> {
 }
 
 /**
+ * Takes the rendered link of the open away - the anchor of the signed URL is
+ * removed from the page AT ONCE.
+ *
+ * THE LINK LEAVES THE SCREEN WITH ITS STATE
+ *   The state of the link of an open is thrown away by a change of the reader,
+ *   by a change of the page and by the 60 seconds of its life - and the
+ *   RENDERED anchor goes with it.
+ *
+ * WHY THE ANCHOR IS TAKEN AWAY AND NOT ONLY THE STATE
+ *   The paint that follows a change of the reader may be LATE: the paint of
+ *   the next reader waits for the row of app_users, and the paint of the page
+ *   that comes waits for the data of the page.  Until that paint lands, the
+ *   screen of the reader that was there before is on the screen - with its
+ *   link.  A signed URL is a BEARER address: the GET of it carries the token
+ *   and nothing else, and no session of any reader is asked for.  The next
+ *   reader may be one who may not read the compliance documents at all (a
+ *   reader that is not active, a reader whose row was never read, a reader
+ *   whose role may not read them) - and the click of that reader gets the
+ *   bytes of the file of the reader that was there before.
+ */
+function removeTheRenderedLinkOfTheOpen(): void {
+  for (const anchor of document.querySelectorAll(`a[${COMPLIANCE_LINK_MARK}]`)) {
+    anchor.remove();
+  }
+}
+
+/**
  * Throws the link of an open away - the address of a file never outlives the
  * screen that asked for it.
  */
@@ -4638,6 +4666,11 @@ function dropTheLinkOfTheOpen(): void {
 
   complianceLink = null;
   complianceLinkPainted = false;
+
+  // THE RENDERED LINK GOES WITH THE STATE - the anchor of the signed URL is
+  // taken from the page at once, without waiting for a paint that may be
+  // late.
+  removeTheRenderedLinkOfTheOpen();
 }
 
 /**
@@ -4817,7 +4850,6 @@ async function saveComplianceRow(
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
   writing = true;
-  complianceFormMessage = null;
   complianceSectionMessage = null;
 
   const screen = takeScreenStamp();
@@ -4851,6 +4883,12 @@ async function saveComplianceRow(
     }
 
     submittedFormsOfUi6.add(scope);
+
+    // THE MESSAGE OF THE FORM IS EMPTY - the refusal of the last write goes
+    // away with the write that goes out now.  IT IS NOT EMPTIED BEFORE THE
+    // BRANCH ABOVE: a second save of a form whose write was refused keeps the
+    // words of the server (the rule of UI-5, PR17 SF4 / U6-REF).
+    complianceFormMessage = null;
 
     const transporterId = transporterOfTheScreen?.id ?? '';
     const body = complianceInsert(

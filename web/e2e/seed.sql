@@ -1590,4 +1590,133 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------------
+-- THE SCENARIO 'E2E ui5 transporter' - THE TRANSPORTERS OF UI-5
+--
+-- WHAT IT MAKES
+--   ONE transporter - 'E2E UI5 Transporter' with the Sage code 'E2EUI5' - with
+--   SIX trucks of it and with ONE driver of it:
+--     the truck of YESTERDAY, the truck of TODAY, the truck of the THIRTIETH
+--     day, the truck of the THIRTY-FIRST day, the truck of the tenth day and
+--     the truck WITHOUT an expiry - and one driver with the expiry of his
+--     licence.
+--
+-- THE DAYS OF THE TRUCKS HOLD RELATIVE TO THE DAY OF JOHANNESBURG
+--   The window of the list of the GIT of the next thirty days is the day of
+--   Africa/Johannesburg and the thirtieth day after it.  The seed therefore
+--   writes the days of its trucks with
+--     (now() at time zone 'Africa/Johannesburg')::date
+--   and it REFRESHES them on every top-up: a seed that wrote them once would
+--   put the truck of today in the past tomorrow - and the browser test of
+--   UI-5 waits for a truck that expires on the thirtieth day.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   The transporter is looked up by its Sage code, the truck by its
+--   registration and the driver by his full name: a row that is already there
+--   stays as it is and NOTHING is written - except the day of the five trucks
+--   that hold a relative day, which is refreshed.
+--
+-- IT NEVER DELETES AND IT NEVER UPDATES ANOTHER ROW
+--   The block only inserts the rows of its own scenario and it only updates
+--   the day of its own trucks.
+--
+-- EVERYTHING BELONGS TO THE DOMAIN example.test
+--   There is no real company, no real person and no real address in this
+--   scenario: the transporter, the trucks and the driver are invented for the
+--   tests.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_transporter uuid;
+  v_truck      uuid;
+  v_driver     uuid;
+  v_today      date := (now() at time zone 'Africa/Johannesburg')::date;
+  v_registration text;
+  v_policy     text;
+  v_day_offset int;
+begin
+  -- THE TRANSPORTER OF THE SCENARIO
+  select t.id into v_transporter
+    from public.transporters t
+   where t.sage_code = 'E2EUI5'
+   order by t.created_at, t.id
+   limit 1;
+
+  if v_transporter is null then
+    insert into public.transporters (id, name, sage_code, sage_name, status)
+    values (gen_random_uuid(), 'E2E UI5 Transporter', 'E2EUI5',
+            'E2E UI5 Transporter', 'approved')
+    returning id into v_transporter;
+  end if;
+
+  -- THE FIVE TRUCKS OF A RELATIVE DAY - yesterday, today, the tenth day, the
+  -- thirtieth day and the thirty-first day.
+  for v_registration, v_policy, v_day_offset in
+    select *
+      from (values
+        ('E2E UI5 GIT YESTERDAY', 'E2E-GIT-UI5-YESTERDAY', -1),
+        ('E2E UI5 GIT TODAY',     'E2E-GIT-UI5-TODAY',      0),
+        ('E2E UI5 GIT PLUS10',    'E2E-GIT-UI5-PLUS10',    10),
+        ('E2E UI5 GIT PLUS30',    'E2E-GIT-UI5-PLUS30',    30),
+        ('E2E UI5 GIT PLUS31',    'E2E-GIT-UI5-PLUS31',    31)
+      ) as rows(registration, policy, day_offset)
+  loop
+    select v.id into v_truck
+      from public.transporter_vehicles v
+     where v.transporter_id = v_transporter
+       and v.registration = v_registration
+     order by v.id
+     limit 1;
+
+    if v_truck is null then
+      insert into public.transporter_vehicles
+        (id, transporter_id, registration, git_policy_number, git_insurer,
+         git_cover_limit_zar, git_expiry)
+      values (gen_random_uuid(), v_transporter, v_registration, v_policy,
+              'E2E UI5 Insurer', 500000.00, v_today + v_day_offset)
+      returning id into v_truck;
+    else
+      -- THE DAY IS REFRESHED - and it is written ONLY when it is not the day
+      -- that the scenario wants: a top-up that finds the fixtures true writes
+      -- NOTHING.
+      update public.transporter_vehicles
+         set git_expiry = v_today + v_day_offset
+       where id = v_truck
+         and git_expiry is distinct from v_today + v_day_offset;
+    end if;
+  end loop;
+
+  -- THE TRUCK WITHOUT AN EXPIRY - it is never in the window of the GIT.
+  select v.id into v_truck
+    from public.transporter_vehicles v
+   where v.transporter_id = v_transporter
+     and v.registration = 'E2E UI5 GIT WITHOUT'
+   order by v.id
+   limit 1;
+
+  if v_truck is null then
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry)
+    values (gen_random_uuid(), v_transporter, 'E2E UI5 GIT WITHOUT',
+            'E2E-GIT-UI5-WITHOUT', 'E2E UI5 Insurer', 500000.00, null);
+  end if;
+
+  -- THE DRIVER OF THE SCENARIO - with the expiry of his licence.
+  select d.id into v_driver
+    from public.transporter_drivers d
+   where d.transporter_id = v_transporter
+     and d.full_name = 'E2E UI5 Driver'
+   order by d.created_at, d.id
+   limit 1;
+
+  if v_driver is null then
+    insert into public.transporter_drivers
+      (id, transporter_id, full_name, licence_number, licence_expiry, phone)
+    values (gen_random_uuid(), v_transporter, 'E2E UI5 Driver',
+            'E2E-LIC-UI5-001', v_today + 200, '0800000005');
+  end if;
+end
+$$;
+
 commit;

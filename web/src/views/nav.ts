@@ -8,6 +8,10 @@
 //
 //   The link of the screen that is on the page is marked, so that the reader
 //   knows where he is.
+//
+// THE ADDRESS BOOK OF THE OFFICE
+//   The link of the transporters is the third of the nav: the four office
+//   roles read the address book and administration and management write it.
 // ---------------------------------------------------------------------------
 
 import { el } from '../dom';
@@ -15,7 +19,7 @@ import { el } from '../dom';
 /** What the nav needs. */
 export interface NavContext {
   /** The screen that is on the page. */
-  current: 'loads' | 'customers';
+  current: 'loads' | 'customers' | 'transporters';
   /** What to do when the reader walks to another screen. */
   onNavigate: (path: string) => void;
 }
@@ -50,5 +54,6 @@ export function renderNav(context: NavContext): HTMLElement {
     { class: 'nav', 'aria-label': 'The screens of the office' },
     link('/loads', 'Loads', context.current === 'loads'),
     link('/customers', 'Customers', context.current === 'customers'),
+    link('/transporters', 'Transporters', context.current === 'transporters'),
   );
 }

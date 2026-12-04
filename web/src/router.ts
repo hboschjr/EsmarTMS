@@ -9,6 +9,9 @@
 //   /loads/<uuid>     a load with its legs
 //   /customers        the list of the customers
 //   /customers/<uuid> a customer with its contacts and its checklist
+//   /transporters     the list of the transporters
+//   /transporters/<uuid>          a transporter with its trucks and drivers
+//   /transporters/git-expiry      the GIT of the next thirty days
 //   /no-access        the screen of a user without a usable app_users row
 //
 // The routes live in the history of the browser: a deep link that Pages
@@ -24,6 +27,9 @@ export type Route =
   | { name: 'load'; id: string }
   | { name: 'customers' }
   | { name: 'customer'; id: string }
+  | { name: 'transporters' }
+  | { name: 'transporter'; id: string }
+  | { name: 'git-expiry' }
   | { name: 'not-found' };
 
 /** The event that tells the interface that the route changed. */
@@ -45,7 +51,14 @@ export function routeFromPath(path: string): Route {
   if (clean === '/reset-password') return { name: 'reset-password' };
   if (clean === '/no-access') return { name: 'no-access' };
   if (clean === '/customers') return { name: 'customers' };
+  if (clean === '/transporters') return { name: 'transporters' };
   if (clean === '/' || clean === '/loads') return { name: 'loads' };
+
+  // THE LIST OF THE GIT OF THE NEXT THIRTY DAYS
+  //   The screen of the GIT is read BEFORE the screen of a transporter: a day
+  //   is not a uuid and the list of the GIT may never be read as the detail
+  //   of a transporter.
+  if (clean === '/transporters/git-expiry') return { name: 'git-expiry' };
 
   const load = new RegExp(`^/loads/(${UUID})$`).exec(clean);
 
@@ -54,6 +67,10 @@ export function routeFromPath(path: string): Route {
   const customer = new RegExp(`^/customers/(${UUID})$`).exec(clean);
 
   if (customer) return { name: 'customer', id: customer[1] };
+
+  const transporter = new RegExp(`^/transporters/(${UUID})$`).exec(clean);
+
+  if (transporter) return { name: 'transporter', id: transporter[1] };
 
   return { name: 'not-found' };
 }
@@ -80,6 +97,12 @@ export function pathFor(route: Route): string {
       return '/customers';
     case 'customer':
       return `/customers/${route.id}`;
+    case 'transporters':
+      return '/transporters';
+    case 'transporter':
+      return `/transporters/${route.id}`;
+    case 'git-expiry':
+      return '/transporters/git-expiry';
     default:
       return '/loads';
   }

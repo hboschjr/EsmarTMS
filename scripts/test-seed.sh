@@ -86,7 +86,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=78
+planned=103
 passed=0
 failed=0
 number=0
@@ -213,6 +213,42 @@ apply_seed() {
   fi
   rm -f "$err"
   return $status
+}
+
+# --- the fixtures of UI-5 ----------------------------------------------------
+#
+# THE SCENARIO OF THE TRANSPORTER
+#   A SYNTHETIC transporter - 'E2E UI5 Transporter' with the Sage code
+#   'E2EUI5' - with SIX trucks and with ONE driver.  The days of the trucks
+#   hold relative to the day of Johannesburg: the truck of today expires on
+#   the day of the window of the GIT and the truck of the thirty-first day
+#   expires after it.
+#
+# THE REFRESH OF THE DAYS
+#   The day of the truck of today is the day of Johannesburg of NOW: a seed
+#   that wrote the day once would put it in the past tomorrow.  The check of
+#   the day is therefore the proof that the top-up REFRESHED it.
+#
+# THE LABEL OF THE PHASE
+#   Every phase says in its own words where it found the rows - a check of
+#   the fixtures that does not say where it ran proves less.
+check_ui5_fixtures() {
+  local where="$1"
+
+  check_number "there is exactly one transporter 'E2E UI5 Transporter' $where" "1" \
+    "$(count_of "select count(*) from public.transporters where sage_code = 'E2EUI5' and name = 'E2E UI5 Transporter'")"
+
+  check_number "the transporter 'E2E UI5 Transporter' has exactly six trucks $where" "6" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5'")"
+
+  check_number "the truck of today of 'E2E UI5 Transporter' holds the day of Johannesburg $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT TODAY' and v.git_expiry = (now() at time zone 'Africa/Johannesburg')::date")"
+
+  check_number "the truck of the thirtieth day of 'E2E UI5 Transporter' holds the thirtieth day $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT PLUS30' and v.git_expiry = (now() at time zone 'Africa/Johannesburg')::date + 30")"
+
+  check_number "the transporter 'E2E UI5 Transporter' has exactly one driver $where" "1" \
+    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = 'E2E UI5 Driver'")"
 }
 
 # the notes of the scenarios as a SQL list
@@ -346,6 +382,12 @@ check_number "the customer 'E2E UI4 Customer' has exactly one contact" "1" \
 check_number "the checklist of 'E2E UI4 Customer' has exactly one document of the order 0" "1" \
   "$(count_of "select count(*) from public.pod_checklist_items p join public.customers c on c.id = p.customer_id where c.sage_code = 'E2EUI4' and p.document_type = 'E2E UI4 POD baseline' and p.display_order = 0")"
 
+# --- the fixtures of UI-5 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-5"
+
+check_ui5_fixtures "after the second apply"
+
 # --- a delivered load and the third apply --------------------------------
 echo
 echo "-- marking one 'E2E deliver' load delivered"
@@ -382,6 +424,12 @@ check_number "the checklist of 'E2E UI4 Customer' still has exactly one document
 
 check_number "the seed did not take the grant of the first leg of 'E2E ui3 over-cover' away" "1" \
   "$(count_of "select count(*) from public.git_overrides o join public.legs g on g.id = o.leg_id join public.loads l on l.id = g.load_id where l.notes = 'E2E ui3 over-cover' and g.seq = 1")"
+
+# --- the fixtures of UI-5 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-5 after the third apply"
+
+check_ui5_fixtures "after the third apply"
 
 # ===========================================================================
 # PHASE 2 - a database that ALREADY holds the rows of the OLD seed
@@ -488,6 +536,12 @@ check_number "there is exactly one customer 'E2E UI4 Customer' on the database o
 check_number "the customer 'E2E UI4 Customer' has exactly one contact on the database of the old seed" "1" \
   "$(count_of "select count(*) from public.customer_contacts cc join public.customers c on c.id = cc.customer_id where c.sage_code = 'E2EUI4' and cc.full_name = 'E2E UI4 Contact'")"
 
+# --- the fixtures of UI-5 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-5 on the database of the old seed"
+
+check_ui5_fixtures "on the database of the old seed"
+
 # --- the seed, a second time ---------------------------------------------
 echo
 echo "-- applying web/e2e/seed.sql (the second time on the database of the old seed - the seed must top up)"
@@ -520,6 +574,12 @@ check_number "the second apply did not double the contact of 'E2E UI4 Customer'"
 
 check_number "the second apply did not double the checklist of 'E2E UI4 Customer'" "1" \
   "$(count_of "select count(*) from public.pod_checklist_items p join public.customers c on c.id = p.customer_id where c.sage_code = 'E2EUI4' and p.document_type = 'E2E UI4 POD baseline' and p.display_order = 0")"
+
+# --- the fixtures of UI-5 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-5 after the second apply on the database of the old seed"
+
+check_ui5_fixtures "after the second apply on the database of the old seed"
 
 # ===========================================================================
 # PHASE 3 - the fixtures that AGE
@@ -723,6 +783,12 @@ check_number "the activation of 'E2E ui2a git-delivery' is refused with 'GIT: ex
 check_number "the activation of 'E2E ui2a git-expired' is refused with 'GIT: policy expired'" \
   "GIT: policy expired" \
   "$(refusal_of 'E2E ui2a git-expired')"
+
+# --- the fixtures of UI-5 ----------------------------------------------------
+echo
+echo "-- the checks of the fixtures of UI-5 after the days have passed"
+
+check_ui5_fixtures "after the days have passed"
 
 # --- 6. the database goes away ----------------------------------------------
 echo

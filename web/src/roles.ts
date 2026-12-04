@@ -103,6 +103,46 @@ export function canWriteCustomers(role: string | null | undefined): boolean {
 }
 
 /**
+ * The roles that write the transporters, the trucks and the drivers of UI-5.
+ *
+ * THE WRITE IS FOR THE TWO ROLES OF THE OFFICE
+ *   Administration and management write the address book of the transporters -
+ *   and finance and operations READ it.  The write of the business of a
+ *   transporter is NOT a workflow: nobody approves and nobody confirms here.
+ */
+const TRANSPORTER_WRITE_ROLES = ['administration', 'management'];
+
+/**
+ * Whether a role may write the transporters, the trucks and the drivers.
+ *
+ * @param role the role of the reader
+ * @returns true when the role may write
+ */
+export function canWriteTransporters(role: string | null | undefined): boolean {
+  return TRANSPORTER_WRITE_ROLES.includes(normalise(role));
+}
+
+/**
+ * The roles that read the list of the GIT of the next thirty days.
+ *
+ * THE LIST IS FOR OPERATIONS ALONE
+ *   The screen of the expiry of the cover is the work of operations: the
+ *   other office roles keep their reads of the tables and they get NO list
+ *   and NO request of it.
+ */
+const GIT_EXPIRY_READ_ROLES = ['operations'];
+
+/**
+ * Whether a role may read the list of the GIT of the next thirty days.
+ *
+ * @param role the role of the reader
+ * @returns true when the role may read the list
+ */
+export function canReadGitExpiryList(role: string | null | undefined): boolean {
+  return GIT_EXPIRY_READ_ROLES.includes(normalise(role));
+}
+
+/**
  * The screen that a row gets.
  *
  * @param profile the row of app_users of the caller - null when there is none

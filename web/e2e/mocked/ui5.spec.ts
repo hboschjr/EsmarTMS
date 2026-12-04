@@ -1209,6 +1209,230 @@ test.describe('the write of UI-5', () => {
 
     expect(patchCallsOf(state, 'transporters')).toHaveLength(1);
   });
+
+  test('does NOT send the create again when the reader saves again WITHOUT typing', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+    state.postRefusal = 'the refusal of the server';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Refused');
+
+    const save = form.getByRole('button', { name: /^save$/i });
+
+    await save.click();
+
+    // THE WRITE WENT OUT AND WAS REFUSED - the words of the server are on the
+    // screen and the form keeps the draft.
+    await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+    await expect(page.getByRole('alert').filter({ hasText: 'the refusal of the server' })).toHaveCount(
+      1,
+    );
+
+    // THE READER SAVES AGAIN AND TYPES NOTHING - the form was not armed again,
+    // so the write that went out is NOT sent a second time.
+    await save.click();
+
+    await page.waitForTimeout(500);
+
+    expect(insertCallsOf(state, 'transporters')).toHaveLength(1);
+
+    // THE FORM IS STILL THE FORM OF THE READER - he may type and save again.
+    await expect(form).toHaveCount(1);
+    await expect(form.locator('input[name="name"]')).toHaveValue('E2E UI5 Transporter Refused');
+  });
+
+  test('the edit of a transporter does NOT go out while the write of a truck is on its way', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    // TWO FORMS OF THE SCREEN ARE OPEN - the edit of the transporter and the
+    // new truck.
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const editForm = page.locator(FORM.transporterEdit);
+
+    await expect(editForm).toHaveCount(1);
+    await editForm.locator('input[name="sage_code"]').fill('E2EUI5SECOND');
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const truckForm = page.locator(FORM.truckCreate);
+
+    await expect(truckForm).toHaveCount(1);
+    await truckForm.locator('input[name="registration"]').fill('E2E UI5 TRUCK Second');
+
+    // THE FIRST WRITE IS ON ITS WAY.
+    const release = holdWrites(state);
+
+    await truckForm.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    // THE SECOND FORM OF THE SCREEN - a write that is on its way owns the
+    // screen and no other form may write.
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await page.waitForTimeout(500);
+
+    expect(patchCallsOf(state, 'transporters')).toEqual([]);
+
+    release();
+  });
+
+  test('the truck does NOT go out while the write of the edit of the transporter is on its way', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const editForm = page.locator(FORM.transporterEdit);
+
+    await expect(editForm).toHaveCount(1);
+    await editForm.locator('input[name="sage_code"]').fill('E2EUI5SECOND');
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const truckForm = page.locator(FORM.truckCreate);
+
+    await expect(truckForm).toHaveCount(1);
+    await truckForm.locator('input[name="registration"]').fill('E2E UI5 TRUCK Second');
+
+    // THE FIRST WRITE IS ON ITS WAY.
+    const release = holdWrites(state);
+
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    // THE SECOND FORM OF THE SCREEN.
+    await truckForm.getByRole('button', { name: /^save$/i }).click();
+
+    await page.waitForTimeout(500);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    release();
+  });
+
+  test('the driver does NOT go out while the write of the edit of the transporter is on its way', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const editForm = page.locator(FORM.transporterEdit);
+
+    await expect(editForm).toHaveCount(1);
+    await editForm.locator('input[name="sage_code"]').fill('E2EUI5SECOND');
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const driverForm = page.locator(FORM.driverCreate);
+
+    await expect(driverForm).toHaveCount(1);
+    await driverForm.locator('input[name="full_name"]').fill('E2E UI5 Driver Second');
+
+    // THE FIRST WRITE IS ON ITS WAY.
+    const release = holdWrites(state);
+
+    await editForm.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporters').length).toBe(1);
+
+    // THE SECOND FORM OF THE SCREEN.
+    await driverForm.getByRole('button', { name: /^save$/i }).click();
+
+    await page.waitForTimeout(500);
+
+    expect(insertCallsOf(state, 'transporter_drivers')).toEqual([]);
+
+    release();
+  });
+
+  test('the form of a truck does NOT open while the create of a transporter is on its way', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter On Its Way');
+
+    // THE WRITE IS ON ITS WAY.
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+    // THE READER SUBMITS THE FORM AGAIN - the form is still on the screen.
+    await form.evaluate((element) => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+
+    await page.waitForTimeout(500);
+
+    // THE WRITE THAT IS ON ITS WAY STILL OWNS THE SCREEN - the reader walks to
+    // a transporter and no form of a truck opens beside it.
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    await page.waitForTimeout(500);
+
+    await expect(page.locator(FORM.truckCreate)).toHaveCount(0);
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    release();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1327,6 +1551,61 @@ test.describe('the drafts of the reader of UI-5', () => {
 
     // NOTHING IS PAINTED - the refusal of the late answer is not on the screen.
     expect(await theAlerts(page)).toEqual([]);
+  });
+
+  test('moves NOTHING when the answer of the create comes after the reader came back', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Late');
+
+    const release = holdWrites(state);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE IS ON ITS WAY - the answer of the create is the one that opens
+    // the transporter that the database made.
+    await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+    // THE READER LEAVES AND COMES BACK TO THE LIST - the form of the create
+    // died with the page that he left.
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+    await expect(form).toHaveCount(0);
+
+    await waitForTheQuiet(
+      page,
+      () => requestsOf(state, 'transporters').filter((request) => request.method === 'GET').length,
+      async () => {
+        release();
+      },
+    );
+
+    // THE READER STAYS WHERE HE IS - the answer that comes late may not take
+    // him to the transporter that the database made.
+    expect(new URL(page.url()).pathname).toBe('/transporters');
+    await expect(page.getByRole('heading', { name: 'Transporters', level: 1 })).toHaveCount(1);
+    await expect(
+      page.getByRole('heading', { name: 'Transporter', level: 1, exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByRole('row').filter({ hasText: 'E2EUI5A' })).toHaveCount(1);
   });
 });
 

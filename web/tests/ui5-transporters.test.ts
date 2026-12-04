@@ -783,6 +783,28 @@ describe('validateTruck - the registration and the policy number of the truck', 
     ).toBe('The GIT policy number needs a letter or a digit.');
   });
 
+  it('refuses a policy number that holds only letters that are NOT ASCII', async () => {
+    const transporters = await moduleOfTheTransporters();
+
+    // THE RULE IS ASCII - a letter that is not an ASCII letter is no letter
+    // for the rule, exactly as it is no letter for the normaliser of the
+    // database: a policy number that holds nothing but such letters would be
+    // stored as a NULL and the reader would never know that his policy number
+    // was thrown away.
+    expect(
+      transporters.validateTruck({
+        registration: 'E2E UI5 TRUCK 01',
+        git_policy_number: 'éè',
+      } as unknown as TruckValues),
+    ).toBe('The GIT policy number needs a letter or a digit.');
+    expect(
+      transporters.validateTruck({
+        registration: 'E2E UI5 TRUCK 01',
+        git_policy_number: 'Ω',
+      } as unknown as TruckValues),
+    ).toBe('The GIT policy number needs a letter or a digit.');
+  });
+
   it('accepts a policy number that holds an ASCII letter or an ASCII digit', async () => {
     const transporters = await moduleOfTheTransporters();
 

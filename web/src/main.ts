@@ -3204,6 +3204,59 @@ let openTheCustomerFormOnTheCustomersScreen = false;
 let customerOfTheScreen: CustomerRow | null = null;
 
 /**
+ * The token of the form of UI-4b that is open NOW.
+ *
+ * ONE TOKEN FOR EVERY OPEN AND FOR EVERY RESET
+ *   A form of UI-4b belongs to the page and to the reader who opened it.  The
+ *   page that was left stays on the screen until the read of the next page
+ *   lands, so a form that is still in the DOM is NOT a form any more - and the
+ *   scope of a form ('contact-create', 'contact-edit:<id>') is REUSABLE: a
+ *   second Add contact or a second Edit on the page that was left puts the
+ *   very same scope back into the state and a stale form would match it.
+ *
+ *   The token moves on every time a form is OPENED and every time the forms
+ *   are thrown away, and every form that is painted carries the token of the
+ *   moment of its paint in `data-open-token`.  A save writes only when the
+ *   form that was sent carries the token of NOW: a stale form writes NOTHING,
+ *   neither under the reader who left nor under the next one.
+ */
+let ui4bOpenToken = 0;
+
+/**
+ * Stamps the token of NOW on every form of UI-4b of a page that is painted.
+ *
+ * THE TOKEN IS AN ATTRIBUTE
+ *   `paint()` leaves the page alone when its markup is the one that is
+ *   already on the screen, so the token is an ATTRIBUTE and never a property
+ *   of the element: the element that is left on the screen keeps the token of
+ *   the paint that built it.
+ *
+ * @param node the page that is about to be painted
+ * @returns the page
+ */
+function stampTheOpenToken(node: HTMLElement): HTMLElement {
+  for (const form of node.querySelectorAll('form[data-form]')) {
+    form.setAttribute('data-open-token', String(ui4bOpenToken));
+  }
+
+  return node;
+}
+
+/**
+ * Whether the form of the button that saved is the form of the token of NOW.
+ *
+ * @param button the button that saved the form
+ * @returns true when the form may write
+ */
+function isTheFormOfTheOpenToken(button: HTMLButtonElement): boolean {
+  const form = button.closest('form');
+
+  if (form === null) return false;
+
+  return form.getAttribute('data-open-token') === String(ui4bOpenToken);
+}
+
+/**
  * Throws the forms of UI-4b away.
  *
  * THE FORMS BELONG TO THE PAGE AND TO THE READER
@@ -3213,6 +3266,10 @@ let customerOfTheScreen: CustomerRow | null = null;
  */
 function clearUi4bForms(): void {
   ui4bMessage = null;
+
+  // THE TOKEN MOVES ON - every form that is on the screen belongs to a paint
+  // that is over: the save of such a form writes NOTHING.
+  ui4bOpenToken += 1;
 
   creatingCustomer = false;
   customerCreateValues = null;
@@ -3235,27 +3292,11 @@ function clearUi4bForms(): void {
   // a reader of another session, or a reader who walked away, asked for
   // nothing and he gets no form.
   openTheCustomerFormOnTheCustomersScreen = false;
-}
 
-/**
- * The scope of the form that was sent - the form that the button belongs to.
- *
- * A FORM THAT IS STILL ON THE SCREEN IS NOT A FORM THAT IS OPEN
- *   The forms of UI-4b belong to the page and to the reader: a route change
- *   or a change of the user throws them away, but the page that was left
- *   stays on the screen until the next screen is painted.  The form that is
- *   still in the DOM is then a form that the state does NOT have any more,
- *   and the save of that form may never write.
- *
- * @param button the button that saved the form
- * @returns the scope of the form, or null when the button is in no form
- */
-function scopeOfTheSubmittedForm(button: HTMLButtonElement): string | null {
-  const form = button.closest('form');
-
-  if (form === null) return null;
-
-  return form.getAttribute('data-form');
+  // THE CUSTOMER OF THE SCREEN DIES WITH THE FORMS - the id of the customer
+  // is the id of the writes of its forms, and a form that is no longer open
+  // may never write to the customer of the page that was left.
+  customerOfTheScreen = null;
 }
 
 /**
@@ -3280,6 +3321,8 @@ function handleCustomerCreateFromTheLoads(): void {
  */
 function handleCustomerCreateOpen(): void {
   if (writing) return;
+
+  ui4bOpenToken += 1;
 
   creatingCustomer = true;
   customerCreateValues = null;
@@ -3317,6 +3360,11 @@ function handleCustomerCreateTyped(values: CustomerValues, touched: Set<string>)
 /**
  * Saves the form of a new customer.
  *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left, or of a reader
+ *   that is gone, is NOT a form any more: it carries the token of a paint that
+ *   is over and NOTHING is written.
+ *
  * @param values the values of the form
  * @param button the button that saves
  */
@@ -3325,6 +3373,11 @@ async function handleCustomerCreateSave(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (!creatingCustomer) return;
 
   writing = true;
   button.disabled = true;
@@ -3399,6 +3452,8 @@ async function handleCustomerCreateSave(
 function handleCustomerEditOpen(): void {
   if (writing) return;
 
+  ui4bOpenToken += 1;
+
   editingCustomer = true;
   customerEditValues = null;
   customerEditTouched = new Set<string>();
@@ -3435,6 +3490,11 @@ function handleCustomerEditTyped(values: CustomerValues, touched: Set<string>): 
 /**
  * Saves the form of the edit of the customer.
  *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left, or of a reader
+ *   that is gone, is NOT a form any more: it carries the token of a paint that
+ *   is over and NOTHING is written.
+ *
  * @param values the values of the form
  * @param button the button that saves
  */
@@ -3443,6 +3503,11 @@ async function handleCustomerEditSave(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (!editingCustomer) return;
 
   writing = true;
   button.disabled = true;
@@ -3516,6 +3581,8 @@ async function handleCustomerEditSave(
 function handleContactAdd(): void {
   if (writing) return;
 
+  ui4bOpenToken += 1;
+
   contactForm = { scope: CONTACT_CREATE_SCOPE, id: null };
   contactValues = null;
   contactTouched = new Set<string>();
@@ -3531,6 +3598,8 @@ function handleContactAdd(): void {
  */
 function handleContactEdit(contactId: string): void {
   if (writing) return;
+
+  ui4bOpenToken += 1;
 
   contactForm = { scope: contactEditScope(contactId), id: contactId };
   contactValues = null;
@@ -3570,9 +3639,9 @@ function handleContactTyped(values: ContactValues, touched: Set<string>): void {
  *
  * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
  *   A form that is still on the screen of a page that was left is NOT a form
- *   any more: the state has no form of that scope and NOTHING is written.  A
- *   save of a stale form may never fall back to an INSERT - an edit that is
- *   sent as a create stores a second row.
+ *   any more: it carries the token of a paint that is over, the state has no
+ *   form of it and NOTHING is written.  A save of a stale form may never fall
+ *   back to an INSERT - an edit that is sent as a create stores a second row.
  *
  * @param values the values of the form
  * @param button the button that saves
@@ -3585,10 +3654,10 @@ async function handleContactSave(
 
   // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
   // marked as writing: a stale submit leaves the button as it was.
-  const submitted = scopeOfTheSubmittedForm(button);
   const open = contactForm;
 
-  if (open === null || open.scope !== submitted) return;
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (open === null) return;
 
   writing = true;
   button.disabled = true;
@@ -3670,6 +3739,8 @@ async function handleContactSave(
 function handlePodAdd(): void {
   if (writing) return;
 
+  ui4bOpenToken += 1;
+
   podForm = { scope: POD_CREATE_SCOPE, id: null };
   podValues = null;
   podTouched = new Set<string>();
@@ -3685,6 +3756,8 @@ function handlePodAdd(): void {
  */
 function handlePodEdit(podItemId: string): void {
   if (writing) return;
+
+  ui4bOpenToken += 1;
 
   podForm = { scope: podEditScope(podItemId), id: podItemId };
   podValues = null;
@@ -3724,8 +3797,9 @@ function handlePodTyped(values: PodItemValues, touched: Set<string>): void {
  *
  * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
  *   A form that is still on the screen of a page that was left is NOT a form
- *   any more: the state has no form of that scope and NOTHING is written.  A
- *   save of a stale form may never fall back to an INSERT.
+ *   any more: it carries the token of a paint that is over, the state has no
+ *   form of it and NOTHING is written.  A save of a stale form may never fall
+ *   back to an INSERT.
  *
  * @param values the values of the form
  * @param button the button that saves
@@ -3738,10 +3812,10 @@ async function handlePodSave(
 
   // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
   // marked as writing: a stale submit leaves the button as it was.
-  const submitted = scopeOfTheSubmittedForm(button);
   const open = podForm;
 
-  if (open === null || open.scope !== submitted) return;
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (open === null) return;
 
   writing = true;
   button.disabled = true;
@@ -4749,12 +4823,17 @@ async function paintCustomers(stamp: RenderStamp): Promise<void> {
   // it belongs to THIS screen.
   if (openTheCustomerFormOnTheCustomersScreen) {
     openTheCustomerFormOnTheCustomersScreen = false;
+
+    // THE FORM OF THE HANDOFF IS A FORM THAT IS OPENED - the token moves on
+    // with it: the form of the reader that asked for nothing may never write.
+    ui4bOpenToken += 1;
+
     creatingCustomer = true;
     customerCreateValues = null;
     customerCreateTouched = new Set<string>();
   }
 
-  paint(
+  const page = stampTheOpenToken(
     renderCustomers({
       role: profile?.role ?? null,
       customers,
@@ -4776,6 +4855,8 @@ async function paintCustomers(stamp: RenderStamp): Promise<void> {
       },
     }),
   );
+
+  paint(page);
 }
 
 /**
@@ -4819,7 +4900,7 @@ async function paintCustomer(customerId: string, stamp: RenderStamp): Promise<vo
   // of the writes of its forms.
   customerOfTheScreen = customer;
 
-  paint(
+  const page = stampTheOpenToken(
     renderCustomerDetail({
       role: profile?.role ?? null,
       customer,
@@ -4863,6 +4944,8 @@ async function paintCustomer(customerId: string, stamp: RenderStamp): Promise<vo
       },
     }),
   );
+
+  paint(page);
 }
 
 /**

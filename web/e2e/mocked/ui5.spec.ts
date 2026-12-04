@@ -4361,3 +4361,368 @@ test.describe('PR #18: the order of the lists of the trucks and of the drivers',
     ).toBe(DRIVER_UI5_TWO.id);
   });
 });
+
+// ---------------------------------------------------------------------------
+// CX-1 .. CX-6 - THE CANCEL OF A FORM OF UI-5 DOES NOT INVALIDATE THE FORM.
+//
+// THE MUST-FIX (Dennis, 15j, comment 7411427389, on main ba9a1a6)
+//   The four cancel handlers of UI-5 - handleTransporterCreateCancel,
+//   handleTransporterEditCancel, handleTruckCancel and handleDriverCancel -
+//   clear the state of their form and ask for a paint, but they do NOT move
+//   the token of the open of UI-5.  While that paint waits for its read, the
+//   CANCELLED form is still on the screen and it still carries the token of
+//   now: the check of the token in the save PASSES and the save writes.
+//
+//   The saves of UI-5 do not ask whether their own form is open either: after
+//   the Cancel of the edit of a truck or of a driver, `truckForm` /
+//   `driverForm` is null, so `truckId = truckForm?.id ?? null` takes the
+//   INSERT branch and the save creates a DUPLICATE truck or a DUPLICATE
+//   driver.
+//
+// THE PROOF - THE WINDOW EXISTS
+//   The read of the transporters is HELD, so the paint of the Cancel cannot
+//   land and the cancelled form is STILL on the screen: the window of the
+//   stale save exists.  The test waits for the REQUEST of that read (the
+//   HeldPaintCame), proves that the cancelled form is STILL visible, presses
+//   Save in it and proves that NOTHING was written:
+//     * no INSERT and no PATCH of the transporters, of the trucks and of the
+//       drivers;
+//     * no row of the fake moved: the count of the trucks and of the drivers
+//       is the count that it was, and the row that was edited still carries
+//       the values that it carried.
+//
+// THE READER IS TOLD
+//   A save that is refused in SILENCE reads as a save that worked, so the
+//   stale form has to say exactly "No change was saved." - the same word that
+//   the save of a form that a later open made stale uses (U5-F8a).  That
+//   assertion is SOFT: the write that must never go out is the defect, and
+//   the test says so first and hardest.
+//
+// THE CONTROL OF UI-4b
+//   The saves of UI-4b ask whether their own form is open - creatingCustomer,
+//   editingCustomer, contactForm and podForm - so the Cancel of UI-4b writes
+//   nothing.  The tests of this block are the tests of UI-5 alone.
+// ---------------------------------------------------------------------------
+
+/**
+ * Every write of the business of the transporters - the inserts and the
+ * updates of the three tables of UI-5.
+ *
+ * @param state the state of the fake
+ * @returns the writes
+ */
+function everyWriteOfUi5(state: MockState): string[] {
+  const writes: string[] = [];
+
+  for (const table of TABLES_OF_UI5) {
+    writes.push(...insertCallsOf(state, table).map(() => `INSERT ${table}`));
+    writes.push(...patchCallsOf(state, table).map(() => `PATCH ${table}`));
+  }
+
+  return writes;
+}
+
+/**
+ * The Cancel of a form of UI-5 and the Save that comes after it.
+ *
+ * THE WINDOW OF THE STALE SAVE
+ *   The read of the transporters is HELD, so the paint of the Cancel cannot
+ *   land: the cancelled form is still on the screen and it still carries the
+ *   token of now.  The test waits for the REQUEST of that read - from here on
+ *   the answer cannot arrive before the release of the test - and proves that
+ *   the form is still there before it presses Save in it.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ * @param form  the form of UI-5 that is cancelled
+ */
+async function cancelTheFormOfUi5AndSaveItAgain(
+  page: Page,
+  state: MockState,
+  form: Locator,
+): Promise<void> {
+  const release = holdTable(state, 'transporters');
+
+  try {
+    const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+    // THE CANCEL OF THAT FORM - and of THAT form only.
+    await form.getByRole('button', { name: /^cancel$/i }).click();
+
+    // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+    // STILL on the screen and the window of the stale save exists.
+    await theHeldPaintCame(state, readsBefore);
+
+    await expect(
+      form,
+      'the cancelled form of UI-5 is NOT on the screen any more - the window of the stale save does not exist',
+    ).toBeVisible();
+
+    // THE BARRIER OF THE NOTHING - a write that must never come.
+    const wrote = Promise.all(TABLES_OF_UI5.map((table) => aWriteCameTo(page, table)));
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // AND THE READER IS TOLD THAT NOTHING WAS SAVED.  SOFT: the write that
+    // must never go out is the defect, and the test says so first.
+    await expect
+      .soft(
+        form.locator('[role="alert"], [data-message]'),
+        'the save of the CANCELLED form was refused in SILENCE - no alert and no [data-message] in the form',
+      )
+      .toHaveCount(1);
+
+    expect
+      .soft(
+        await theWordsOfTheMessagesOf(form),
+        'the save of the CANCELLED form said NOTHING to the reader',
+      )
+      .not.toEqual([]);
+
+    expect(
+      await wrote,
+      'the CANCELLED form of UI-5 sent a write of the business of the transporters',
+    ).toEqual(TABLES_OF_UI5.map(() => false));
+
+    // NOTHING WAS WRITTEN - no INSERT and no PATCH of the three tables.
+    expect(everyWriteOfUi5(state), 'the CANCELLED form of UI-5 wrote to the database').toEqual([]);
+  } finally {
+    release();
+  }
+
+  // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+  await expect(form).toHaveCount(0);
+}
+
+test.describe('CX-1 .. CX-6: the Cancel of a form of UI-5 does not invalidate the form', () => {
+  test('CX-1: the CANCELLED CREATE form of a transporter writes NOTHING when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Cancelled Transporter');
+    await form.locator('input[name="sage_code"]').fill('E2EUI5CANCEL');
+
+    const transportersBefore = state.transporters.length;
+
+    await cancelTheFormOfUi5AndSaveItAgain(page, state, form);
+
+    // THE ROW OF THE CANCELLED TRANSPORTER WAS NEVER STORED.
+    expect(state.transporters).toHaveLength(transportersBefore);
+    expect(
+      state.transporters.filter((transporter) => transporter.name === 'E2E UI5 Cancelled Transporter'),
+    ).toEqual([]);
+    expect(insertCallsOf(state, 'transporters')).toHaveLength(0);
+    expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
+  });
+
+  test('CX-2: the CANCELLED EDIT form of a transporter writes NOTHING when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="sage_code"]').fill('E2EUI5CANCELLED');
+
+    await cancelTheFormOfUi5AndSaveItAgain(page, state, form);
+
+    // THE ROW OF THE TRANSPORTER IS THE ROW THAT IT WAS.
+    const stored = state.transporters.find(
+      (transporter) => transporter.id === TRANSPORTER_UI5_ONE.id,
+    );
+
+    expect(stored?.sage_code).toBe(TRANSPORTER_UI5_ONE.sage_code);
+    expect(
+      state.transporters.filter((transporter) => transporter.sage_code === 'E2EUI5CANCELLED'),
+    ).toEqual([]);
+    expect(insertCallsOf(state, 'transporters')).toHaveLength(0);
+    expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
+  });
+
+  test('CX-3: the CANCELLED CREATE form of a truck writes NOTHING when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 CANCELLED TRUCK');
+    await form.locator('input[name="git_policy_number"]').fill('E2E-GIT-CANCELLED');
+
+    const trucksBefore = state.vehicles.length;
+
+    await cancelTheFormOfUi5AndSaveItAgain(page, state, form);
+
+    // THE TRANSPORTER HAS NO TRUCK OF THE CANCELLED FORM.
+    expect(state.vehicles).toHaveLength(trucksBefore);
+    expect(
+      state.vehicles.filter((vehicle) => vehicle.registration === 'E2E UI5 CANCELLED TRUCK'),
+    ).toEqual([]);
+    expect(insertCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+    expect(patchCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+  });
+
+  test('CX-4: the CANCELLED EDIT form of a truck writes NOTHING and creates NO duplicate', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 CANCELLED TRUCK 01');
+
+    const trucksBefore = state.vehicles.length;
+
+    await cancelTheFormOfUi5AndSaveItAgain(page, state, form);
+
+    // THE LIST OF THE TRUCKS DID NOT GROW - the edit of a truck that was
+    // cancelled may NEVER create a second truck.
+    expect(state.vehicles).toHaveLength(trucksBefore);
+    expect(
+      state.vehicles.filter((vehicle) => vehicle.registration === 'E2E UI5 CANCELLED TRUCK 01'),
+    ).toEqual([]);
+
+    // AND THE TRUCK THAT WAS EDITED IS THE TRUCK THAT IT WAS.
+    const stored = state.vehicles.find((vehicle) => vehicle.id === TRUCK_UI5_ONE.id);
+
+    expect(stored?.registration).toBe(TRUCK_UI5_ONE.registration);
+    expect(insertCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+    expect(patchCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+  });
+
+  test('CX-5: the CANCELLED CREATE form of a driver writes NOTHING when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Cancelled Driver');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-CANCELLED');
+
+    const driversBefore = state.drivers.length;
+
+    await cancelTheFormOfUi5AndSaveItAgain(page, state, form);
+
+    // THE TRANSPORTER HAS NO DRIVER OF THE CANCELLED FORM.
+    expect(state.drivers).toHaveLength(driversBefore);
+    expect(
+      state.drivers.filter((driver) => driver.full_name === 'E2E UI5 Cancelled Driver'),
+    ).toEqual([]);
+    expect(insertCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+    expect(patchCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+  });
+
+  test('CX-6: the CANCELLED EDIT form of a driver writes NOTHING and creates NO duplicate', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Cancelled Driver Alpha');
+
+    const driversBefore = state.drivers.length;
+
+    await cancelTheFormOfUi5AndSaveItAgain(page, state, form);
+
+    // THE LIST OF THE DRIVERS DID NOT GROW - the edit of a driver that was
+    // cancelled may NEVER create a second driver.
+    expect(state.drivers).toHaveLength(driversBefore);
+    expect(
+      state.drivers.filter((driver) => driver.full_name === 'E2E UI5 Cancelled Driver Alpha'),
+    ).toEqual([]);
+
+    // AND THE DRIVER THAT WAS EDITED IS THE DRIVER THAT IT WAS.
+    const stored = state.drivers.find((driver) => driver.id === DRIVER_UI5_ONE.id);
+
+    expect(stored?.full_name).toBe(DRIVER_UI5_ONE.full_name);
+    expect(insertCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+    expect(patchCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+  });
+});

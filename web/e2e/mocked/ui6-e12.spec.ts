@@ -1696,3 +1696,222 @@ test.describe('PR #18: the controls of a form of UI-6 wait for the write', () =>
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// CX-7 AND CX-8 - THE CANCEL OF A FORM OF UI-6.
+//
+// THE PATTERN OF UI-5, CHECKED HERE
+//   The must-fix of Dennis (15j, comment 7411427389) is that the four cancel
+//   handlers of UI-5 clear their form and ask for a paint WITHOUT moving the
+//   token of the open: while the paint waits for its read, the cancelled form
+//   is still on the screen and it still carries the token of now - so the
+//   save of that form writes.
+//
+//   THE CANCEL OF UI-6 IS NOT LIKE THAT
+//     handleComplianceCancel calls throwAwayTheFormOfCompliance(), and that
+//     calls moveTheOpenToken(): the token of the open moves with the cancel.
+//     And handleComplianceSave asks, BEFORE any request and before the flag
+//     of the write, whether the form that was sent carries the token of now
+//     (carriesTheTokenOfNow): a form that was cancelled may write NOTHING.
+//
+//   THESE TWO TESTS ARE THE CONTROL OF UI-6
+//     They prove that the same held read and the same Cancel-then-Save that
+//     break UI-5 do NOT break UI-6: nothing is written and the rows of the
+//     fake do not move.  They are GREEN at the head of the branch - and that
+//     is the answer to the question "does the defect of UI-5 reach UI-6?".
+//     NO.
+//
+// THE PROOF - THE WINDOW EXISTS
+//   The read of the transporters is HELD, so the paint of the Cancel cannot
+//   land: the cancelled form is still on the screen.  The test waits for the
+//   REQUEST of that read (theHeldPaintCame) and proves that the form is still
+//   there before it presses Save in it.
+// ---------------------------------------------------------------------------
+
+test.describe('CX-7 and CX-8: the Cancel of a form of UI-6', () => {
+  test('CX-7: the CANCELLED ADD form of a document writes NOTHING when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED COMPLETELY: a save that was NOT refused would write
+    // the row of the document and would upload the object.
+    await fillTheDocument(form, 'E2E UI6 Cancelled Document', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+
+    // THE READ OF THE TRANSPORTERS IS HELD - the paint of the Cancel may not
+    // land before the save of the form that is still on the screen.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      // THE CANCEL OF THAT FORM - and of THAT form only.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await theHeldPaintCame(state, 'transporters', readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of UI-6 is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await nothingCame(page, state);
+
+      // NOTHING WAS WRITTEN - no row, no update and no object.
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+      expect(state.complianceDocuments).toHaveLength(rowsBefore);
+      expect(state.storageObjects).toHaveLength(objectsBefore);
+    } finally {
+      release();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
+
+    // THE CONTROL OF THE GREEN
+    //   The very same form, the very same role and the very same page DO
+    //   write when the reader did NOT cancel: the refusal above was the
+    //   refusal of the CANCELLED form and not the refusal of the role, of the
+    //   page or of the fake.
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const formOfNow = theFormOfTheAdd(page);
+
+    await expect(formOfNow).toBeVisible();
+
+    await fillTheDocument(formOfNow, 'E2E UI6 Document Of The Control', 'Transporter', '2027-06-01');
+    await chooseTheFile(formOfNow, PDF_OF_UI6);
+
+    await formOfNow.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length, { timeout: 20_000 }).toBe(1);
+
+    expect(state.complianceDocuments).toHaveLength(rowsBefore + 1);
+
+    // THE OBJECT IS THE SECOND PHASE - it follows the row.
+    await expect
+      .poll(() => storageUploadCallsOf(state).length, { timeout: 20_000 })
+      .toBeGreaterThan(0);
+  });
+
+  test('CX-8: the CANCELLED EDIT form of the metadata of a document writes NOTHING when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const row = theRowOfTheDocument(page, DOCUMENT_UI6_ONE.document_type);
+
+    await row.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED: a save that was NOT refused would update the row of
+    // the document.
+    await fillTheDocument(form, 'E2E UI6 Cancelled Metadata', '', '');
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+
+    // THE READ OF THE TRANSPORTERS IS HELD - the paint of the Cancel may not
+    // land before the save of the form that is still on the screen.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      // THE CANCEL OF THAT FORM - and of THAT form only.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await theHeldPaintCame(state, 'transporters', readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of UI-6 is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await nothingCame(page, state);
+
+      // NOTHING WAS WRITTEN - no row, no update and no object.
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+      expect(state.complianceDocuments).toHaveLength(rowsBefore);
+      expect(state.storageObjects).toHaveLength(objectsBefore);
+
+      // AND THE ROW OF THE DOCUMENT IS THE ROW THAT IT WAS.
+      const stored = state.complianceDocuments.find(
+        (document) => document.id === DOCUMENT_UI6_ONE.id,
+      );
+
+      expect(stored?.document_type).toBe(DOCUMENT_UI6_ONE.document_type);
+    } finally {
+      release();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
+
+    // THE CONTROL OF THE GREEN
+    //   The very same form, the very same role and the very same page DO
+    //   write when the reader did NOT cancel: the refusal above was the
+    //   refusal of the CANCELLED form and not the refusal of the role, of the
+    //   page or of the fake.
+    const rowOfNow = theRowOfTheDocument(page, DOCUMENT_UI6_ONE.document_type);
+
+    await rowOfNow.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const formOfNow = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(formOfNow).toBeVisible();
+
+    await fillTheDocument(formOfNow, 'E2E UI6 Metadata Of The Control', '', '');
+
+    await formOfNow.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theUpdatesOfTheDocuments(state).length, { timeout: 20_000 }).toBe(1);
+
+    const storedOfNow = state.complianceDocuments.find(
+      (document) => document.id === DOCUMENT_UI6_ONE.id,
+    );
+
+    expect(storedOfNow?.document_type).toBe('E2E UI6 Metadata Of The Control');
+  });
+});

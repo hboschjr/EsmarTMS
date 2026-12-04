@@ -486,6 +486,10 @@ test.describe('the preparation of a request', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await expect
       .poll(() => theReadsOfTheRequests(state).length, { timeout: 20_000 })
       .toBeGreaterThan(0);
@@ -591,8 +595,10 @@ test.describe('the decision of a request', () => {
     expect(row?.consumed_at).toBeNull();
   });
 
-  test('administration and operations get NO Decide button', async ({ context, page }) => {
-    for (const role of ['administration', 'operations']) {
+  // ONE TEST PER ROLE - a page that is signed in may not sign in again: the
+  // screen of the sign in is not there any more.
+  for (const role of ['administration', 'operations']) {
+    test(`${role} gets NO Decide button`, async ({ context, page }) => {
       const state = withUi7Rows(freshState());
 
       state.role = role;
@@ -611,8 +617,8 @@ test.describe('the decision of a request', () => {
           name: /^decide$/i,
         }),
       ).toHaveCount(0);
-    }
-  });
+    });
+  }
 
   test('the requester gets NO Decide button', async ({ context, page }) => {
     const state = withUi7Rows(freshState());
@@ -1025,18 +1031,22 @@ test.describe('the duplicates and the two deciders', () => {
     // opens the transporter before the section is on the screen.
     await openTheSection(page);
 
+    // THE ORDER OF THE TRIGGER - the trigger of the database takes the rows
+    // `order by decided_at, id` and the first of them carries the final step.
+    // The fixture of the SECOND request was decided at 08:00 and the fixture
+    // of the first one at 09:00: the OLDEST of the two carries the button.
     await expect
       .poll(
         async () => theButtonsOfTheRow(page, REQUEST_UI7_SECOND_APPROVED_TRANSPORTER.id),
         { timeout: 20_000 },
       )
-      .toEqual([]);
+      .toContain('Approve transporter');
 
     await expect
       .poll(async () => theButtonsOfTheRow(page, REQUEST_UI7_APPROVED_TRANSPORTER.id), {
         timeout: 20_000,
       })
-      .toContain('Approve transporter');
+      .toEqual([]);
   });
 
   test('the final step consumes the OLDEST of the duplicates', async ({ context, page }) => {
@@ -1057,11 +1067,13 @@ test.describe('the duplicates and the two deciders', () => {
     await openTheFinalStep(page, REQUEST_UI7_SECOND_APPROVED_TRANSPORTER.id, /^approve transporter$/i);
     await answerTheFinalStep(page, 'yes');
 
+    // THE OLDEST OF THE DUPLICATES IS THE ONE THAT WAS CONSUMED - the one
+    // that the trigger of the database takes: `order by decided_at, id`.
     await expect
       .poll(
         () =>
           state.approvalRequests.find(
-            (candidate) => candidate.id === REQUEST_UI7_APPROVED_TRANSPORTER.id,
+            (candidate) => candidate.id === REQUEST_UI7_SECOND_APPROVED_TRANSPORTER.id,
           )?.consumed_at ?? null,
         { timeout: 20_000 },
       )
@@ -1069,7 +1081,7 @@ test.describe('the duplicates and the two deciders', () => {
 
     // THE OTHER REQUEST IS NOT CONSUMED - the one of the trigger was.
     const other = state.approvalRequests.find(
-      (candidate) => candidate.id === REQUEST_UI7_SECOND_APPROVED_TRANSPORTER.id,
+      (candidate) => candidate.id === REQUEST_UI7_APPROVED_TRANSPORTER.id,
     );
 
     expect(other?.consumed_at).toBeNull();

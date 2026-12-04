@@ -4336,6 +4336,25 @@ let complianceLinkPainted = false;
  * @param error the refusal
  * @returns the words of it
  */
+function wordsOfTheRefusalOfUi7(error: unknown): string {
+  if (error instanceof Error && error.message !== '') return error.message;
+
+  // THE ERROR OF THE SERVER IS A PLAIN OBJECT - the client of the database
+  // hands the error of PostgREST over as it is: the words of it are read from
+  // the field of the message and nothing is reworded.
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+
+  if (typeof message === 'string' && message !== '') return message;
+
+  return 'The approval requests could not be read.';
+}
+
+/**
+ * The words of a refusal of the interface.
+ *
+ * @param error the error of the server
+ * @returns the words of the refusal
+ */
 function wordsOfTheRefusal(error: unknown): string {
   if (error instanceof Error && error.message !== '') return error.message;
 
@@ -5315,7 +5334,7 @@ async function paintTheApprovalSection(
   try {
     rows = await fetchApprovalRequests(transporterId);
   } catch (error) {
-    failure = wordsOfTheRefusal(error);
+    failure = wordsOfTheRefusalOfUi7(error);
   }
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.

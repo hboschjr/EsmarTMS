@@ -4021,20 +4021,6 @@ function clearUi5Forms(): void {
 /** The number of the open that the forms of UI-6 on the screen belong to. */
 let ui6OpenToken = 0;
 
-/**
- * Whether a new sign-in waits for the paint that moves the token (E15).
- *
- * THE TOKEN MOVES WITH THE PAINT
- *   A sign-in of the SAME user from another tab is followed by a paint of the
- *   same screen, and the paint stamps the new number on the forms it builds.
- *   The number therefore moves at the paint and not at the event: a form that
- *   is still on the screen in the moment between the two keeps the number of
- *   the open it belongs to, and the paint that replaces it - or that leaves
- *   it, when the markup of the section is the same - makes it a form that may
- *   write nothing.
- */
-let ui6TokenMustMove = false;
-
 /** The form of a document that is open - null when none is. */
 let complianceFormOpen: OpenComplianceForm | null = null;
 
@@ -4095,10 +4081,15 @@ function originOfTheProject(): string {
 
 /**
  * Moves the token of the open forms of UI-6.
+ *
+ * E16 - THE TOKEN MOVES AT THE EVENT
+ *   A new sign-in moves the number of the open at once, in the callback of the
+ *   auth state and not in the paint that follows it: a save needs no paint, so
+ *   a form that is still on the screen in the moment of the sign-in may write
+ *   nothing from that moment on.
  */
 function moveTheOpenToken(): void {
   ui6OpenToken += 1;
-  ui6TokenMustMove = false;
 }
 
 /**
@@ -4107,8 +4098,6 @@ function moveTheOpenToken(): void {
  * @param node the node that is painted
  */
 function stampTheOpenToken(node: HTMLElement): void {
-  if (ui6TokenMustMove) moveTheOpenToken();
-
   for (const form of node.querySelectorAll('form[data-form^="compliance-"]')) {
     form.setAttribute('data-open-token', String(ui6OpenToken));
   }
@@ -6390,6 +6379,14 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
   // tick of the clock may be clicked in the meantime.
   const nextUserId = nextSession?.user.id ?? null;
 
+  // E16 - A NEW SIGN-IN MOVES THE TOKEN OF THE OPEN FORMS OF UI-6 AT THE
+  // EVENT, also the sign-in of the SAME user from another tab: a save needs no
+  // paint, so the form that is on the screen may write NOTHING from this
+  // moment on - whatever the paint that follows does or does not do.  A token
+  // that was only REFRESHED is not a sign-in and moves nothing: the form of
+  // that reader stays the form of now.
+  if (event === 'SIGNED_IN') moveTheOpenToken();
+
   // A CHANGE OF THE USER IS A CHANGE OF THE READER - the branch below runs on
   // a Log out, on a reset of the password and on a session of ANOTHER user.
   //   A token that was REFRESHED of the SAME user is NOT a change of the
@@ -6507,13 +6504,9 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     session = nextSession;
     profileLoaded = false;
 
-    // E15 - A NEW SIGN-IN MOVES THE TOKEN OF THE OPEN FORMS OF UI-6, also the
-    // sign-in of the SAME user from another tab.  The token moves with the
-    // paint that follows: the form of the screen that is painted again carries
-    // the number of the new open, and a form that survives that paint carries
-    // a number that is not the number of now and may write NOTHING.  A token
-    // that was only REFRESHED is not a sign-in and moves nothing.
-    if (event === 'SIGNED_IN') ui6TokenMustMove = true;
+    // E16 - the token of the open forms of UI-6 moved at the event, in the
+    // body of this callback: the form of the screen is stale from that moment
+    // on.  A token that was only REFRESHED is not a sign-in and moves nothing.
 
     if (event === 'PASSWORD_RECOVERY') {
       // The link of the reset was exchanged for a session: the new password

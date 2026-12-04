@@ -29,6 +29,7 @@ import {
   answerTheFinalStep,
   decideARequest,
   openTheFinalStep,
+  openTheSection,
   raiseARequest,
   theButtonsOfTheRow,
   theDialogOfTheFinalStep,
@@ -254,6 +255,10 @@ test.describe('the section of the approval requests', () => {
       await installMock(context, state);
       await signIn(page);
 
+      // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+      // opens the transporter before the section is on the screen.
+      await openTheSection(page);
+
       await expect(
         page.getByRole('heading', { name: SECTION, level: 2 }),
       ).toBeVisible();
@@ -291,6 +296,8 @@ test.describe('the section of the approval requests', () => {
       await installMock(context, state);
       await signIn(page);
 
+      // THE ROLE HAS NO INTERFACE AT ALL - it does not even open the
+      // transporter: there is no section and there is no read.
       await expect(page.getByRole('heading', { name: SECTION, level: 2 })).toHaveCount(0);
       expect(theReadsOfTheRequests(state)).toEqual([]);
     });
@@ -303,6 +310,10 @@ test.describe('the section of the approval requests', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await expect(page.getByText(EMPTY)).toBeVisible();
   });
@@ -317,6 +328,10 @@ test.describe('the section of the approval requests', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await expect(page.getByRole('alert').filter({ hasText: 'the fake database is broken' })).toBeVisible();
 
@@ -342,6 +357,10 @@ test.describe('the section of the approval requests', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     const row = theRowOfTheRequest(page, REQUEST_UI7_APPROVED_TRANSPORTER.id);
 
     await expect(row).toContainText('Transporter approval');
@@ -366,6 +385,10 @@ test.describe('the preparation of a request', () => {
       await installMock(context, state);
       await signIn(page);
 
+      // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+      // opens the transporter before the section is on the screen.
+      await openTheSection(page);
+
       await expect(
         page.getByRole('button', { name: /^request transporter approval$/i }),
       ).toBeVisible();
@@ -385,6 +408,10 @@ test.describe('the preparation of a request', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await raiseARequest(page, OPERATIONS.transporter, 'a note of the requester');
 
@@ -407,6 +434,10 @@ test.describe('the preparation of a request', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await raiseARequest(page, OPERATIONS.schedule, '   ');
 
     await theWriteCame(state, 'POST', 1);
@@ -424,6 +455,10 @@ test.describe('the preparation of a request', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await raiseARequest(page, OPERATIONS.transporter, 'a note');
 
@@ -480,6 +515,10 @@ test.describe('the decision of a request', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await decideARequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id, 'approve');
 
     await theWriteCame(state, 'PATCH', 1);
@@ -510,6 +549,10 @@ test.describe('the decision of a request', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await decideARequest(page, REQUEST_UI7_PENDING_SCHEDULE.id, 'approve');
 
     await theWriteCame(state, 'PATCH', 1);
@@ -529,6 +572,10 @@ test.describe('the decision of a request', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await decideARequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id, 'approve');
 
@@ -555,6 +602,10 @@ test.describe('the decision of a request', () => {
       await installMock(context, state);
       await signIn(page);
 
+      // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+      // opens the transporter before the section is on the screen.
+      await openTheSection(page);
+
       await expect(
         theRowOfTheRequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id).getByRole('button', {
           name: /^decide$/i,
@@ -577,6 +628,10 @@ test.describe('the decision of a request', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await expect(
       theRowOfTheRequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id).getByRole('button', {
         name: /^decide$/i,
@@ -596,6 +651,10 @@ test.describe('the decision of a request', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await decideARequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id, 'reject');
 
@@ -636,6 +695,10 @@ test.describe('the final step of the approval of a transporter', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await expect(
       theRowOfTheRequest(page, REQUEST_UI7_APPROVED_TRANSPORTER.id).getByRole('button', {
         name: /^approve transporter$/i,
@@ -655,6 +718,10 @@ test.describe('the final step of the approval of a transporter', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await expect(
       theRowOfTheRequest(page, REQUEST_UI7_APPROVED_TRANSPORTER.id).getByRole('button', {
@@ -676,6 +743,10 @@ test.describe('the final step of the approval of a transporter', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await openTheFinalStep(page, REQUEST_UI7_APPROVED_TRANSPORTER.id, /^approve transporter$/i);
 
     expect(await theWordsOfTheDialog(page)).toContain(APPROVE_DIALOG);
@@ -694,6 +765,10 @@ test.describe('the final step of the approval of a transporter', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await openTheFinalStep(page, REQUEST_UI7_APPROVED_TRANSPORTER.id, /^approve transporter$/i);
 
@@ -720,6 +795,10 @@ test.describe('the final step of the approval of a transporter', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await openTheFinalStep(page, REQUEST_UI7_APPROVED_TRANSPORTER.id, /^approve transporter$/i);
     await answerTheFinalStep(page, 'yes');
@@ -751,6 +830,10 @@ test.describe('the final step of the approval of a transporter', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await openTheFinalStep(page, REQUEST_UI7_APPROVED_TRANSPORTER.id, /^approve transporter$/i);
     await answerTheFinalStep(page, 'yes');
@@ -791,6 +874,10 @@ test.describe('the final step of the approval of a transporter', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await expect
       .poll(async () => theButtonsOfTheRow(page, REQUEST_UI7_CONSUMED_TRANSPORTER.id), {
         timeout: 20_000,
@@ -818,6 +905,10 @@ test.describe('the final step of the confirmation of a payment schedule', () => 
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await expect(
       theRowOfTheRequest(page, REQUEST_UI7_APPROVED_SCHEDULE.id).getByRole('button', {
@@ -852,6 +943,10 @@ test.describe('the final step of the confirmation of a payment schedule', () => 
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await openTheFinalStep(
       page,
       REQUEST_UI7_APPROVED_SCHEDULE.id,
@@ -881,6 +976,10 @@ test.describe('the final step of the confirmation of a payment schedule', () => 
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await openTheFinalStep(
       page,
@@ -922,6 +1021,10 @@ test.describe('the duplicates and the two deciders', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     await expect
       .poll(
         async () => theButtonsOfTheRow(page, REQUEST_UI7_SECOND_APPROVED_TRANSPORTER.id),
@@ -946,6 +1049,10 @@ test.describe('the duplicates and the two deciders', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await openTheFinalStep(page, REQUEST_UI7_SECOND_APPROVED_TRANSPORTER.id, /^approve transporter$/i);
     await answerTheFinalStep(page, 'yes');
@@ -977,6 +1084,10 @@ test.describe('the duplicates and the two deciders', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await decideARequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id, 'approve');
 
@@ -1257,6 +1368,10 @@ test.describe('the text of the requests and the money', () => {
     await installMock(context, state);
     await signIn(page);
 
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
     const row = theRowOfTheRequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id);
 
     await expect(row).toContainText(note);
@@ -1279,6 +1394,10 @@ test.describe('the text of the requests and the money', () => {
 
     await installMock(context, state);
     await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
 
     await openTheFinalStep(
       page,

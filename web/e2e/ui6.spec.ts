@@ -1734,10 +1734,18 @@ test.describe('the failed upload and the retry', () => {
     });
     await form.getByRole('button', { name: /^save$/i }).click();
 
-    // THE ROW IS MADE AND THE UPLOAD FAILED - the reader is told and the form
-    // is still his.
+    // THE ROW IS MADE AND THE UPLOAD FAILED - the reader is told in the SECTION
+    // and the form of the add is thrown away (decision E5): the row that stays
+    // asks for the upload and the reader retries it himself.
     await expect(page.getByRole('alert').first()).toBeVisible();
-    await expect(form).toBeVisible();
+    await expect(form).toHaveCount(0);
+
+    // THE PENDING ROW IS ON THE SCREEN AND IT OFFERS THE RETRY.
+    const pendingOnScreen = theRowOfTheDocument(page, file.name);
+
+    await expect(pendingOnScreen).toBeVisible();
+    await expect(pendingOnScreen).toContainText(UPLOAD_NEEDED);
+    await expect(pendingOnScreen.getByRole('button', { name: /^retry upload$/i })).toBeVisible();
 
     const pending = await theRowOfTheDocumentOfTheRun(page, `E2E UI6 Retry ${run}`);
     const objectName = String(pending.object_name ?? '');

@@ -1080,7 +1080,12 @@ test.describe('the exact words of the refusals of the database', () => {
   test('only management may approve a transporter', async ({ context, page }) => {
     const state = withUi7Rows(freshState());
 
-    state.role = 'finance';
+    // THE ROLE IS administration - the one that the policy of the UPDATE
+    // lets through and that the trigger of the guard reaches.  A finance may
+    // NOT come here: the trigger of the finance runs BEFORE the trigger of
+    // the guard, so a finance is refused with the words of the finance
+    // guard and never with the words of the guard.
+    state.role = 'administration';
 
     await installMock(context, state);
     await signIn(page);
@@ -1098,7 +1103,12 @@ test.describe('the exact words of the refusals of the database', () => {
   }) => {
     const state = withUi7Rows(freshState());
 
-    state.role = 'operations';
+    // THE ROLE IS administration - the one that the policy of the UPDATE
+    // lets through and that the trigger of the guard reaches.  An operations
+    // may NOT come here: the policy of the UPDATE keeps the row of the
+    // operations out, so the write matches no row and the trigger never
+    // runs at all.
+    state.role = 'administration';
 
     await installMock(context, state);
     await signIn(page);

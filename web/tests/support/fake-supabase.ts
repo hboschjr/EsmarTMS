@@ -71,6 +71,8 @@ export interface FakeBuilder extends PromiseLike<FakeAnswer> {
   insert(payload: unknown): FakeBuilder;
   update(payload: unknown): FakeBuilder;
   eq(column: string, value: string): FakeBuilder;
+  is(column: string, value: string | null): FakeBuilder;
+  neq(column: string, value: string): FakeBuilder;
   in(column: string, values: readonly string[]): FakeBuilder;
   order(column: string, options?: { ascending?: boolean }): FakeBuilder;
   limit(count: number): FakeBuilder;
@@ -174,6 +176,18 @@ export function fakeClient(): { from(table: string): FakeBuilder } {
         },
         eq(column: string, value: string): FakeBuilder {
           chain.filters[column] = value;
+
+          return builder;
+        },
+        is(column: string, value: string | null): FakeBuilder {
+          // a NULL is a filter of its own - it is written as "is.null" so
+          // that it never looks like the value of a column
+          chain.filters[column] = value === null ? 'is.null' : `is.${value}`;
+
+          return builder;
+        },
+        neq(column: string, value: string): FakeBuilder {
+          chain.filters[column] = `neq.${value}`;
 
           return builder;
         },

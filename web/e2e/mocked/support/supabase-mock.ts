@@ -91,6 +91,10 @@
 //   profileStatus      the answer of the read of app_users (500 = broken)
 //   patchChangesNoRow  the PATCH answers 200 with [] - a write that changed
 //                      no row (S3)
+//   approvalChangesNoRow
+//                      the writes of the REQUESTS of UI-7 (the preparation
+//                      and the decision) answer 200 with [] - a write that
+//                      changed no row (S3)
 //   patchRefusal       the PATCH answers 4xx with this message - the refusal
 //                      of the GIT invariant (C4)
 //   zeroRows           the list of the loads answers [] - a table with no row
@@ -907,6 +911,12 @@ export interface MockState {
   /** When it is true, the POST answers 200 with [] - a write of no row. */
   postChangesNoRow: boolean;
   /**
+   * When it is true, the writes of the REQUESTS (UI-7) answer 200 with [] -
+   * a write that changed no row: the preparation and the decision of a
+   * request change nothing and the server says so with an empty list.
+   */
+  approvalChangesNoRow: boolean;
+  /**
    * When it is true, the switch of the MANAGEMENT is OFF - a closed row may
    * not be changed at all, not even by management, and the refusal carries
    * the words of the database.
@@ -1461,6 +1471,7 @@ export function freshState(): MockState {
     requests: [],
     postRefusal: null,
     postChangesNoRow: false,
+    approvalChangesNoRow: false,
     managementSwitchOff: false,
     readFailures: {},
     heldReadFailures: {},
@@ -6809,6 +6820,14 @@ async function insertApproval(
   const payload = (body ?? {}) as Record<string, unknown>;
   const role = roleOfCaller(state, sub);
 
+  // THE SWITCH OF THE TEST - the write changed NO row: the server answers
+  // 200 with an empty list and the interface may not call that a success.
+  if (state.approvalChangesNoRow) {
+    await json(route, 200, []);
+
+    return;
+  }
+
   // THE RLS OF THE INSERT - the four office roles may prepare a request.
   if (!CREATE_ROLES_OF_UI7.includes(role)) {
     await json(route, 409, {
@@ -6903,6 +6922,14 @@ async function patchApproval(
 ): Promise<void> {
   const payload = (body ?? {}) as Record<string, unknown>;
   const role = roleOfCaller(state, sub);
+
+  // THE SWITCH OF THE TEST - the write changed NO row: the server answers
+  // 200 with an empty list and the interface may not call that a success.
+  if (state.approvalChangesNoRow) {
+    await json(route, 200, []);
+
+    return;
+  }
 
   const row = state.approvalRequests.find((candidate) => sameId(candidate.id, id));
 

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE MOCKED TESTS OF UI-5 - THE TRANSPORTERS, THE TRUCKS AND THE DRIVERS.
@@ -74,7 +74,7 @@ import {
 import { signIn } from './support/ui4b';
 import { switchTab } from './support/redraw';
 import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
-import { waitForTheQuiet } from './support/paint';
+import { waitForThePaint, waitForTheQuiet } from './support/paint';
 
 /** The wording of a write that changed no row. */
 const NO_CHANGE = 'No change was saved.';
@@ -1892,5 +1892,676 @@ test.describe('the guard of the tables of UI-5', () => {
     });
 
     await expect(page).toHaveURL(/\/loads$/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE FORMS OF UI-5 THAT ARE STILL ON THE SCREEN - U5-H1 .. U5-H6, U5-R1,
+// U5-R2 AND THE CONTROL U5-OK.
+//
+// THE DEFECT (the 15q review of Tommy)
+//   The session of a browser belongs to its tabs.  When another tab signs in
+//   as ANOTHER user, the auth callback of this tab throws the forms of UI-5
+//   away - but the page that is on the screen stays until the read of the next
+//   user lands.  A save of the form that is still there then writes with the
+//   token of the NEXT user:
+//
+//   H1/H2  the saves of the transporter create and of the transporter edit
+//          check only `writing`: the stamp of the screen is taken AT THE SAVE,
+//          after the switch, so `screenMoved` cannot see it and the write goes
+//          out;
+//   H3-H6  `truckForm` / `driverForm` were nulled by `clearUi5Forms`, and the
+//          scopes of UI-5 are REUSABLE ('truck-create', 'truck-edit:<id>'):
+//          a second Add truck / Add driver / Edit on the stale page puts the
+//          very same scope back into the state and the stale form matches;
+//   R1/R2  the reader walked to the Loads: the form of the page that was left
+//          is still on the screen and it writes - and a stale EDIT whose state
+//          was cleared is sent as an INSERT (a second row of the truck).
+//
+// THE PROOF
+//   The read of the transporters is HELD, so the page of the reader that is
+//   gone is the page that is on the screen; the save of that form must send
+//   NOTHING - and never a write whose `sub` is the second user.
+//
+// THE RED OF THIS BLOCK
+//   Every test of this block but the control U5-OK is RED at the head of the
+//   branch: the write of the stale form goes out.  Each of them fails on the
+//   assertion about the WRITE and never on a locator or on a timeout.
+// ---------------------------------------------------------------------------
+
+/**
+ * The number of the requests of one method to one table of the fake - the
+ * requests are in the log BEFORE the answer is held, so a held read is
+ * counted here and not in the counters of the answers.
+ *
+ * @param state  the state of the fake
+ * @param table  the table
+ * @param method the method of the request
+ * @returns the number of the requests
+ */
+function requestsToTheTable(state: MockState, table: string, method: string): number {
+  return state.requests.filter(
+    (request) => request.table === table && request.method === method,
+  ).length;
+}
+
+/**
+ * Waits for a write of the browser to a table of the fake and tells whether it
+ * came.  A red run fails fast: the write of the defect arrives at once and the
+ * answer of the fake is the barrier of the log that is read afterwards.
+ *
+ * @param page    the page of the browser
+ * @param table   the table of the write
+ * @param timeout how long the barrier waits for a write that must never come
+ * @returns true when a POST or a PATCH of the table came
+ */
+function aWriteCameTo(page: Page, table: string, timeout = 4000): Promise<boolean> {
+  return page
+    .waitForResponse(
+      (answer) =>
+        answer.url().includes(`/rest/v1/${table}`) &&
+        ['POST', 'PATCH'].includes(answer.request().method()),
+      { timeout },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+/**
+ * The writes of a table that carried the token of the SECOND user - a write
+ * that belongs to the reader that is gone may never be sent under the session
+ * of the next one.
+ *
+ * @param state the state of the fake
+ * @param table the table of the writes
+ * @returns the number of the writes of the second user
+ */
+function writesOfTheNextUser(state: MockState, table: string): number {
+  const writes = [...insertCallsOf(state, table), ...patchCallsOf(state, table)];
+
+  return writes.filter((write) => write.sub === USER_ID_TWO).length;
+}
+
+/**
+ * Waits for the read of the transporters that the paint of a change asks for -
+ * the test holds that read, so the page that was there stays on the screen.
+ *
+ * THE BARRIER OF THE STALE PAGE
+ *   A test that clicks Save before the read of the paint is on its way proves
+ *   nothing: the paint could still land and take the form away.  The barrier
+ *   waits for the request of that read - from here on the answer cannot arrive
+ *   before the release of the test.
+ *
+ * @param state       the state of the fake
+ * @param readsBefore the number of the reads of the transporters before
+ */
+async function theHeldPaintCame(state: MockState, readsBefore: number): Promise<void> {
+  await expect
+    .poll(() => requestsToTheTable(state, 'transporters', 'GET'))
+    .toBeGreaterThan(readsBefore);
+}
+
+/**
+ * Another tab of the same browser signs in as the second user and this tab
+ * hears of it - and the paint of the next user is on its way and HELD.
+ *
+ * @param context     the browser
+ * @param page        the page of the reader that is gone
+ * @param state       the state of the fake
+ * @param readsBefore the number of the reads of the transporters before
+ */
+async function anotherUserSignsIn(
+  context: BrowserContext,
+  page: Page,
+  state: MockState,
+  readsBefore: number,
+): Promise<void> {
+  await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+  await waitForTheSessionOf(page, USER_ID_TWO);
+
+  await theHeldPaintCame(state, readsBefore);
+}
+
+test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are still on the screen', () => {
+  test('U5-H1: the stale CREATE form of a transporter sends NOTHING after another user signed in', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await listenForSessions(page);
+
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Of The Next User');
+
+    // THE READ OF THE TRANSPORTERS IS HELD - the paint of the next user may
+    // not land before the save of the stale form.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      // ANOTHER USER - the session of a browser belongs to its tabs.
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      // THE FORM OF THE READER THAT IS GONE IS STILL THE FORM OF THE SCREEN.
+      await expect(form).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'transporters');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new transporter sent a write').toBe(false);
+      expect(insertCallsOf(state, 'transporters')).toHaveLength(0);
+      expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporters')).toBe(0);
+
+      // THE "DATABASE" OF THE FAKE HAS NO ROW OF THE NEXT USER.
+      expect(
+        state.transporters.filter(
+          (transporter) => transporter.name === 'E2E UI5 Transporter Of The Next User',
+        ),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-H2: the stale EDIT form of a transporter sends NOTHING after another user signed in', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^edit$/i }).first().click();
+
+    const form = page.locator(FORM.transporterEdit);
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SWITCH - the listener of the stale form
+      // puts its own touched set back and the body of the write is not empty.
+      await form.locator('input[name="sage_code"]').fill('E2EUI5NEXT');
+
+      const wrote = aWriteCameTo(page, 'transporters');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the transporter sent a write').toBe(false);
+      expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
+      expect(insertCallsOf(state, 'transporters')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporters')).toBe(0);
+
+      // THE ROW OF THE TRANSPORTER IS THE ROW THAT IT WAS.
+      const stored = state.transporters.find(
+        (transporter) => transporter.id === TRANSPORTER_UI5_ONE.id,
+      );
+
+      expect(stored?.sage_code).toBe(TRANSPORTER_UI5_ONE.sage_code);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-H3: the stale CREATE form of a truck sends NOTHING after another user signed in and a second Add truck', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK Of The Next User');
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      // THE SECOND ADD TRUCK - on the page of the reader that is gone.  The
+      // state takes the scope of the create back and the stale form matches.
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+
+      await page.getByRole('button', { name: /^add truck$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'transporter_vehicles');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new truck sent a write').toBe(false);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+      expect(patchCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporter_vehicles')).toBe(0);
+
+      // THE TRANSPORTER HAS NO TRUCK THAT THE NEXT USER MADE.
+      expect(
+        state.vehicles.filter(
+          (vehicle) => vehicle.registration === 'E2E UI5 TRUCK Of The Next User',
+        ),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-H4: the stale EDIT form of a truck sends NOTHING after another user signed in and a second Edit', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    const row = page.locator(`tr[data-id="${TRUCK_UI5_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      // THE SECOND EDIT OF THE SAME TRUCK - on the page of the reader that is
+      // gone: the state takes the very same scope back.
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SECOND CLICK.
+      await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer Of The Next User');
+
+      const wrote = aWriteCameTo(page, 'transporter_vehicles');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the truck sent a write').toBe(false);
+      expect(patchCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporter_vehicles')).toBe(0);
+
+      // THE ROW OF THE TRUCK IS THE ROW THAT IT WAS - and there is no second
+      // row of the very same registration.
+      const stored = state.vehicles.find((vehicle) => vehicle.id === TRUCK_UI5_ONE.id);
+
+      expect(stored?.git_insurer).toBe(TRUCK_UI5_ONE.git_insurer);
+      expect(
+        state.vehicles.filter(
+          (vehicle) => vehicle.registration === TRUCK_UI5_ONE.registration,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-H5: the stale CREATE form of a driver sends NOTHING after another user signed in and a second Add driver', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Of The Next User');
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+
+      await page.getByRole('button', { name: /^add driver$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      const wrote = aWriteCameTo(page, 'transporter_drivers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new driver sent a write').toBe(false);
+      expect(insertCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+      expect(patchCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporter_drivers')).toBe(0);
+
+      // THE TRANSPORTER HAS NO DRIVER THAT THE NEXT USER MADE.
+      expect(
+        state.drivers.filter((driver) => driver.full_name === 'E2E UI5 Driver Of The Next User'),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-H6: the stale EDIT form of a driver sends NOTHING after another user signed in and a second Edit', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    const row = page.locator(`tr[data-id="${DRIVER_UI5_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toBeVisible();
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      await expect(form).toBeVisible();
+
+      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+
+      await row.getByRole('button', { name: /^edit$/i }).click();
+
+      await theHeldPaintCame(state, readsBeforeTheSecondClick);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SECOND CLICK.
+      await form.locator('input[name="phone"]').fill('0800009999');
+
+      const wrote = aWriteCameTo(page, 'transporter_drivers');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the driver sent a write').toBe(false);
+      expect(patchCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+      expect(insertCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporter_drivers')).toBe(0);
+
+      // THE ROW OF THE DRIVER IS THE ROW THAT IT WAS - and there is no second
+      // row of the very same licence number.
+      const stored = state.drivers.find((driver) => driver.id === DRIVER_UI5_ONE.id);
+
+      expect(stored?.phone).toBe(DRIVER_UI5_ONE.phone);
+      expect(
+        state.drivers.filter((driver) => driver.licence_number === DRIVER_UI5_ONE.licence_number),
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-R1: the stale EDIT form of a truck sends NOTHING after the reader walked to the Loads', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    const row = page.locator(`tr[data-id="${TRUCK_UI5_ONE.id}"]`);
+
+    await row.getByRole('button', { name: /^edit$/i }).click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toBeVisible();
+
+    // THE WALK TO THE LOADS - the read of the loads is held, so the page of
+    // the transporter is still on the screen after the walk.
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      // THE TYPING COMES AFTER THE WALK - the listener of the stale form puts
+      // its own touched set back, so the body of the write is not empty.
+      await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer After The Walk');
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'transporter_vehicles');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the truck sent a write').toBe(false);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+      expect(patchCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporter_vehicles')).toBe(0);
+
+      // THE STALE EDIT IS NOT AN INSERT - there is ONE row of the truck and it
+      // is the row that it was.
+      const stored = state.vehicles.find((vehicle) => vehicle.id === TRUCK_UI5_ONE.id);
+
+      expect(stored?.git_insurer).toBe(TRUCK_UI5_ONE.git_insurer);
+      expect(
+        state.vehicles.filter(
+          (vehicle) => vehicle.registration === TRUCK_UI5_ONE.registration,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-R2: the stale CREATE form of a transporter sends NOTHING after the reader walked to the Loads', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+    const form = page.locator(FORM.transporterCreate);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('input[name="name"]').fill('E2E UI5 Transporter Stale');
+
+    // THE WALK TO THE LOADS - the read of the loads is held, so the list of
+    // the transporters is still on the screen after the walk.
+    const release = holdTable(state, 'loads');
+
+    try {
+      await page.getByRole('link', { name: 'Loads' }).click();
+
+      await expect(page).toHaveURL(/\/loads$/);
+      await expect(form).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'transporters');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the stale form of the new transporter sent a write').toBe(false);
+      expect(insertCallsOf(state, 'transporters')).toHaveLength(0);
+      expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
+      expect(writesOfTheNextUser(state, 'transporters')).toBe(0);
+
+      // THE "DATABASE" OF THE FAKE HAS NO ROW OF THE FORM THAT WAS LEFT.
+      expect(
+        state.transporters.filter(
+          (transporter) => transporter.name === 'E2E UI5 Transporter Stale',
+        ),
+      ).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  test('U5-OK: the form that the NEXT user opens himself writes exactly ONCE', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await listenForSessions(page);
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'transporters', 'GET');
+
+      await anotherUserSignsIn(context, page, state, readsBefore);
+
+      // THE HELD READ IS RELEASED - the paint of the next user lands and the
+      // screen is the screen of the NEXT user.
+      await waitForThePaint(
+        page,
+        page.getByRole('button', { name: /^create transporter$/i }),
+        async () => {
+          release();
+        },
+      );
+
+      await expect(page).toHaveURL(/\/transporters$/);
+
+      // THE FORM OF THE NEXT USER - he opens it himself and he saves it.
+      await page.getByRole('button', { name: /^create transporter$/i }).click();
+
+      const form = page.locator(FORM.transporterCreate);
+
+      await expect(form).toBeVisible();
+
+      await form.locator('input[name="name"]').fill('E2E UI5 Transporter Of The Next User');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await expect.poll(() => insertCallsOf(state, 'transporters').length).toBe(1);
+
+      // EXACTLY ONE WRITE - the fix may never block the form of the next user.
+      const inserts = insertCallsOf(state, 'transporters');
+
+      expect(inserts).toHaveLength(1);
+      expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
+      expect((inserts[0].body as { name: string }).name).toBe(
+        'E2E UI5 Transporter Of The Next User',
+      );
+      expect(inserts[0].sub).toBe(USER_ID_TWO);
+    } finally {
+      release();
+    }
   });
 });

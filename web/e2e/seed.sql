@@ -1520,4 +1520,74 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 7 - THE SCENARIO OF THE CUSTOMER - 'E2E ui4 customer'
+--
+-- WHAT IT IS
+--   A SYNTHETIC customer with ONE contact and with ONE item of the checklist
+--   of its documents.  It is the row that the browser tests of UI-4b read and
+--   that they change - and the rows of the other scenarios are never touched.
+--
+-- EVERYTHING BELONGS TO THE DOMAIN example.test
+--   There is no real company, no real person and no real address in this
+--   scenario: the customer, the contact and the document of the checklist are
+--   invented for the tests.
+--
+-- IT TOPS UP AND IT DOES NOT DOUBLE
+--   The customer is looked up by its Sage code, the contact by its full name
+--   and the item of the checklist by its document type: a row that is already
+--   there stays as it is and NOTHING is written.
+--
+-- IT NEVER DELETES AND IT NEVER UPDATES ANOTHER ROW
+--   The block only inserts, and it only inserts the rows of its own scenario.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_customer uuid;
+  v_contact  uuid;
+begin
+  -- THE CUSTOMER OF THE SCENARIO
+  select c.id into v_customer
+    from public.customers c
+   where c.sage_code = 'E2EUI4'
+   order by c.created_at, c.id
+   limit 1;
+
+  if v_customer is null then
+    insert into public.customers (id, name, sage_code, sage_name, address)
+    values (gen_random_uuid(), 'E2E UI4 Customer', 'E2EUI4',
+            'E2E UI4 Customer', 'E2E UI4 Customer Address')
+    returning id into v_customer;
+  end if;
+
+  -- THE CONTACT OF THE SCENARIO - the primary one of the customer
+  select cc.id into v_contact
+    from public.customer_contacts cc
+   where cc.customer_id = v_customer
+     and cc.full_name = 'E2E UI4 Contact'
+   order by cc.created_at, cc.id
+   limit 1;
+
+  if v_contact is null then
+    insert into public.customer_contacts
+      (id, customer_id, full_name, email, phone, job_title, is_primary)
+    values (gen_random_uuid(), v_customer, 'E2E UI4 Contact',
+            'e2e-ui4-contact@example.test', '0800000004', 'E2E UI4 Job Title',
+            true);
+  end if;
+
+  -- THE DOCUMENT OF THE CHECKLIST OF THE SCENARIO - the first one
+  if not exists (
+    select 1
+      from public.pod_checklist_items p
+     where p.customer_id = v_customer
+       and p.document_type = 'E2E UI4 POD baseline'
+  ) then
+    insert into public.pod_checklist_items
+      (id, customer_id, document_type, mandatory, display_order)
+    values (gen_random_uuid(), v_customer, 'E2E UI4 POD baseline', true, 0);
+  end if;
+end
+$$;
+
 commit;

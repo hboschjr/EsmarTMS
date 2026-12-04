@@ -198,7 +198,12 @@ load scenarios** with their legs.
   delivered or cancelled on the page of the detail;
 * `E2E detail-deliver` and `E2E detail-cancel` - the LOAD may be delivered
   or cancelled from the page of the detail;
-* `E2E mgmt-deliver` - MANAGEMENT delivers the LOAD from the list.
+* `E2E mgmt-deliver` - MANAGEMENT delivers the LOAD from the list;
+* `E2E ui4 customer` - a SYNTHETIC customer with ONE contact and with ONE
+  document of the checklist of its documents - the rows that the browser tests
+  of UI-4b read and that they change.  It is the scenario of PR #16 (UI-4b)
+  and it tops up like every other scenario: it is inserted only when it is
+  missing.
 
 The seed must be **idempotent**: it has to top up and not double.
 
@@ -223,7 +228,7 @@ the repository) applies the seed of the browser tests three times to a
 scratch database and says so:
 
 ```
-scripts/test-seed.sh      # the summary is "SUMMARY: planned=63 passed=63 failed=0"
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=78 passed=78 failed=0"
 ```
 
 ---

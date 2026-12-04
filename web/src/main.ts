@@ -67,31 +67,64 @@ import {
   financialUnlockPayload,
   financialUpdatePayload,
   RATE_DATE_REFUSAL,
+  fetchCustomer,
+  fetchCustomerList,
+  fetchContacts,
+  fetchPodItems,
+  insertContact,
+  insertCustomer,
+  insertPodItem,
+  updateContact,
+  updateCustomer,
+  updatePodItem,
 } from './api';
 import type {
   CustomerRow,
+  ContactRow,
   DriverRow,
   FinancialRow,
   LegRow,
   LoadRow,
   MilestoneRow,
   OverrideRow,
+  PodItemRow,
   TransporterRow,
   VehicleRow,
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose } from './confirm';
+import {
+  contactInsert,
+  contactUpdate,
+  customerInsert,
+  customerUpdate,
+  podItemInsert,
+  podItemUpdate,
+  validateContact,
+  validateCustomer,
+  validatePodItem,
+} from './customers';
+import type { ContactValues, CustomerValues, PodItemValues } from './customers';
 import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
 import { ACTIVITY_KEY, createIdleTimer, IDLE_MS, type IdleTimer } from './idle';
-import { canClose, canReadOverrideHistory, canSeeFinancials, routeFor, type Profile } from './roles';
+import {
+  canClose,
+  canReadOverrideHistory,
+  canSeeFinancials,
+  canWriteCustomers,
+  landingPathFor,
+  routeFor,
+  type Profile,
+} from './roles';
 import { isValidReason } from './reason';
 import { navigate, onRouteChange, routeFromPath } from './router';
 import { config, supabase } from './supabase';
 import {
   renderLoadDetail,
   LOCKED_LEG_FIELDS,
+  LOCKED_LEG_MOMENTS,
   LOCKED_LOAD_FIELDS,
   LOCKED_LOAD_MOMENTS,
   type ActionMessage,
@@ -112,6 +145,16 @@ import { renderNoAccess } from './views/no-access';
 import { PROFILE_ERROR, renderProfileError } from './views/profile-error';
 import { resetLinkState, type ResetLinkState } from './reset-link';
 import { renderResetPassword } from './views/reset-password';
+import { renderCustomers, type Ui4bMessage } from './views/customers';
+import {
+  renderCustomerDetail,
+  CONTACT_CREATE_SCOPE,
+  CUSTOMER_EDIT_SCOPE,
+  POD_CREATE_SCOPE,
+  contactEditScope,
+  podEditScope,
+  type OpenForm,
+} from './views/customer-detail';
 
 import './styles.css';
 
@@ -313,6 +356,14 @@ interface LockedLegDraft {
   values: LockedLegValues | null;
   /** The fields of the business that the reader TYPED in. */
   touched: Set<string>;
+  /**
+   * THE DAYS THAT THE READER TYPED AS A DATE THAT IS NOT A DATE
+   *   The control of a day is a control of the browser: a text that is not a
+   *   day is the "bad input" of the control and its value becomes ''.  The flag
+   *   comes with the typing of the reader and it is kept here, because a
+   *   painted control has no bad input any more.
+   */
+  badInput: Set<string>;
 }
 
 /** The draft of the form of the edit of a closed leg. */
@@ -365,6 +416,46 @@ function isUi3Scope(scope: string): boolean {
   return (
     scope === 'git-override' || scope === 'load-locked-edit' || scope.startsWith('leg-locked-edit:')
   );
+}
+
+/**
+ * Whether a scope of a message belongs to the EDIT of a closed row - the edit
+ * of a closed load and the edit of a closed leg.
+ *
+ * THE GRANT IS OPENED AGAINST THE REFUSAL OF AN EDIT
+ *   The refusal of the edit of a closed row is the refusal that the grant is
+ *   opened against - and the refusal of a closed LEG is the refusal of the leg
+ *   and not the refusal of another row.
+ *
+ * @param scope the scope of the message
+ * @returns true when the scope belongs to the edit of a closed row
+ */
+function isLockedEditScope(scope: string): boolean {
+  return scope === 'load-locked-edit' || scope.startsWith('leg-locked-edit:');
+}
+
+/**
+ * Whether the form that brought the refusal that was HELD is still open.
+ *
+ * THE REFUSAL DOES NOT OUTLIVE ITS ORIGIN
+ *   The refusal that is held belongs to the edit of a closed row - and that
+ *   edit may be closed while the grant is open: the reader cancels it, or the
+ *   server saves it.  The refusal then goes with the edit that brought it: a
+ *   refusal with no form behind it would paint a way to the grant that opens
+ *   nothing.
+ *
+ * @returns true when the form of the refusal that was held is still open
+ */
+function theOriginOfTheHeldRefusalIsOpen(): boolean {
+  if (heldRefusal === null) return false;
+
+  if (heldRefusal.scope === 'load-locked-edit') return editingClosedLoad;
+
+  if (heldRefusal.scope.startsWith('leg-locked-edit:')) {
+    return editingClosedLeg === heldRefusal.scope.slice('leg-locked-edit:'.length);
+  }
+
+  return false;
 }
 
 /**
@@ -1010,6 +1101,15 @@ const LOAD_VALUE_REFUSAL = 'Load value: digits and one point only, e.g. 400000.0
  *   NULL that the contract of the load allows.
  */
 const DATE_REFUSAL = 'Enter the date and time in full, or clear the field.';
+
+/**
+ * The refusal of a DAY of a leg that is not a day.
+ *
+ * THE DAY OF A LEG IS A DAY AND NOT A MOMENT
+ *   The day of a leg is a day and not a moment: the words of the refusal are
+ *   the words of a day and not the words of a moment.
+ */
+const DAY_REFUSAL = 'Enter the date in full, or clear the field.';
 
 /**
  * Creates a draft load.
@@ -2215,7 +2315,10 @@ async function handleGrantOpen(): Promise<void> {
   // THE REFUSAL OF THE LOCKED EDIT IS HELD - the grant is opened against the
   // refusal of the GIT, and the grant carries it while it is open: the refusal
   // comes back to the edit when the grant is cancelled or saved.
-  if (actionMessage !== null && actionMessage.scope === 'load-locked-edit') {
+  //
+  //   The refusal of a closed LEG is held as well - it is the refusal of that
+  //   leg and not the refusal of another row.
+  if (actionMessage !== null && isLockedEditScope(actionMessage.scope)) {
     heldRefusal = actionMessage;
   }
 
@@ -2266,8 +2369,10 @@ function handleCancelGrant(): void {
   overrideDraft = null;
 
   // THE REFUSAL THAT WAS HELD COMES BACK - it belongs to the edit of the
-  // closed row and not to the grant.
-  actionMessage = heldRefusal;
+  // closed row and not to the grant - and it comes back ONLY while the form
+  // that brought it is still open: a refusal with no form behind it would
+  // paint a way to the grant that opens nothing.
+  actionMessage = theOriginOfTheHeldRefusalIsOpen() ? heldRefusal : null;
   heldRefusal = null;
 
   void render();
@@ -2408,8 +2513,9 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
     overrideDraft = null;
 
     // THE REFUSAL THAT WAS HELD COMES BACK - it belongs to the edit of the
-    // closed row and not to the grant.
-    actionMessage = heldRefusal;
+    // closed row and not to the grant - and it comes back ONLY while the form
+    // that brought it is still open.
+    actionMessage = theOriginOfTheHeldRefusalIsOpen() ? heldRefusal : null;
     heldRefusal = null;
 
     await render();
@@ -2489,6 +2595,10 @@ function handleCancelClosedLoad(): void {
   editingClosedLoad = false;
   lockedLoadDraft = null;
   actionMessage = null;
+
+  // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the refusal belonged to
+  // this edit and it may not outlive it.
+  heldRefusal = null;
 
   void render();
 }
@@ -2702,6 +2812,10 @@ async function handleSaveClosedLoad(
     editingClosedLoad = false;
     lockedLoadDraft = null;
 
+    // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the edit that brought it
+    // is saved and it is not there any more.
+    heldRefusal = null;
+
     await render();
   } finally {
     writing = false;
@@ -2756,9 +2870,16 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
       legId,
       values: null,
       touched: new Set<string>(),
+      badInput: new Set<string>(),
     };
 
     editingClosedLeg = legId;
+
+    // THE REFUSAL THAT WAS HELD BELONGS TO THE EDIT THAT BROUGHT IT - the
+    // refusal of the closed leg A is not the refusal of the closed leg B: the
+    // grant that is still open may not show the refusal of an edit that is
+    // not behind it any more.
+    if (heldRefusal !== null && !theOriginOfTheHeldRefusalIsOpen()) heldRefusal = null;
 
     await render();
   } catch (error) {
@@ -2788,17 +2909,34 @@ function handleCancelClosedLeg(): void {
   lockedLegDraft = null;
   actionMessage = null;
 
+  // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the refusal belonged to
+  // this edit and it may not outlive it.
+  heldRefusal = null;
+
   void render();
 }
 
 /**
  * The typing of the reader in the form of the edit of a closed leg.
  *
- * @param legId  the id of the leg
- * @param field  the field that the reader typed in
- * @param values the values of the form
+ * THE FLAG OF THE BAD INPUT OF A DAY
+ *   The control of a day is a control of the browser: a text that is not a
+ *   day is the "bad input" of the control and its value becomes ''.  The flag
+ *   is set by the typing of the day and it is cleared by a day that IS a day -
+ *   the typing of ANOTHER field never clears it: the day of the reader is
+ *   still partial.
+ *
+ * @param legId          the id of the leg
+ * @param field          the field that the reader typed in
+ * @param values         the values of the form
+ * @param momentBadInput whether the control of the day carries no day
  */
-function handleLockedLegTyped(legId: string, field: string, values: LockedLegValues): void {
+function handleLockedLegTyped(
+  legId: string,
+  field: string,
+  values: LockedLegValues,
+  momentBadInput = false,
+): void {
   if (!lockedLegDraft || lockedLegDraft.legId !== legId) return;
 
   // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
@@ -2809,6 +2947,11 @@ function handleLockedLegTyped(legId: string, field: string, values: LockedLegVal
   lockedLegDraft.values = values;
 
   if (LOCKED_LEG_FIELDS.includes(field)) lockedLegDraft.touched.add(field);
+
+  if (LOCKED_LEG_MOMENTS.includes(field)) {
+    if (momentBadInput) lockedLegDraft.badInput.add(field);
+    else lockedLegDraft.badInput.delete(field);
+  }
 }
 
 /**
@@ -2840,12 +2983,14 @@ async function handleSaveClosedLeg(
 
   try {
     // THE DRAFT OF THE FORM - it is kept until the edit is saved or the
-    // reader cancels it.
+    // reader cancels it.  The flag of the days that are not days comes with
+    // it: a painted control has no bad input any more.
     lockedLegDraft = {
       loadId: loadOfTheScreen?.id ?? '',
       legId,
       values,
       touched: new Set(touched),
+      badInput: new Set(lockedLegDraft?.badInput ?? []),
     };
 
     // NO CHANGE - NO WRITE
@@ -2855,6 +3000,23 @@ async function handleSaveClosedLeg(
       actionMessage = { scope, text: NO_CHANGE };
 
       await render();
+
+      return;
+    }
+
+    // THE DAY THAT IS NOT A DAY
+    //   The control of the browser says that the day that was typed is not a
+    //   day: its value is '' and a '' that the reader did not clear on
+    //   purpose is a NULL that was never asked for.  NOTHING is written and the
+    //   reader is told why.
+    //
+    //   THE READER IS TOLD AT ONCE - nothing was written, so the page that is on
+    //   the screen knows its own data already: the reader reads the refusal
+    //   without waiting for a read of the server.
+    if ([...lockedLegDraft.badInput].some((field) => touched.has(field))) {
+      actionMessage = { scope, text: DAY_REFUSAL };
+
+      paintTheLoadOnTheScreen();
 
       return;
     }
@@ -2916,11 +3078,945 @@ async function handleSaveClosedLeg(
     editingClosedLeg = null;
     lockedLegDraft = null;
 
+    // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the edit that brought it
+    // is saved and it is not there any more.
+    heldRefusal = null;
+
     await render();
   } finally {
     writing = false;
     button.disabled = false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// THE CUSTOMERS, THE CONTACTS AND THE CHECKLIST - UI-4b
+//
+// ONE DRAFT PER OPEN FORM
+//   The values that were typed are the work of the reader: a paint of the
+//   same reader paints them again and a paint of another screen throws them
+//   away.  A refusal of the server keeps the draft and shows its own words
+//   beside the form that caused it.
+//
+// THE WRITE GOES OUT ONCE
+//   The guard of the writing is the guard of the whole interface: a form
+//   that is submitted twice sends ONE write.  There is no retry and there is
+//   no optimistic success: a success is read again from the server.
+//
+// THERE IS NO DELETE
+//   The interface of UI-4b has no button that takes a row away and the
+//   module of the database has no delete: the onboarding of a customer lives
+//   for ever.
+// ---------------------------------------------------------------------------
+
+/** The refusal of the last action of UI-4b - it belongs to a form. */
+let ui4bMessage: Ui4bMessage | null = null;
+
+/** Whether the form of a new customer is open. */
+let creatingCustomer = false;
+
+/** The values that were typed in the form of a new customer. */
+let customerCreateValues: CustomerValues | null = null;
+
+/** The fields of the form of a new customer that the reader TYPED in. */
+let customerCreateTouched = new Set<string>();
+
+/** Whether the form of the edit of the customer is open. */
+let editingCustomer = false;
+
+/** The values that were typed in the form of the edit of the customer. */
+let customerEditValues: CustomerValues | null = null;
+
+/** The fields of the form of the edit of the customer that the reader TYPED in. */
+let customerEditTouched = new Set<string>();
+
+/** The form of a contact that is open - null when it is closed. */
+let contactForm: OpenForm | null = null;
+
+/** The values that were typed in the form of the contact. */
+let contactValues: ContactValues | null = null;
+
+/** The fields of the form of the contact that the reader TYPED in. */
+let contactTouched = new Set<string>();
+
+/** The form of an item of the checklist that is open - null when it is closed. */
+let podForm: OpenForm | null = null;
+
+/** The values that were typed in the form of the item of the checklist. */
+let podValues: PodItemValues | null = null;
+
+/** The fields of the form of the item that the reader TYPED in. */
+let podTouched = new Set<string>();
+
+/**
+ * Whether the form of a new customer is opened on the screen of the
+ * customers when it is painted.
+ *
+ * THE BUTTON OF THE LOADS WALKS TO THE CUSTOMERS
+ *   The button of the loads opens the form of a new customer on the screen
+ *   of the customers - the form belongs to that screen and not to this one.
+ */
+let openTheCustomerFormOnTheCustomersScreen = false;
+
+/** The customer that is on the screen - the detail of a customer. */
+let customerOfTheScreen: CustomerRow | null = null;
+
+/**
+ * The token of the form of UI-4b that is open NOW.
+ *
+ * ONE TOKEN FOR EVERY OPEN AND FOR EVERY RESET
+ *   A form of UI-4b belongs to the page and to the reader who opened it.  The
+ *   page that was left stays on the screen until the read of the next page
+ *   lands, so a form that is still in the DOM is NOT a form any more - and the
+ *   scope of a form ('contact-create', 'contact-edit:<id>') is REUSABLE: a
+ *   second Add contact or a second Edit on the page that was left puts the
+ *   very same scope back into the state and a stale form would match it.
+ *
+ *   The token moves on every time a form is OPENED and every time the forms
+ *   are thrown away, and every form that is painted carries the token of the
+ *   moment of its paint in `data-open-token`.  A save writes only when the
+ *   form that was sent carries the token of NOW: a stale form writes NOTHING,
+ *   neither under the reader who left nor under the next one.
+ */
+let ui4bOpenToken = 0;
+
+/**
+ * Stamps the token of NOW on every form of UI-4b of a page that is painted.
+ *
+ * THE TOKEN IS AN ATTRIBUTE
+ *   `paint()` leaves the page alone when its markup is the one that is
+ *   already on the screen, so the token is an ATTRIBUTE and never a property
+ *   of the element: the element that is left on the screen keeps the token of
+ *   the paint that built it.
+ *
+ * @param node the page that is about to be painted
+ * @returns the page
+ */
+function stampTheOpenToken(node: HTMLElement): HTMLElement {
+  for (const form of node.querySelectorAll('form[data-form]')) {
+    form.setAttribute('data-open-token', String(ui4bOpenToken));
+  }
+
+  return node;
+}
+
+/**
+ * Whether the form of the button that saved is the form of the token of NOW.
+ *
+ * @param button the button that saved the form
+ * @returns true when the form may write
+ */
+function isTheFormOfTheOpenToken(button: HTMLButtonElement): boolean {
+  const form = button.closest('form');
+
+  if (form === null) return false;
+
+  return form.getAttribute('data-open-token') === String(ui4bOpenToken);
+}
+
+/**
+ * Throws the forms of UI-4b away.
+ *
+ * THE FORMS BELONG TO THE PAGE AND TO THE READER
+ *   A page that is left has no form any more and nothing is written by
+ *   leaving it: the values that were typed are not the values of the form of
+ *   the page that comes.
+ */
+function clearUi4bForms(): void {
+  ui4bMessage = null;
+
+  // THE TOKEN MOVES ON - every form that is on the screen belongs to a paint
+  // that is over: the save of such a form writes NOTHING.
+  ui4bOpenToken += 1;
+
+  creatingCustomer = false;
+  customerCreateValues = null;
+  customerCreateTouched = new Set<string>();
+
+  editingCustomer = false;
+  customerEditValues = null;
+  customerEditTouched = new Set<string>();
+
+  contactForm = null;
+  contactValues = null;
+  contactTouched = new Set<string>();
+
+  podForm = null;
+  podValues = null;
+  podTouched = new Set<string>();
+
+  // THE HANDOFF OF THE LOADS DIES WITH THE FORMS - the flag belongs to the
+  // reader who clicked the button of the loads and to the page he was on:
+  // a reader of another session, or a reader who walked away, asked for
+  // nothing and he gets no form.
+  openTheCustomerFormOnTheCustomersScreen = false;
+
+  // THE CUSTOMER OF THE SCREEN DIES WITH THE FORMS - the id of the customer
+  // is the id of the writes of its forms, and a form that is no longer open
+  // may never write to the customer of the page that was left.
+  customerOfTheScreen = null;
+}
+
+/**
+ * Walks to the customers and opens the form of a new customer there.
+ *
+ * THE FLAG IS SET AFTER THE WALK
+ *   The walk to the customers is a route change, and a route change throws
+ *   the forms of UI-4b away - the flag of the handoff with them.  The flag is
+ *   therefore set AFTER the walk: the paint of the customers that this walk
+ *   starts reads it when its own read comes back.
+ */
+function handleCustomerCreateFromTheLoads(): void {
+  if (writing) return;
+
+  navigate('/customers');
+
+  openTheCustomerFormOnTheCustomersScreen = true;
+}
+
+/**
+ * Opens the form of a new customer.
+ */
+function handleCustomerCreateOpen(): void {
+  if (writing) return;
+
+  ui4bOpenToken += 1;
+
+  creatingCustomer = true;
+  customerCreateValues = null;
+  customerCreateTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of a new customer away - NOTHING is written.
+ */
+function handleCustomerCreateCancel(): void {
+  if (writing) return;
+
+  creatingCustomer = false;
+  customerCreateValues = null;
+  customerCreateTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of a new customer.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleCustomerCreateTyped(values: CustomerValues, touched: Set<string>): void {
+  customerCreateValues = values;
+  customerCreateTouched = touched;
+}
+
+/**
+ * Saves the form of a new customer.
+ *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left, or of a reader
+ *   that is gone, is NOT a form any more: it carries the token of a paint that
+ *   is over and NOTHING is written.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleCustomerCreateSave(
+  values: CustomerValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (!creatingCustomer) return;
+
+  writing = true;
+  button.disabled = true;
+  ui4bMessage = null;
+
+  const stamp = takeScreenStamp();
+
+  try {
+    // THE NAME OF THE CUSTOMER - the rule of the client, refused here in
+    // front of the reader: NOTHING is written.
+    const refusal = validateCustomer(values);
+
+    if (refusal !== null) {
+      ui4bMessage = { scope: 'customer-create', text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    const result = await insertCustomer(customerInsert(values));
+
+    // The user may have signed out while the write was on its way.
+    if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // page or in another session.  The write that was sent is neither
+    // cancelled nor retried, and the page that is on the screen is read again.
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      ui4bMessage = { scope: 'customer-create', text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const id = typeof result.row?.id === 'string' ? result.row.id : null;
+
+    if (id === null) {
+      ui4bMessage = { scope: 'customer-create', text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE CUSTOMER WAS MADE - the draft of the form goes with it.
+    creatingCustomer = false;
+    customerCreateValues = null;
+    customerCreateTouched = new Set<string>();
+
+    // THE SCREEN OPENS THE CUSTOMER THAT THE DATABASE MADE - the page of the
+    // customer reads it again from the server: the row of the answer of the
+    // insert is NOT the row of the screen, and the contacts and the checklist
+    // of the new customer are read with it.
+    await openTheCustomer(id);
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of the edit of the customer.
+ */
+function handleCustomerEditOpen(): void {
+  if (writing) return;
+
+  ui4bOpenToken += 1;
+
+  editingCustomer = true;
+  customerEditValues = null;
+  customerEditTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of the edit of the customer away - NOTHING is written.
+ */
+function handleCustomerEditCancel(): void {
+  if (writing) return;
+
+  editingCustomer = false;
+  customerEditValues = null;
+  customerEditTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the edit of the customer.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleCustomerEditTyped(values: CustomerValues, touched: Set<string>): void {
+  customerEditValues = values;
+  customerEditTouched = touched;
+}
+
+/**
+ * Saves the form of the edit of the customer.
+ *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left, or of a reader
+ *   that is gone, is NOT a form any more: it carries the token of a paint that
+ *   is over and NOTHING is written.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleCustomerEditSave(
+  values: CustomerValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (!editingCustomer) return;
+
+  writing = true;
+  button.disabled = true;
+  ui4bMessage = null;
+
+  const stamp = takeScreenStamp();
+
+  try {
+    // THE NAME OF THE CUSTOMER - the rule of the client, refused here in
+    // front of the reader: NOTHING is written.
+    const refusal = validateCustomer(values);
+
+    if (refusal !== null) {
+      ui4bMessage = { scope: CUSTOMER_EDIT_SCOPE, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    // THE BODY CARRIES THE FIELDS THAT THE READER TOUCHED - a field that was
+    // not touched is ABSENT from the body and not a NULL.
+    const body = customerUpdate(values, customerEditTouched);
+
+    if (Object.keys(body).length === 0) {
+      ui4bMessage = { scope: CUSTOMER_EDIT_SCOPE, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const customerId = customerOfTheScreen?.id ?? '';
+
+    const result = await updateCustomer(customerId, body);
+
+    if (session === null) return;
+
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      // The refusal of the server, unchanged, and the form keeps every value
+      // that was typed.
+      ui4bMessage = { scope: CUSTOMER_EDIT_SCOPE, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE EDIT WAS SAVED - the form closes and the draft goes with it.
+    editingCustomer = false;
+    customerEditValues = null;
+    customerEditTouched = new Set<string>();
+
+    // THE READ AGAIN - the screen shows what the server has now.
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of a new contact.
+ */
+function handleContactAdd(): void {
+  if (writing) return;
+
+  ui4bOpenToken += 1;
+
+  contactForm = { scope: CONTACT_CREATE_SCOPE, id: null };
+  contactValues = null;
+  contactTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * Opens the form of the edit of ONE contact.
+ *
+ * @param contactId the id of the contact
+ */
+function handleContactEdit(contactId: string): void {
+  if (writing) return;
+
+  ui4bOpenToken += 1;
+
+  contactForm = { scope: contactEditScope(contactId), id: contactId };
+  contactValues = null;
+  contactTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of the contact away - NOTHING is written.
+ */
+function handleContactCancel(): void {
+  if (writing) return;
+
+  contactForm = null;
+  contactValues = null;
+  contactTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the contact.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handleContactTyped(values: ContactValues, touched: Set<string>): void {
+  contactValues = values;
+  contactTouched = touched;
+}
+
+/**
+ * Saves the form of a contact.
+ *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left is NOT a form
+ *   any more: it carries the token of a paint that is over, the state has no
+ *   form of it and NOTHING is written.  A save of a stale form may never fall
+ *   back to an INSERT - an edit that is sent as a create stores a second row.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handleContactSave(
+  values: ContactValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  const open = contactForm;
+
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (open === null) return;
+
+  writing = true;
+  button.disabled = true;
+  ui4bMessage = null;
+
+  const stamp = takeScreenStamp();
+
+  const scope = open.scope;
+  const contactId = open.id;
+
+  try {
+    // THE FULL NAME OF THE CONTACT - the rule of the client, refused here in
+    // front of the reader: NOTHING is written.
+    const refusal = validateContact(values);
+
+    if (refusal !== null) {
+      ui4bMessage = { scope, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    const customerId = customerOfTheScreen?.id ?? '';
+
+    // A NEW CONTACT carries the customer and every field of the business; an
+    // edit carries ONLY the fields that the reader touched and NEVER the
+    // customer.
+    const body =
+      contactId === null
+        ? contactInsert(customerId, values)
+        : contactUpdate(values, contactTouched);
+
+    if (contactId !== null && Object.keys(body).length === 0) {
+      ui4bMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result =
+      contactId === null
+        ? await insertContact(body)
+        : await updateContact(contactId, body);
+
+    if (session === null) return;
+
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      ui4bMessage = { scope, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE CONTACT WAS WRITTEN - the form closes and the draft goes with it.
+    contactForm = null;
+    contactValues = null;
+    contactTouched = new Set<string>();
+
+    // THE READ AGAIN - the screen shows what the server has now.
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the form of a new item of the checklist.
+ */
+function handlePodAdd(): void {
+  if (writing) return;
+
+  ui4bOpenToken += 1;
+
+  podForm = { scope: POD_CREATE_SCOPE, id: null };
+  podValues = null;
+  podTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * Opens the form of the edit of ONE item of the checklist.
+ *
+ * @param podItemId the id of the item
+ */
+function handlePodEdit(podItemId: string): void {
+  if (writing) return;
+
+  ui4bOpenToken += 1;
+
+  podForm = { scope: podEditScope(podItemId), id: podItemId };
+  podValues = null;
+  podTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * Throws the form of the item away - NOTHING is written.
+ */
+function handlePodCancel(): void {
+  if (writing) return;
+
+  podForm = null;
+  podValues = null;
+  podTouched = new Set<string>();
+  ui4bMessage = null;
+
+  void render();
+}
+
+/**
+ * The typing of the reader in the form of the item of the checklist.
+ *
+ * @param values  the values of the form
+ * @param touched the fields that the reader typed in
+ */
+function handlePodTyped(values: PodItemValues, touched: Set<string>): void {
+  podValues = values;
+  podTouched = touched;
+}
+
+/**
+ * Saves the form of an item of the checklist.
+ *
+ * THE FORM THAT WAS SENT IS THE FORM THAT IS OPEN
+ *   A form that is still on the screen of a page that was left is NOT a form
+ *   any more: it carries the token of a paint that is over, the state has no
+ *   form of it and NOTHING is written.  A save of a stale form may never fall
+ *   back to an INSERT.
+ *
+ * @param values the values of the form
+ * @param button the button that saves
+ */
+async function handlePodSave(
+  values: PodItemValues,
+  button: HTMLButtonElement,
+): Promise<void> {
+  if (writing) return;
+
+  // THE GUARD COMES BEFORE ANYTHING IS WRITTEN - and before the form is
+  // marked as writing: a stale submit leaves the button as it was.
+  const open = podForm;
+
+  if (!isTheFormOfTheOpenToken(button)) return;
+  if (open === null) return;
+
+  writing = true;
+  button.disabled = true;
+  ui4bMessage = null;
+
+  const stamp = takeScreenStamp();
+
+  const scope = open.scope;
+  const podItemId = open.id;
+
+  try {
+    // THE DOCUMENT TYPE AND THE ORDER - the rules of the client, refused here
+    // in front of the reader: NOTHING is written.
+    const refusal = validatePodItem(values);
+
+    if (refusal !== null) {
+      ui4bMessage = { scope, text: refusal };
+
+      await render();
+
+      return;
+    }
+
+    const customerId = customerOfTheScreen?.id ?? '';
+
+    // A NEW ITEM carries the customer and every field of the business; an
+    // edit carries ONLY the fields that the reader touched and NEVER the
+    // customer.
+    const body =
+      podItemId === null ? podItemInsert(customerId, values) : podItemUpdate(values, podTouched);
+
+    if (podItemId !== null && Object.keys(body).length === 0) {
+      ui4bMessage = { scope, text: NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    const result =
+      podItemId === null ? await insertPodItem(body) : await updatePodItem(podItemId, body);
+
+    if (session === null) return;
+
+    if (screenMoved(stamp)) {
+      void render();
+
+      return;
+    }
+
+    if (!result.ok) {
+      ui4bMessage = { scope, text: result.message ?? NO_CHANGE };
+
+      await render();
+
+      return;
+    }
+
+    // THE ITEM WAS WRITTEN - the form closes and the draft goes with it.
+    podForm = null;
+    podValues = null;
+    podTouched = new Set<string>();
+
+    // THE READ AGAIN - the screen shows what the server has now.
+    await render();
+  } finally {
+    writing = false;
+    button.disabled = false;
+  }
+}
+
+/**
+ * Opens the customer of the screen.
+ *
+ * THE SCREEN BEFORE THE ADDRESS
+ *   The customer is painted BEFORE the address of the browser changes: the
+ *   reader sees the customer with its contacts and its checklist and the
+ *   address of the browser follows it.
+ *
+ * @param customerId the id of the customer
+ */
+async function openTheCustomer(customerId: string): Promise<void> {
+  const stamp = beginRender();
+
+  await paintCustomer(customerId, stamp);
+
+  // THE ANSWER THAT COMES LATE MOVES NOTHING - the reader walked away while
+  // the detail was on its way: the paint of the customer is stale and paints
+  // nothing, and the address of the browser stays where the reader walked.
+  if (!isCurrent(stamp)) return;
+
+  navigate(`/customers/${customerId}`);
+}
+
+/**
+ * Paints the list of the customers.
+ *
+ * @param stamp the stamp of the render
+ */
+async function paintCustomers(stamp: RenderStamp): Promise<void> {
+  let customers: CustomerRow[];
+
+  try {
+    customers = await fetchCustomerList();
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
+
+    paintFailure(error);
+
+    return;
+  }
+
+  // The read took time.  The render may not be the current one any more and
+  // the user may have signed out in the meantime: then NOTHING is painted.
+  if (!isCurrent(stamp)) return;
+
+  // THE FORM OF A NEW CUSTOMER - it was opened by the button of the loads and
+  // it belongs to THIS screen.
+  if (openTheCustomerFormOnTheCustomersScreen) {
+    openTheCustomerFormOnTheCustomersScreen = false;
+
+    // THE FORM OF THE HANDOFF IS A FORM THAT IS OPENED - the token moves on
+    // with it: the form of the reader that asked for nothing may never write.
+    ui4bOpenToken += 1;
+
+    creatingCustomer = true;
+    customerCreateValues = null;
+    customerCreateTouched = new Set<string>();
+  }
+
+  const page = stampTheOpenToken(
+    renderCustomers({
+      role: profile?.role ?? null,
+      customers,
+      message: ui4bMessage,
+      creating: creatingCustomer,
+      draft: customerCreateValues,
+      touched: customerCreateTouched,
+      onCreate: handleCustomerCreateOpen,
+      onCancelCreate: handleCustomerCreateCancel,
+      onTyped: handleCustomerCreateTyped,
+      onSave: (values, button) => {
+        void handleCustomerCreateSave(values, button);
+      },
+      onOpen: (id) => {
+        void openTheCustomer(id);
+      },
+      onNavigate: (path) => {
+        navigate(path);
+      },
+    }),
+  );
+
+  paint(page);
+}
+
+/**
+ * Paints the detail of a customer - with its contacts and its checklist.
+ *
+ * @param customerId the id of the customer
+ * @param stamp      the stamp of the render
+ */
+async function paintCustomer(customerId: string, stamp: RenderStamp): Promise<void> {
+  let customer: CustomerRow | null;
+  let contacts: ContactRow[];
+  let podItems: PodItemRow[];
+
+  try {
+    const read = await Promise.all([
+      fetchCustomer(customerId),
+      fetchContacts(customerId),
+      fetchPodItems(customerId),
+    ]);
+
+    customer = read[0];
+    contacts = read[1];
+    podItems = read[2];
+  } catch (error) {
+    if (!isCurrent(stamp)) return;
+
+    paintFailure(error);
+
+    return;
+  }
+
+  if (!isCurrent(stamp)) return;
+
+  if (customer === null) {
+    navigate('/customers');
+
+    return;
+  }
+
+  // THE CUSTOMER THAT IS ON THE SCREEN - the id of the customer is the id
+  // of the writes of its forms.
+  customerOfTheScreen = customer;
+
+  const page = stampTheOpenToken(
+    renderCustomerDetail({
+      role: profile?.role ?? null,
+      customer,
+      contacts,
+      podItems,
+      message: ui4bMessage,
+      editingCustomer,
+      customerDraft: customerEditValues,
+      customerTouched: customerEditTouched,
+      contactForm,
+      contactDraft: contactValues,
+      contactTouched,
+      podForm,
+      podDraft: podValues,
+      podTouched,
+      onEditCustomer: handleCustomerEditOpen,
+      onCancelCustomer: handleCustomerEditCancel,
+      onCustomerTyped: handleCustomerEditTyped,
+      onSaveCustomer: (values, button) => {
+        void handleCustomerEditSave(values, button);
+      },
+      onAddContact: handleContactAdd,
+      onEditContact: handleContactEdit,
+      onCancelContact: handleContactCancel,
+      onContactTyped: handleContactTyped,
+      onSaveContact: (values, button) => {
+        void handleContactSave(values, button);
+      },
+      onAddPodItem: handlePodAdd,
+      onEditPodItem: handlePodEdit,
+      onCancelPodItem: handlePodCancel,
+      onPodTyped: handlePodTyped,
+      onSavePodItem: (values, button) => {
+        void handlePodSave(values, button);
+      },
+      onBack: () => {
+        navigate('/customers');
+      },
+      onNavigate: (path) => {
+        navigate(path);
+      },
+    }),
+  );
+
+  paint(page);
 }
 
 /**
@@ -2967,6 +4063,7 @@ async function paintLoads(stamp: RenderStamp): Promise<void> {
       loads,
       mayClose: canClose(profile?.role),
       role: profile?.role ?? null,
+      mayWriteCustomers: canWriteCustomers(profile?.role),
       customers: customersOfTheForm,
       creating,
       createDraft,
@@ -2983,6 +4080,10 @@ async function paintLoads(stamp: RenderStamp): Promise<void> {
       onCancelCreate: handleCancelCreate,
       onSaveLoad: (values, button) => {
         void handleSaveLoad(values, button);
+      },
+      onCreateCustomer: handleCustomerCreateFromTheLoads,
+      onNavigate: (path) => {
+        navigate(path);
       },
     }),
   );
@@ -3261,6 +4362,9 @@ function detailContext(screen: ScreenOfTheLoad): LoadDetailContext {
     errors,
     onClose: handleClose,
     onBack: () => navigate('/loads'),
+    onNavigate: (path) => {
+      navigate(path);
+    },
     onEdit: handleEdit,
     onCancelEdit: handleCancelEdit,
     onValueTyped: () => {
@@ -3512,8 +4616,37 @@ async function render(): Promise<void> {
     return;
   }
 
+  // THE ROOT - the screen of the role of the reader: administration lands on
+  // the customers and the other three office roles keep their loads.
+  if (window.location.pathname === '/') {
+    navigate(landingPathFor(profile));
+
+    return;
+  }
+
+  // THE LANDING OF THE READER - the screen of his role: administration lands
+  // on the customers and the other three office roles keep their loads.
+  if (route.name === 'login' || route.name === 'not-found') {
+    navigate(landingPathFor(profile));
+
+    return;
+  }
+
+  if (route.name === 'customers') {
+    await paintCustomers(stamp);
+
+    return;
+  }
+
+  if (route.name === 'customer') {
+    await paintCustomer(route.id, stamp);
+
+    return;
+  }
+
   if (route.name !== 'loads' && route.name !== 'load') {
-    navigate('/loads');
+    navigate(landingPathFor(profile));
+
     return;
   }
 
@@ -3602,6 +4735,10 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // and the draft of the closed rows go with them: the work of a reader
     // that is not there any more may never be written under the next one.
     clearUi3Forms();
+
+    // THE FORMS OF UI-4B DIE WITH THE SESSION - the customers, the contacts
+    // and the checklist are the work of the reader that opened them.
+    clearUi4bForms();
   }
 
   authUserId = nextUserId;
@@ -3695,6 +4832,12 @@ onRouteChange(() => {
   // never walk to the load B, and the draft of the load A is not the draft of
   // the load B.
   clearUi3Forms();
+
+  // THE FORMS OF UI-4B BELONG TO THE PAGE - the customers, the contacts and
+  // the checklist of a customer belong to the page that is left, and the
+  // draft of the form of the page that was left is not the draft of the form
+  // of the page that comes.
+  clearUi4bForms();
 
   actionMessage = null;
 

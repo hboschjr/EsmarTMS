@@ -23,6 +23,7 @@ import type { CloseStatus, CloseTable } from '../close';
 import type { CustomerRow, LoadRow } from '../api';
 import { canCreateLoad } from '../roles';
 import { cancelButton, saveButton, selectField, textAreaField, textField, valueOf, type Option } from './fields';
+import { renderNav } from './nav';
 import type { ActionMessage } from './load-detail';
 
 /** The values of the form of a new load. */
@@ -48,6 +49,15 @@ export interface LoadsContext {
   mayClose: boolean;
   /** The role of the caller - it chooses the buttons. */
   role: string | null;
+  /**
+   * Whether the role of the caller may write the customers.
+   *
+   * THE BUTTON OF THE CUSTOMERS IS ON THE LOADS TOO
+   *   The office that onboards a customer works with the loads and with the
+   *   customers: the button is on both screens and it opens the form of the
+   *   customer on the screen of the customers.
+   */
+  mayWriteCustomers: boolean;
   /** The customers of the pick-list of the form of a new load. */
   customers: CustomerRow[];
   /** Whether the form of a new load is open. */
@@ -68,6 +78,10 @@ export interface LoadsContext {
   onCreate: () => void;
   onCancelCreate: () => void;
   onSaveLoad: (values: LoadValues, button: HTMLButtonElement) => void;
+  /** The reader opens the form of a new customer. */
+  onCreateCustomer: () => void;
+  /** The reader walks to another screen. */
+  onNavigate: (path: string) => void;
 }
 
 /**
@@ -240,6 +254,18 @@ export function renderLoads(context: LoadsContext): HTMLElement {
     actions.appendChild(create);
   }
 
+  if (context.mayWriteCustomers) {
+    const createCustomer = el(
+      'button',
+      { type: 'button', class: 'button button-primary' },
+      'Create customer',
+    );
+
+    createCustomer.addEventListener('click', () => context.onCreateCustomer());
+
+    actions.appendChild(createCustomer);
+  }
+
   actions.appendChild(logOut);
 
   const rows = context.loads.map((load) => {
@@ -312,6 +338,7 @@ export function renderLoads(context: LoadsContext): HTMLElement {
   return el(
     'main',
     { class: 'page' },
+    renderNav({ current: 'loads', onNavigate: context.onNavigate }),
     el('div', { class: 'page-head' }, el('h1', {}, 'Loads'), actions),
     pageRefusal,
     context.creating ? loadCreateForm(context) : null,

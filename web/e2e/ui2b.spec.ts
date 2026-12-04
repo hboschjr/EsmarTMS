@@ -76,7 +76,14 @@ function skipWithoutPreview(): void {
 }
 
 /**
- * Signs a test user in.
+ * Signs a test user in and leaves the reader on the LIST OF THE LOADS.
+ *
+ * THE LANDING OF THE READER
+ *   Administration lands on the customers (UI-4b) and the other office roles
+ *   land on the loads.  The helper takes both landings - and ONLY those two:
+ *   the page of no access and the login page FAIL the wait - and it leaves
+ *   every caller on the list of the loads: a reader that landed on the
+ *   customers walks to the loads through the nav of the office screens.
  *
  * @param page the page of the browser
  * @param role the role
@@ -89,7 +96,16 @@ async function login(page: Page, role: Role): Promise<void> {
   await page.locator('input[name="password"]').fill(password);
   await page.getByRole('button', { name: /sign in|log in/i }).click();
 
-  await expect(page).toHaveURL(/\/loads/);
+  // THE LANDING IS THE ONE OF THE ROLE - the loads or the customers.
+  await expect(page).toHaveURL(/\/(loads|customers)/);
+
+  // THE CALLERS OF THIS HELPER WANT THE LIST OF THE LOADS.
+  if (new URL(page.url()).pathname !== '/loads') {
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+    await expect(page.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+  }
 }
 
 /**

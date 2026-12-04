@@ -82,6 +82,27 @@ function normalise(role: string | null | undefined): string {
 }
 
 /**
+ * The roles that WRITE the customers, the contacts and the checklist of the
+ * documents - administration and management.
+ *
+ * THE PREDICATE IS PRESENTATION ONLY
+ *   The guard of the data stays in the RLS, in the grants and in the triggers
+ *   of the database: a hidden button is a convenience and never a security.
+ */
+const CUSTOMER_WRITE_ROLES = ['administration', 'management'];
+
+/**
+ * Whether a role may write the customers, the contacts and the checklist of
+ * the documents of a customer.  ONE predicate for the three of them.
+ *
+ * @param role the role
+ * @returns true when the role may write
+ */
+export function canWriteCustomers(role: string | null | undefined): boolean {
+  return CUSTOMER_WRITE_ROLES.includes(normalise(role));
+}
+
+/**
  * The screen that a row gets.
  *
  * @param profile the row of app_users of the caller - null when there is none
@@ -93,6 +114,26 @@ export function routeFor(profile: Profile | null | undefined): RouteName {
   if (!SCREEN_ROLES.includes(normalise(profile.role))) return 'no-access';
 
   return 'loads';
+}
+
+/**
+ * The screen where a role lands.
+ *
+ * THE LANDING OF THE ROLES
+ *   Administration lands on the customers - it is the office that onboards the
+ *   customers.  The other three office roles keep their loads: the loads are
+ *   their work and nothing of the customers changes that.
+ *
+ *   The roles that get no interface and the users without a usable row of
+ *   app_users land on no-access - exactly as before.
+ *
+ * @param profile the row of app_users of the caller - null when there is none
+ * @returns the path of the screen
+ */
+export function landingPathFor(profile: Profile | null | undefined): string {
+  if (routeFor(profile) === 'no-access') return '/no-access';
+
+  return normalise(profile?.role) === 'administration' ? '/customers' : '/loads';
 }
 
 /**

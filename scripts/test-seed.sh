@@ -86,7 +86,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=63
+planned=78
 passed=0
 failed=0
 number=0
@@ -328,6 +328,24 @@ check_number "the leg of 'E2E ui4 closed-leg' has the dedicated driver of the de
 check_number "the second apply did not double the load 'E2E ui4 closed-leg'" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg'")"
 
+# --- the fixtures of UI-4b ---------------------------------------------------
+#
+# THE SCENARIO OF THE CUSTOMER
+#   A SYNTHETIC customer with ONE contact and with ONE item of the checklist
+#   of its documents - the rows that the browser tests of UI-4b read and that
+#   they change.
+echo
+echo "-- the checks of the fixtures of UI-4b"
+
+check_number "there is exactly one customer 'E2E UI4 Customer'" "1" \
+  "$(count_of "select count(*) from public.customers where sage_code = 'E2EUI4' and name = 'E2E UI4 Customer'")"
+
+check_number "the customer 'E2E UI4 Customer' has exactly one contact" "1" \
+  "$(count_of "select count(*) from public.customer_contacts cc join public.customers c on c.id = cc.customer_id where c.sage_code = 'E2EUI4' and cc.full_name = 'E2E UI4 Contact'")"
+
+check_number "the checklist of 'E2E UI4 Customer' has exactly one document of the order 0" "1" \
+  "$(count_of "select count(*) from public.pod_checklist_items p join public.customers c on c.id = p.customer_id where c.sage_code = 'E2EUI4' and p.document_type = 'E2E UI4 POD baseline' and p.display_order = 0")"
+
 # --- a delivered load and the third apply --------------------------------
 echo
 echo "-- marking one 'E2E deliver' load delivered"
@@ -352,6 +370,15 @@ check_number "there is again exactly one 'E2E ui3 closed' load" "1" \
 
 check_number "there is again exactly one 'E2E ui4 closed-leg' load" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg'")"
+
+check_number "there is again exactly one customer 'E2E UI4 Customer'" "1" \
+  "$(count_of "select count(*) from public.customers where sage_code = 'E2EUI4'")"
+
+check_number "the customer 'E2E UI4 Customer' still has exactly one contact" "1" \
+  "$(count_of "select count(*) from public.customer_contacts cc join public.customers c on c.id = cc.customer_id where c.sage_code = 'E2EUI4' and cc.full_name = 'E2E UI4 Contact'")"
+
+check_number "the checklist of 'E2E UI4 Customer' still has exactly one document of the order 0" "1" \
+  "$(count_of "select count(*) from public.pod_checklist_items p join public.customers c on c.id = p.customer_id where c.sage_code = 'E2EUI4' and p.document_type = 'E2E UI4 POD baseline' and p.display_order = 0")"
 
 check_number "the seed did not take the grant of the first leg of 'E2E ui3 over-cover' away" "1" \
   "$(count_of "select count(*) from public.git_overrides o join public.legs g on g.id = o.leg_id join public.loads l on l.id = g.load_id where l.notes = 'E2E ui3 over-cover' and g.seq = 1")"
@@ -455,6 +482,12 @@ check_number "there is exactly one cancelled load 'E2E ui4 closed-leg' on the da
 check_number "the leg of 'E2E ui4 closed-leg' has the two addresses on the database of the old seed" "1" \
   "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id where l.notes = 'E2E ui4 closed-leg' and g.loading_address is not null and g.offloading_address is not null")"
 
+check_number "there is exactly one customer 'E2E UI4 Customer' on the database of the old seed" "1" \
+  "$(count_of "select count(*) from public.customers where sage_code = 'E2EUI4' and name = 'E2E UI4 Customer'")"
+
+check_number "the customer 'E2E UI4 Customer' has exactly one contact on the database of the old seed" "1" \
+  "$(count_of "select count(*) from public.customer_contacts cc join public.customers c on c.id = cc.customer_id where c.sage_code = 'E2EUI4' and cc.full_name = 'E2E UI4 Contact'")"
+
 # --- the seed, a second time ---------------------------------------------
 echo
 echo "-- applying web/e2e/seed.sql (the second time on the database of the old seed - the seed must top up)"
@@ -478,6 +511,15 @@ check_number "the second apply did not double the customer" "1" \
 
 check_number "the second apply did not double the load 'E2E ui4 closed-leg'" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg'")"
+
+check_number "the second apply did not double the customer 'E2E UI4 Customer'" "1" \
+  "$(count_of "select count(*) from public.customers where sage_code = 'E2EUI4'")"
+
+check_number "the second apply did not double the contact of 'E2E UI4 Customer'" "1" \
+  "$(count_of "select count(*) from public.customer_contacts cc join public.customers c on c.id = cc.customer_id where c.sage_code = 'E2EUI4' and cc.full_name = 'E2E UI4 Contact'")"
+
+check_number "the second apply did not double the checklist of 'E2E UI4 Customer'" "1" \
+  "$(count_of "select count(*) from public.pod_checklist_items p join public.customers c on c.id = p.customer_id where c.sage_code = 'E2EUI4' and p.document_type = 'E2E UI4 POD baseline' and p.display_order = 0")"
 
 # ===========================================================================
 # PHASE 3 - the fixtures that AGE
@@ -618,6 +660,9 @@ loads_before="$(count_of "select count(*) from public.loads")"
 legs_before="$(count_of "select count(*) from public.legs")"
 vehicles_before="$(count_of "select count(*) from public.transporter_vehicles")"
 milestones_before="$(count_of "select count(*) from public.leg_milestones")"
+customers_before="$(count_of "select count(*) from public.customers")"
+contacts_before="$(count_of "select count(*) from public.customer_contacts")"
+pod_items_before="$(count_of "select count(*) from public.pod_checklist_items")"
 
 echo
 echo "-- applying web/e2e/seed.sql (the second time - the seed must top up and REFRESH the dates)"
@@ -653,6 +698,18 @@ check_number "the seed did not take a truck away" "1" \
 
 check_number "the seed did not take a milestone away" "1" \
   "$(count_of "select case when (select count(*) from public.leg_milestones) >= $milestones_before then 1 else 0 end")"
+
+check_number "the seed did not take a customer away" "1" \
+  "$(count_of "select case when (select count(*) from public.customers) >= $customers_before then 1 else 0 end")"
+
+check_number "the seed did not take a contact away" "1" \
+  "$(count_of "select case when (select count(*) from public.customer_contacts) >= $contacts_before then 1 else 0 end")"
+
+check_number "the seed did not take an item of the checklist away" "1" \
+  "$(count_of "select case when (select count(*) from public.pod_checklist_items) >= $pod_items_before then 1 else 0 end")"
+
+check_number "the customer 'E2E UI4 Customer' is still there after the days have passed" "1" \
+  "$(count_of "select count(*) from public.customers where sage_code = 'E2EUI4' and name = 'E2E UI4 Customer'")"
 
 check_number "the load 'E2E ui4 closed-leg' is still there after the days have passed" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui4 closed-leg' and status = 'cancelled'")"

@@ -39,6 +39,12 @@ export const FORM = {
 /**
  * Signs in with the fake user of the fake project.
  *
+ * THE LANDING OF THE READER
+ *   Administration lands on the customers (UI-4b) and the other office roles
+ *   land on the loads.  The helper takes both landings and leaves EVERY
+ *   caller on the list of the loads: a reader that landed on the customers
+ *   walks to the loads through the nav of the office screens.
+ *
  * @param page the page of the browser
  */
 export async function signIn(page: Page): Promise<void> {
@@ -47,7 +53,16 @@ export async function signIn(page: Page): Promise<void> {
   await page.locator('input[name="password"]').fill(USER_PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
 
-  await expect(page).toHaveURL(/\/loads/);
+  // THE LANDING IS THE ONE OF THE ROLE - the loads or the customers.
+  await expect(page).toHaveURL(/\/(loads|customers)/);
+
+  // THE CALLERS OF THIS HELPER WANT THE LIST OF THE LOADS.
+  if (new URL(page.url()).pathname !== '/loads') {
+    await page.getByRole('link', { name: 'Loads' }).click();
+
+    await expect(page).toHaveURL(/\/loads$/);
+    await expect(page.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+  }
 }
 
 /**

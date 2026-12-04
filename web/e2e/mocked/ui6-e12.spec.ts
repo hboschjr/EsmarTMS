@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 import {
+  STORAGE_KEY,
   USER_EMAIL,
   USER_EMAIL_TWO,
   USER_ID,
@@ -14,6 +15,7 @@ import {
   restCallsOf,
   storageListCallsOf,
   storageUploadCallsOf,
+  writeSession,
   type MockCall,
   type MockState,
 } from './support/supabase-mock';
@@ -912,5 +914,458 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
     expect(theInsertsOfTheDocuments(state)).toEqual([]);
     expect(theUpdatesOfTheDocuments(state)).toEqual([]);
     expect(state.storageObjects).toHaveLength(objectsBefore);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Z1..Z5 - THE TOKEN MOVES AT THE SIGN-IN OF THE SAME USER (E16)
+//
+// THE WINDOW THAT E16 CLOSES
+//   At 4350f25 a new sign-in of the SAME user only sets a flag
+//   (`ui6TokenMustMove`, main.ts:6516) and the flag is consumed by the next
+//   STAMP of the section (`stampTheOpenToken`, main.ts:4110).  The stamp comes
+//   after the three reads of the paint of the detail and after the read of the
+//   documents.  A save needs no paint: while those reads are held, a same-user
+//   SIGNED_IN followed by Save on the form that is still on the screen WRITES -
+//   one row and one object.  A sign-in whose paint never comes (a read that
+//   fails, a reader who never looks again) leaves that window open for ever.
+//
+//   E16 moves the token AT the event: the form that is on the screen becomes
+//   stale at once and sends nothing.  These tests are RED at 4350f25 and GREEN
+//   once the token moves at the event.
+//
+// THE PROOF
+//   The read that the paint needs is HELD, the sign-in of the same user is
+//   heard, the form that was open is asserted to be STILL ON THE SCREEN, and
+//   its Save is clicked.  Nothing may leave the browser.
+//
+// Z5 IS THE CONTROL OF THE OTHER DIRECTION
+//   A TOKEN_REFRESHED of the same user is NOT a sign-in: the form stays the
+//   form of now and the reader may still save.  Without Z5, "move the token on
+//   every event of the auth" would pass Z1..Z4 and cost the reader his work.
+// ---------------------------------------------------------------------------
+
+/**
+ * The events of the auth that this tab heard - the names of the events of the
+ * channel of the session, not only the users.
+ *
+ * @param page the page of the browser
+ */
+async function listenForTheEventsOfTheAuth(page: Page): Promise<void> {
+  await page.evaluate((name) => {
+    const win = window as unknown as { __ui6AuthEvents?: string[] };
+
+    win.__ui6AuthEvents = [];
+
+    const probe = new BroadcastChannel(name);
+
+    probe.addEventListener('message', (event) => {
+      const data = event.data as { event?: string } | null;
+
+      win.__ui6AuthEvents?.push(data?.event ?? '');
+    });
+  }, STORAGE_KEY);
+}
+
+/**
+ * The events of the auth that this tab heard.
+ *
+ * @param page the page of the browser
+ * @returns the names of the events
+ */
+async function heardEvents(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const win = window as unknown as { __ui6AuthEvents?: string[] };
+
+    return win.__ui6AuthEvents ?? [];
+  });
+}
+
+/**
+ * Another tab of the same browser REFRESHES the token of the same user - the
+ * session of the browser is written again with a life that is INSIDE the
+ * margin of the SDK, so the tab that starts with it asks the fake for a new
+ * token and tells the other tabs of the browser of the TOKEN_REFRESHED.
+ *
+ *   WHY THE SESSION IS WRITTEN BEFORE THE TAB STARTS
+ *     A tab that starts with a session that is NOT inside the margin tells the
+ *     browser of a SIGNED_IN - the session that it found.  That is a sign-in
+ *     and not a refresh, and it is not what this control is about: the session
+ *     of the browser is written first, so that the start of the other tab is a
+ *     refresh and nothing else.
+ *
+ *   It is NOT a sign-in: the session of the browser is written again with the
+ *   SAME user and nobody signs in anywhere.
+ *
+ * @param context the browser
+ * @param page    the page that waits for the event
+ */
+async function otherTabRefreshesTheToken(context: BrowserContext, page: Page): Promise<void> {
+  // 60 SECONDS OF LIFE - inside the margin of 90 seconds of the SDK.
+  await writeSession(page, 60, USER_ID, USER_EMAIL);
+
+  // ONLY THE EVENTS FROM HERE ON COUNT
+  await page.evaluate(() => {
+    const win = window as unknown as { __ui6AuthEvents?: string[] };
+
+    win.__ui6AuthEvents = [];
+  });
+
+  const other = await context.newPage();
+
+  await other.goto('/loads');
+}
+
+test.describe('the token moves at the sign-in of the same user (E16)', () => {
+  // -------------------------------------------------------------------------
+  // Z1 - THE ADD FORM
+  // -------------------------------------------------------------------------
+
+  test('Z1: the ADD form of the screen sends NOTHING after a sign-in of the SAME user whose paint is held', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 Z1 Of The Same User', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+    await markTheForm(form);
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+
+    // THE READ OF THE PAINT IS HELD - the stamp that moves the token at
+    // 4350f25 may not come before the save of the form.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      await anotherTabSignsInAndThePaintIsHeld(
+        context,
+        page,
+        state,
+        'transporters',
+        readsBefore,
+        USER_ID,
+        USER_EMAIL,
+      );
+
+      // THE FORM THAT WAS OPEN IS STILL THE FORM OF THE SCREEN.
+      const stale = theStaleForm(page, ADD);
+
+      await expect(stale).toBeVisible();
+
+      await stale.getByRole('button', { name: /^save$/i }).click();
+
+      await nothingCame(page, state);
+
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+      expect(state.complianceDocuments).toHaveLength(rowsBefore);
+      expect(state.storageObjects).toHaveLength(objectsBefore);
+    } finally {
+      release();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Z2 - THE EDIT FORM OF THE METADATA
+  // -------------------------------------------------------------------------
+
+  test('Z2: the EDIT form of the screen sends NOTHING after a sign-in of the SAME user whose paint is held', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTheSection(page);
+
+    const row = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await row.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    await markTheForm(form);
+
+    const rowBefore = {
+      ...state.complianceDocuments.find((one) => one.id === DOCUMENT_UI6_ONE.id),
+    };
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      await anotherTabSignsInAndThePaintIsHeld(
+        context,
+        page,
+        state,
+        'transporters',
+        readsBefore,
+        USER_ID,
+        USER_EMAIL,
+      );
+
+      const stale = theStaleForm(page, `form[data-form="compliance-edit:${DOCUMENT_UI6_ONE.id}"]`);
+
+      await expect(stale).toBeVisible();
+
+      // THE TYPING COMES AFTER THE SIGN-IN - the body of the write is not empty.
+      await stale.locator('[name="document_type"]').fill('E2E UI6 Z2 Of The Same User');
+
+      await stale.getByRole('button', { name: /^save$/i }).click();
+
+      await nothingCame(page, state);
+
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+
+      // THE ROW OF THE DOCUMENT IS THE ROW THAT IT WAS.
+      const stored = state.complianceDocuments.find((one) => one.id === DOCUMENT_UI6_ONE.id);
+
+      expect(stored).toEqual(rowBefore);
+    } finally {
+      release();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Z3 - THE REPLACE FORM
+  // -------------------------------------------------------------------------
+
+  test('Z3: the REPLACE form of the screen sends NOTHING after a sign-in of the SAME user whose paint is held', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTheSection(page);
+
+    const row = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await row.getByRole('button', { name: /^replace document$/i }).click();
+
+    const form = theFormOfTheReplace(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 Z3 Of The Same User', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6_TWO);
+    await markTheForm(form);
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      await anotherTabSignsInAndThePaintIsHeld(
+        context,
+        page,
+        state,
+        'transporters',
+        readsBefore,
+        USER_ID,
+        USER_EMAIL,
+      );
+
+      const stale = theStaleForm(
+        page,
+        `form[data-form="compliance-replace:${DOCUMENT_UI6_ONE.id}"]`,
+      );
+
+      await expect(stale).toBeVisible();
+
+      await stale.getByRole('button', { name: /^save$/i }).click();
+
+      await nothingCame(page, state);
+
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+      expect(state.complianceDocuments).toHaveLength(rowsBefore);
+      expect(state.storageObjects).toHaveLength(objectsBefore);
+    } finally {
+      release();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Z4 - THE RETRY FORM
+  // -------------------------------------------------------------------------
+
+  test('Z4: the RETRY form of the screen uploads NOTHING and writes NO row after a sign-in of the SAME user whose paint is held', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForSessions(page);
+
+    await openTheSection(page);
+
+    // THE ROW OF THE FIXTURE THAT HAS NO OBJECT - the retry of its upload.
+    const row = theRowOfTheDocument(page, 'e2e-ui6-truck-licence.pdf');
+
+    await row.getByRole('button', { name: /^retry upload$/i }).click();
+
+    const form = theFormOfTheRetry(page, DOCUMENT_UI6_TWO.id);
+
+    await expect(form).toBeVisible();
+
+    await chooseTheFile(form, PDF_OF_UI6);
+    await markTheForm(form);
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      await anotherTabSignsInAndThePaintIsHeld(
+        context,
+        page,
+        state,
+        'transporters',
+        readsBefore,
+        USER_ID,
+        USER_EMAIL,
+      );
+
+      const stale = theStaleForm(page, `form[data-form="compliance-retry:${DOCUMENT_UI6_TWO.id}"]`);
+
+      await expect(stale).toBeVisible();
+
+      await stale.getByRole('button', { name: /^retry upload$/i }).click();
+
+      await nothingCame(page, state);
+
+      // NO OBJECT AND NO ROW - the folder may be listed or not, the write of
+      // the row and the upload of the object are what may never happen.
+      expect(storageUploadCallsOf(state)).toEqual([]);
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(state.complianceDocuments).toHaveLength(rowsBefore);
+      expect(state.storageObjects).toHaveLength(objectsBefore);
+    } finally {
+      release();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Z5 - THE CONTROL: A TOKEN THAT WAS REFRESHED IS NOT A SIGN-IN
+  // -------------------------------------------------------------------------
+
+  test('Z5: a TOKEN_REFRESHED of the SAME user does NOT make the form stale - the reader still saves', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForTheEventsOfTheAuth(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 Z5 Of The Refreshed Token', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+    await markTheForm(form);
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+
+    // THE READ OF THE PAINT IS HELD - the form of the screen stays the form
+    // that the reader was looking at.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      const readsBefore = theReadsOf(state, 'transporters');
+
+      await otherTabRefreshesTheToken(context, page);
+
+      await expect
+        .poll(() => heardEvents(page), {
+          timeout: 20_000,
+          message: 'the refresh of the token of the other tab was never heard',
+        })
+        .toContain('TOKEN_REFRESHED');
+
+      // THE EVENT IS A REFRESH AND NOTHING ELSE - no sign-in was heard, so the
+      // token of the open forms may not move.
+      expect(await heardEvents(page)).not.toContain('SIGNED_IN');
+
+      await theHeldPaintCame(state, 'transporters', readsBefore);
+
+      const open = theStaleForm(page, ADD);
+
+      await expect(open).toBeVisible();
+
+      await open.getByRole('button', { name: /^save$/i }).click();
+
+      // THE READER STILL SAVES - one row and one object leave the browser.
+      await expect
+        .poll(() => theInsertsOfTheDocuments(state).length, { timeout: 20_000 })
+        .toBe(1);
+      await expect.poll(() => storageUploadCallsOf(state).length, { timeout: 20_000 }).toBe(1);
+
+      expect(state.complianceDocuments).toHaveLength(rowsBefore + 1);
+      expect(state.storageObjects).toHaveLength(objectsBefore + 1);
+    } finally {
+      release();
+    }
   });
 });

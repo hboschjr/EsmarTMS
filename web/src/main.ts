@@ -868,6 +868,13 @@ let painting = false;
  *          page that was already there was left alone
  */
 function paint(node: HTMLElement): boolean {
+  // THE POP-UPS OF AN OPEN THAT IS GONE GO WITH THE PAINT - the pop-up of the
+  // final step of UI-7 belongs to the open that opened it: a paint that lands
+  // takes it away, and a paint that is on its way leaves it on the screen.
+  for (const dialog of document.querySelectorAll('dialog.action-confirm')) {
+    if (dialog.getAttribute('data-open-token') !== String(ui7OpenToken)) dialog.remove();
+  }
+
   // The page on the screen and the page that is about to be painted are the
   // SAME page - the user may be typing in it: the page stays as it is.
   //
@@ -5211,23 +5218,19 @@ function carriesTheUi7Token(node: HTMLElement): boolean {
 /**
  * Throws the forms of UI-7 away - NOTHING is written.
  *
- * @param withTheDialog true when the pop-up of the final step goes as well
+ * THE POP-UP OF THE FINAL STEP STAYS
+ *   It is thrown away by the PAINT: a paint that is on its way leaves it on
+ *   the screen - the reader of the open that is gone may still close it -
+ *   and a paint that lands takes it away, because its token is old.
  */
-function clearUi7Forms(withTheDialog = true): void {
+function clearUi7Forms(): void {
   moveTheUi7OpenToken();
 
   approvalCreateOpen = null;
   approvalNoteDraft = null;
   approvalDecisionOpen = null;
   approvalMessage = null;
-
-  if (withTheDialog) {
-    approvalFinal = null;
-
-    for (const dialog of document.querySelectorAll('dialog.action-confirm')) {
-      dialog.remove();
-    }
-  }
+  approvalFinal = null;
 }
 
 /**
@@ -5554,6 +5557,10 @@ async function handleApprovalFinalOpen(id: string, operation: string): Promise<v
     return;
   }
 
+  // THE POP-UP IS AN OPEN - the token moves on with it: a form that was on
+  // the screen before this open may never write.
+  moveTheUi7OpenToken();
+
   const token = ui7OpenToken;
 
   const wording =
@@ -5598,6 +5605,13 @@ async function handleApprovalFinalWrite(
   token: number,
   callerId: string,
 ): Promise<void> {
+  // THE OPEN THAT OPENED THE FINAL STEP IS GONE - it writes NOTHING.
+  if (token !== ui7OpenToken) {
+    if (callerId === theIdOfTheReader()) paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+    return;
+  }
+
   const transporter = transporterOfTheScreen;
 
   if (transporter === null) return;
@@ -7576,7 +7590,7 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // moves with them: nothing of this session may be written under the next.
     // THE POP-UP OF THE FINAL STEP STAYS - it writes nothing, and a pop-up
     // of an action is not the pop-up of a closing.
-    clearUi7Forms(event !== 'SIGNED_IN');
+    clearUi7Forms();
   }
 
   authUserId = nextUserId;
@@ -7696,7 +7710,7 @@ onRouteChange(() => {
   // to the transporter B, and the draft of the form of the page that was
   // left is not the draft of the form of the page that comes.  THE POP-UP OF
   // THE FINAL STEP STAYS - it writes nothing.
-  clearUi7Forms(false);
+  clearUi7Forms();
 
   actionMessage = null;
 

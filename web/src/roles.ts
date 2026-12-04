@@ -77,7 +77,7 @@ const OVERRIDE_CREATE_ROLES = ['management'];
  * @param role the role
  * @returns the role, or an empty string
  */
-function normalise(role: string | null | undefined): string {
+export function normalise(role: string | null | undefined): string {
   return typeof role === 'string' ? role.trim().toLowerCase() : '';
 }
 

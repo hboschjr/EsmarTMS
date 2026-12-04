@@ -139,8 +139,10 @@ import {
   canReadGitExpiryList,
   canReadOverrideHistory,
   canSeeFinancials,
+  canWriteComplianceDocuments,
   canWriteCustomers,
   landingPathFor,
+  normalise,
   routeFor,
   type Profile,
 } from './roles';
@@ -326,6 +328,33 @@ let profileLoaded = false;
  * could not be reached.  This is not a user without a role.
  */
 let profileFailed = false;
+
+/**
+ * Whether the row of app_users that was read AGAIN is another row than the one
+ * that was stored before the read (E17).
+ *
+ * THE ROLE OF A READER IS NOT HIS FOR EVER
+ *   A change of the role of the SAME user arrives with no sign-out, no other
+ *   user and no walk to another route: another tab refreshes the token, this
+ *   tab hears TOKEN_REFRESHED and reads the row of app_users again.  Nothing
+ *   but that read tells the interface that the reader is another reader now.
+ *
+ *   * The FIRST read of a row is NOT a change - nothing was stored before it,
+ *     and a row that was never stored (a read that failed) is no row either.
+ *   * A row that is GONE is a change: the caller has no role any more.
+ *   * 'Administration' and 'administration' are the SAME role - the comparison
+ *     is the normalisation that the predicates of the roles use.
+ *
+ * @param before the row that was stored before the read - null when none was
+ * @param after  the row that the read returned - null when there is none
+ * @returns true when the role or the flag of the caller is another one
+ */
+function theProfileIsAnotherOne(before: Profile | null, after: Profile | null): boolean {
+  if (before === null) return false;
+  if (after === null) return true;
+
+  return normalise(before.role) !== normalise(after.role) || before.active !== after.active;
+}
 
 /** The timer of the idle logout. */
 let idleTimer: IdleTimer | null = null;
@@ -4118,15 +4147,56 @@ function carriesTheTokenOfNow(form: HTMLFormElement | null): boolean {
 }
 
 /**
- * Whether the write that was sent is still the write of the form of NOW and of
- * the session that sent it (E12).
+ * The words of a save that the role of the reader may not do (E17).
+ *
+ * A refusal for the role is never silent: the reader is told in the section of
+ * the documents that the save was not done.
+ */
+const COMPLIANCE_ROLE_REFUSAL =
+  'The document was not saved: your role may not change the compliance documents.';
+
+/**
+ * Whether the write that was sent is still the write of the form of NOW, of the
+ * session that sent it and of a role that may write (E12, E17).
+ *
+ * THE ROLE OF THE WRITE
+ *   A token that is the token of now and a session that is the session of the
+ *   write are not enough: the role of the caller may have changed between two
+ *   phases of the same write, and a role that may not write sends nothing from
+ *   the moment the interface knows it.
  *
  * @param token  the token of the form that sent the write
  * @param userId the id of the user that sent it
  * @returns true when the write may go on
  */
 function theWriteIsStillTheOne(token: number, userId: string | null): boolean {
-  return token === ui6OpenToken && session !== null && session.user.id === userId;
+  return (
+    token === ui6OpenToken &&
+    session !== null &&
+    session.user.id === userId &&
+    canWriteComplianceDocuments(profile?.role)
+  );
+}
+
+/**
+ * Tells the reader that the write was not done because his role may not write
+ * the compliance documents (E17).
+ *
+ * A write that stops for the TOKEN or for the session says nothing - the form
+ * that sent it is not the form of the screen any more and the reader sees
+ * another screen.  A write that stops for the ROLE is another thing: the
+ * reader pressed Save and nothing happened, and he has to be told so.
+ *
+ * @param screen the stamp of the screen of the write
+ */
+async function refuseTheWriteForTheRole(screen: ScreenStamp): Promise<void> {
+  if (canWriteComplianceDocuments(profile?.role)) return;
+  if (screenMoved(screen)) return;
+
+  complianceFormMessage = null;
+  complianceSectionMessage = COMPLIANCE_ROLE_REFUSAL;
+
+  await render();
 }
 
 /**
@@ -4298,9 +4368,14 @@ async function saveComplianceRow(
     );
     const result = await insertComplianceDocument(body as unknown as Row);
 
-    // E12 - the form that sent the row is the form of NOW and the session is
-    // the session that sent it.
-    if (!theWriteIsStillTheOne(token, userId)) return;
+    // E12/E17 - the form that sent the row is the form of NOW, the session is
+    // the session that sent it and the role may still write: the upload of the
+    // second phase goes out under the role of the first one or not at all.
+    if (!theWriteIsStillTheOne(token, userId)) {
+      await refuseTheWriteForTheRole(screen);
+
+      return;
+    }
 
     if (!result.ok || !theAnswerIsTheRowOfTheRequest(result.row, body)) {
       complianceFormMessage = { scope, text: result.message ?? NO_CHANGE };
@@ -4320,8 +4395,14 @@ async function saveComplianceRow(
       complianceUploadOptions(file as File),
     );
 
-    // E12 - the token is looked at again before anything else goes out.
-    if (!theWriteIsStillTheOne(token, userId)) return;
+    // E12/E17 - the token, the session and the role are looked at again before
+    // anything else goes out.
+    if (!theWriteIsStillTheOne(token, userId)) {
+      await refuseTheWriteForTheRole(screen);
+
+      return;
+    }
+
     if (screenMoved(screen)) return;
 
     throwAwayTheFormOfCompliance();
@@ -4396,7 +4477,14 @@ async function saveComplianceMetadata(
 
     const result = await updateComplianceDocument(documentId, body as unknown as Row);
 
-    if (!theWriteIsStillTheOne(token, userId)) return;
+    // E12/E17 - the row was updated under the role that sent it: the paint of
+    // the result and the form that goes with it belong to that role.
+    if (!theWriteIsStillTheOne(token, userId)) {
+      await refuseTheWriteForTheRole(screen);
+
+      return;
+    }
+
     if (screenMoved(screen)) return;
 
     if (!result.ok) {
@@ -4465,7 +4553,12 @@ async function saveComplianceRetry(
     try {
       objects = await listComplianceObjects(folder, objectPathOfEntry, listPageIsLast);
     } catch (error) {
-      if (!theWriteIsStillTheOne(token, userId)) return;
+      if (!theWriteIsStillTheOne(token, userId)) {
+        await refuseTheWriteForTheRole(screen);
+
+        return;
+      }
+
       if (screenMoved(screen)) return;
 
       complianceFormMessage = { scope, text: wordsOfTheRefusal(error) };
@@ -4475,7 +4568,13 @@ async function saveComplianceRetry(
       return;
     }
 
-    if (!theWriteIsStillTheOne(token, userId)) return;
+    // E17 - the folder was listed: the upload that follows goes out under the
+    // role that listed it or not at all.
+    if (!theWriteIsStillTheOne(token, userId)) {
+      await refuseTheWriteForTheRole(screen);
+
+      return;
+    }
 
     const decision = retryDecision({ state: complianceFileState(objectName, objects) });
 
@@ -4496,7 +4595,12 @@ async function saveComplianceRetry(
       complianceUploadOptions(file as File),
     );
 
-    if (!theWriteIsStillTheOne(token, userId)) return;
+    if (!theWriteIsStillTheOne(token, userId)) {
+      await refuseTheWriteForTheRole(screen);
+
+      return;
+    }
+
     if (screenMoved(screen)) return;
 
     // THE CONFLICT - the object of the path was there first: nothing is
@@ -4539,6 +4643,19 @@ async function handleComplianceSave(
   form: HTMLFormElement,
   _button: HTMLButtonElement,
 ): Promise<void> {
+  // E17 - THE ROLE OF THE READER COMES FIRST.  A role that may not write the
+  // compliance documents sends nothing at all - whatever the token of the form
+  // is - and the reader is told in the section that the save was not done: the
+  // form he pressed Save on may be a form of the role that is gone.
+  if (!canWriteComplianceDocuments(profile?.role)) {
+    complianceFormMessage = null;
+    complianceSectionMessage = COMPLIANCE_ROLE_REFUSAL;
+
+    await render();
+
+    return;
+  }
+
   if (!carriesTheTokenOfNow(form)) return;
   if (writing) return;
 
@@ -6227,6 +6344,10 @@ async function render(): Promise<void> {
   }
 
   if (!profileLoaded) {
+    // E17 - the row that was stored before this read: the comparison is made
+    // with the row of BEFORE and not with whatever the variable holds when the
+    // answer comes.
+    const storedBefore = profile;
     let loaded: Profile | null = null;
     let failed = false;
 
@@ -6239,6 +6360,17 @@ async function render(): Promise<void> {
     // The read took time: the render may not be the current one any more and
     // the user may have signed out in the meantime.
     if (!isCurrent(stamp)) return;
+
+    // E17 - A ROLE CHANGE OF THE SAME READER THROWS THE FORMS OF UI-6 AWAY.
+    //   The forms of UI-6 belong to the role that opened them: a reader whose
+    //   role (or whose flag of active) is another one may not send the work of
+    //   the role that is gone.  The forms go at once - before any await and
+    //   before the paint that follows - and the token of the open moves with
+    //   them: a save needs no paint.
+    //
+    //   A read that FAILED is NOT a role change: the interface was told nothing
+    //   about the role, and the screen of that failure carries no form at all.
+    if (!failed && theProfileIsAnotherOne(storedBefore, loaded)) clearUi6Forms();
 
     profile = loaded;
     profileFailed = failed;

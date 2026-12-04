@@ -4,6 +4,7 @@ import {
   type BrowserContext,
   type Locator,
   type Page,
+  type Response as BrowserResponse,
 } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
@@ -619,6 +620,182 @@ function theRowOfTheBody(call: WatchedRequest): Record<string, unknown> {
   if (body !== null && typeof body === 'object') return body as Record<string, unknown>;
 
   return {};
+}
+
+// ---------------------------------------------------------------------------
+// THE HELPERS OF THE RACES - THE STATE OF BEFORE AND THE ANSWER OF A WRITE
+// ---------------------------------------------------------------------------
+
+/**
+ * The headers of an answer that is served again.
+ *
+ *   The length and the encoding are of the body that is served and NOT of the
+ *   body of before: the answer of before is a body of another length.
+ *
+ * @param response the answer of the server
+ * @returns the headers
+ */
+function theHeadersOfTheAnswer(response: BrowserResponse): Record<string, string> {
+  const headers: Record<string, string> = {};
+
+  for (const [name, value] of Object.entries(response.headers())) {
+    const key = name.toLowerCase();
+
+    if (key === 'content-length' || key === 'content-encoding') continue;
+
+    headers[key] = value;
+  }
+
+  return headers;
+}
+
+/**
+ * The answer of BEFORE - the answer of the server that is kept and served
+ * again.
+ */
+interface StaleAnswer {
+  /** The status of the answer. */
+  status: number;
+  /** The headers of the answer - without the length and the encoding. */
+  headers: Record<string, string>;
+  /** The body of the answer. */
+  body: Promise<string>;
+}
+
+/**
+ * The frozen reads of a page.
+ */
+interface FrozenReads {
+  /** Whether the answer of BEFORE is captured. */
+  isCaptured(): boolean;
+  /** The body of the answer of BEFORE. */
+  body(): Promise<string>;
+  /** Removes the route - the reads of the page are the reads of the server again. */
+  release(): Promise<void>;
+}
+
+/**
+ * Freezes the reads of ONE table of a page - the page keeps the state of
+ * BEFORE.
+ *
+ *   The FIRST read of the page goes to the server and its answer is kept.
+ *   Every read after it is answered with that answer: the page believes that
+ *   nothing has changed.  ONLY THE READS ARE FROZEN - every other request of
+ *   the page, the writes especially, goes to the server as it is.  The race of
+ *   the test is therefore a race AT THE SERVER and not a refusal of the
+ *   client: the write of the second actor goes out and the database answers
+ *   that it changed no row.
+ *
+ *   The answer of before is the answer of the SERVER and not a hand-made one:
+ *   it is the answer that the browser really got, with its headers and its
+ *   body, so that the page reads it exactly as it reads the server.
+ *
+ * @param page  the page of the browser
+ * @param table the table of the read
+ * @param match the test of the query of the read
+ * @returns the frozen reads of the page
+ */
+async function freezeTheReadsOf(
+  page: Page,
+  table: string,
+  match: (url: URL) => boolean,
+): Promise<FrozenReads> {
+  let answer: StaleAnswer | null = null;
+  let captured = false;
+
+  page.on('response', (response) => {
+    // ONLY THE FIRST ANSWER IS KEPT - it is the state of BEFORE.
+    if (answer !== null) return;
+
+    const url = new URL(response.url());
+
+    if (url.pathname !== `/rest/v1/${table}`) return;
+    if (!match(url)) return;
+    if (response.request().method() !== 'GET') return;
+
+    const body = response.text().catch(() => '');
+
+    answer = {
+      status: response.status(),
+      headers: theHeadersOfTheAnswer(response),
+      body,
+    };
+
+    void body.then(() => {
+      captured = true;
+    });
+  });
+
+  const predicate = (url: URL): boolean => url.pathname === `/rest/v1/${table}` && match(url);
+
+  await page.route(predicate, async (route) => {
+    // A WRITE GOES TO THE SERVER AS IT IS - and so does a read that has no
+    // answer of before yet.
+    if (route.request().method() !== 'GET' || answer === null) {
+      await route.continue();
+      return;
+    }
+
+    await route.fulfill({
+      status: answer.status,
+      headers: answer.headers,
+      body: await answer.body,
+    });
+  });
+
+  return {
+    isCaptured: () => captured,
+    body: async () => (answer === null ? '' : await answer.body),
+    release: async () => {
+      await page.unroute(predicate);
+    },
+  };
+}
+
+/**
+ * The answer of a write that a test watched.
+ */
+interface WatchedAnswer {
+  /** The status of the answer. */
+  status: number;
+  /** The body of the answer - the text of the JSON. */
+  text: string;
+}
+
+/**
+ * Watches the answers of the writes of ONE table of a page.
+ *
+ *   Only the status and the body are kept: the body of the answer of a write
+ *   carries no secret - it is the row of the write or the empty list of a
+ *   write that changed no row.
+ *
+ * @param page   the page of the browser
+ * @param table  the table of the write
+ * @param method the method of the write
+ * @param log    the log that the answers go into
+ * @returns nothing - the log is filled while the page lives
+ */
+function watchTheAnswersOf(
+  page: Page,
+  table: string,
+  method: string,
+  log: WatchedAnswer[],
+): void {
+  page.on('response', (response) => {
+    const url = new URL(response.url());
+
+    if (url.pathname !== `/rest/v1/${table}`) return;
+    if (response.request().method() !== method) return;
+
+    void response.text().then(
+      (text) => {
+        log.push({ status: response.status(), text });
+      },
+      () => {
+        log.push({ status: response.status(), text: '' });
+      },
+    );
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1823,6 +2000,28 @@ test.describe('the rejection, the history and the single use', () => {
 
 // ---------------------------------------------------------------------------
 // THE RACES - THE TWO DECIDERS AND THE TWICE OF THE FINAL STEP
+//
+// THE RACE IS A RACE AT THE SERVER
+//   The second actor of a race works with a screen of BEFORE: his page reads
+//   the state of BEFORE and his write goes to the server.  The reads of his
+//   page are FROZEN for that - the answer of the server of BEFORE is served
+//   again and again - while EVERY WRITE goes to the server as it is.  The
+//   write of the second actor therefore reaches the database, the database
+//   changes NO ROW and answers 200 with an empty list, and the screen says
+//   exactly 'No change was saved.' (D18).
+//
+//   The reads are frozen with the answer of the SERVER and not with a
+//   hand-made body: the answer of before is the answer that the browser
+//   really got, with its headers and its body.
+//
+//   The words of the client - 'This approval action is no longer available.
+//   Nothing was saved.' - are the words of an action that is no longer valid
+//   BEFORE a request is sent (D18).  They are NOT the words of a race: a race
+//   that the client refuses locally never reaches the database, so the race
+//   of these two tests is made with the frozen reads.
+//
+//   EVERY RACE TEST READS THE DATABASE: the decision of the first decider
+//   stands, the schedule is confirmed once and the request is consumed once.
 // ---------------------------------------------------------------------------
 
 test.describe('the races', () => {
@@ -1853,45 +2052,102 @@ test.describe('the races', () => {
         const request = theRequestOfTheNote(await theRowsOfTheRequests(admin, id), note);
         const requestId = String(request.id ?? '');
 
-        // THE FINANCE OPENS THE PAGE - the request is still pending and his
-        // screen offers the decision.
-        await openTheSection(finance, id);
+        // THE READS OF THE FINANCE ARE FROZEN - his page keeps the state of
+        // BEFORE and his write goes to the server.
+        const frozen = await freezeTheReadsOf(
+          finance,
+          'approval_requests',
+          (url) => url.searchParams.get('target_id') === `eq.${id}`,
+        );
 
-        await expect(
-          theRowOfTheRequest(finance, requestId).getByRole('button', { name: /^decide$/i }),
-        ).toBeVisible();
+        const answers: WatchedAnswer[] = [];
 
-        // THE MANAGEMENT DECIDES THE REQUEST FIRST.
-        await openTheSection(management, id);
+        watchTheAnswersOf(finance, 'approval_requests', 'PATCH', answers);
 
-        await decideARequest(management, requestId, 'approve');
+        // THE DECISION OF THE FIRST DECIDER - it is read before the race and
+        // it is compared with the row of AFTER.
+        let decided: Record<string, unknown> = {};
 
-        await expect
-          .poll(async () => theStatusOfTheRequest(management, id, requestId), {
-            timeout: 20_000,
-            message: 'the decision never came',
-          })
-          .toBe('approved');
+        try {
+          // THE FINANCE OPENS THE PAGE - the request is still pending and his
+          // screen offers the decision.
+          await openTheSection(finance, id);
 
-        // THE FINANCE DECIDES THE SAME REQUEST WITH HIS OLD SCREEN - his
-        // write touches no row.
-        await decideARequest(finance, requestId, 'approve');
+          await expect(
+            theRowOfTheRequest(finance, requestId).getByRole('button', { name: /^decide$/i }),
+          ).toBeVisible();
 
-        await expect
-          .poll(async () => (await theAlertsOfThePage(finance)).join(' '), {
-            timeout: 20_000,
-            message: 'the screen never said that nothing was saved',
-          })
-          .toContain(NO_CHANGE);
+          await expect
+            .poll(() => frozen.isCaptured(), {
+              timeout: 20_000,
+              message: 'the read of the requests never came',
+            })
+            .toBe(true);
+
+          // THE STATE OF BEFORE IS THE PENDING REQUEST - that is the state of
+          // the screen of the second decider.
+          const stale = JSON.parse(await frozen.body()) as Record<string, unknown>[];
+
+          expect(stale).toHaveLength(1);
+          expect(String(stale[0].id ?? '')).toBe(requestId);
+          expect(stale[0].status).toBe('pending');
+
+          // THE MANAGEMENT DECIDES THE REQUEST FIRST.
+          await openTheSection(management, id);
+
+          await decideARequest(management, requestId, 'approve');
+
+          await expect
+            .poll(async () => theStatusOfTheRequest(management, id, requestId), {
+              timeout: 20_000,
+              message: 'the decision never came',
+            })
+            .toBe('approved');
+
+          decided = theRequestOfTheNote(await theRowsOfTheRequests(management, id), note);
+
+          expect(decided.status).toBe('approved');
+          expect(decided.decided_by).toBe((await sessionOfTheReader(management)).userId);
+          expect(decided.consumed_by).toBeNull();
+
+          // THE FINANCE DECIDES THE SAME REQUEST WITH HIS OLD SCREEN - his
+          // write goes to the server and the server changes NO ROW.
+          await decideARequest(finance, requestId, 'approve');
+
+          await expect
+            .poll(async () => (await theAlertsOfThePage(finance)).join(' '), {
+              timeout: 20_000,
+              message: 'the screen never said that nothing was saved',
+            })
+            .toContain(NO_CHANGE);
+
+          // THE WRITE WENT OUT AND THE DATABASE ANSWERED THAT IT CHANGED NO
+          // ROW - 200 and an empty list.
+          await expect
+            .poll(() => answers.length, {
+              timeout: 20_000,
+              message: 'the write of the second decider never went out',
+            })
+            .toBeGreaterThan(0);
+
+          expect(answers[0].status).toBe(200);
+          expect(JSON.parse(answers[0].text)).toEqual([]);
+        } finally {
+          await frozen.release();
+        }
+
+        // THE READS OF THE FINANCE ARE THE READS OF THE DATABASE AGAIN.
+        const after = theRequestOfTheNote(await theRowsOfTheRequests(finance, id), note);
 
         // THE DECISION OF THE MANAGEMENT STANDS AND NOTHING WAS CHANGED BY THE
         // SECOND DECIDER.
-        const after = theRequestOfTheNote(await theRowsOfTheRequests(finance, id), note);
-
         expect(after.status).toBe('approved');
+        expect(after.decided_by).toBe(decided.decided_by);
         expect(after.decided_by).toBe((await sessionOfTheReader(management)).userId);
         expect(after.decided_by).not.toBe((await sessionOfTheReader(finance)).userId);
+        expect(after.decided_at).toBe(decided.decided_at);
         expect(after.consumed_by).toBeNull();
+        expect(after.consumed_at).toBeNull();
       },
     );
   });
@@ -1929,8 +2185,30 @@ test.describe('the races', () => {
         .toBe('approved');
 
       // A SECOND TAB OF THE SAME SESSION - the tab is old, it still offers the
-      // final step.
+      // final step.  ITS READS ARE FROZEN: the tab keeps the state of BEFORE
+      // and its write goes to the server.
       const old = await finance.context().newPage();
+
+      const frozenRequests = await freezeTheReadsOf(
+        old,
+        'approval_requests',
+        (url) => url.searchParams.get('target_id') === `eq.${id}`,
+      );
+
+      const frozenTransporter = await freezeTheReadsOf(
+        old,
+        'transporters',
+        (url) => url.searchParams.get('id') === `eq.${id}`,
+      );
+
+      const answers: WatchedAnswer[] = [];
+
+      watchTheAnswersOf(old, 'transporters', 'PATCH', answers);
+
+      // THE STATE OF AFTER THE FIRST CONFIRMATION - it is read before the
+      // race of the old tab and it is compared with the state of AFTER.
+      let confirmed: Record<string, unknown> = {};
+      let consumed: Record<string, unknown> = {};
 
       try {
         await openTheSection(old, id);
@@ -1940,6 +2218,30 @@ test.describe('the races', () => {
             name: /^confirm payment schedule$/i,
           }),
         ).toBeVisible();
+
+        await expect
+          .poll(() => frozenRequests.isCaptured() && frozenTransporter.isCaptured(), {
+            timeout: 20_000,
+            message: 'the reads of the old tab never came',
+          })
+          .toBe(true);
+
+        // THE STATE OF BEFORE - the request is approved and NOT consumed and
+        // the schedule of the transporter is NOT confirmed.
+        const staleRequests = JSON.parse(await frozenRequests.body()) as Record<string, unknown>[];
+
+        expect(staleRequests).toHaveLength(1);
+        expect(String(staleRequests[0].id ?? '')).toBe(requestId);
+        expect(staleRequests[0].status).toBe('approved');
+        expect(staleRequests[0].consumed_at).toBeNull();
+
+        const staleTransporter = JSON.parse(await frozenTransporter.body()) as Record<
+          string,
+          unknown
+        >[];
+
+        expect(staleTransporter).toHaveLength(1);
+        expect(staleTransporter[0].payment_schedule_confirmed_by).toBeNull();
 
         // THE FIRST TAB CONFIRMS THE SCHEDULE.
         await openTheFinalStep(finance, requestId, /^confirm payment schedule$/i);
@@ -1954,8 +2256,14 @@ test.describe('the races', () => {
           )
           .not.toBe('');
 
-        const confirmed = await theStateOfTheTransporter(finance, id);
-        const consumed = theRequestOfTheNote(await theRowsOfTheRequests(finance, id), note);
+        confirmed = await theStateOfTheTransporter(finance, id);
+        consumed = theRequestOfTheNote(await theRowsOfTheRequests(finance, id), note);
+
+        expect(confirmed.payment_schedule_confirmed_by).toBe(
+          (await sessionOfTheReader(finance)).userId,
+        );
+        expect(consumed.status).toBe('approved');
+        expect(consumed.consumed_by).toBe((await sessionOfTheReader(finance)).userId);
 
         // THE OLD TAB CONFIRMS IT AGAIN - the second final step saves NOTHING.
         await openTheFinalStep(old, requestId, /^confirm payment schedule$/i);
@@ -1963,23 +2271,41 @@ test.describe('the races', () => {
         await answerTheFinalStep(old, 'yes');
 
         await expect
-          .poll(async () => (await theAlertsOfThePage(old)).join(' '), { timeout: 20_000 })
+          .poll(async () => (await theAlertsOfThePage(old)).join(' '), {
+            timeout: 20_000,
+            message: 'the screen never said that nothing was saved',
+          })
           .toContain(NO_CHANGE);
 
-        // THE SCHEDULE IS CONFIRMED ONCE AND THE REQUEST IS CONSUMED ONCE.
-        const after = await theStateOfTheTransporter(finance, id);
+        // THE WRITE WENT OUT AND THE DATABASE ANSWERED THAT IT CHANGED NO ROW
+        // - 200 and an empty list.
+        await expect
+          .poll(() => answers.length, {
+            timeout: 20_000,
+            message: 'the second final step never went out',
+          })
+          .toBeGreaterThan(0);
 
-        expect(after.payment_schedule_confirmed_by).toBe(confirmed.payment_schedule_confirmed_by);
-        expect(after.payment_schedule_confirmed_at).toBe(confirmed.payment_schedule_confirmed_at);
-        expect(after.payment_schedule).toBe(LITERAL_SCHEDULE);
-
-        const afterRequest = theRequestOfTheNote(await theRowsOfTheRequests(finance, id), note);
-
-        expect(afterRequest.consumed_by).toBe(consumed.consumed_by);
-        expect(afterRequest.consumed_at).toBe(consumed.consumed_at);
+        expect(answers[0].status).toBe(200);
+        expect(JSON.parse(answers[0].text)).toEqual([]);
       } finally {
+        await frozenRequests.release();
+        await frozenTransporter.release();
         await old.close();
       }
+
+      // THE SCHEDULE IS CONFIRMED ONCE AND THE REQUEST IS CONSUMED ONCE.
+      const after = await theStateOfTheTransporter(finance, id);
+
+      expect(after.payment_schedule_confirmed_by).toBe(confirmed.payment_schedule_confirmed_by);
+      expect(after.payment_schedule_confirmed_at).toBe(confirmed.payment_schedule_confirmed_at);
+      expect(after.payment_schedule).toBe(LITERAL_SCHEDULE);
+
+      const afterRequest = theRequestOfTheNote(await theRowsOfTheRequests(finance, id), note);
+
+      expect(afterRequest.consumed_by).toBe(consumed.consumed_by);
+      expect(afterRequest.consumed_at).toBe(consumed.consumed_at);
+      expect(afterRequest.status).toBe('approved');
     });
   });
 });

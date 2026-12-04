@@ -3960,6 +3960,59 @@ let transporterOfTheScreen: TransporterDetailRow | null = null;
  */
 const submittedFormsOfUi5 = new Set<string>();
 
+/**
+ * The token of the form of UI-5 that is open NOW.
+ *
+ * ONE TOKEN FOR EVERY OPEN AND FOR EVERY RESET
+ *   A form of UI-5 belongs to the page and to the reader who opened it.  The
+ *   page that was left stays on the screen until the read of the next page
+ *   lands, so a form that is still in the DOM is NOT a form any more - and the
+ *   scope of a form ('truck-edit:<id>') is REUSABLE: a second Add truck or a
+ *   second Edit on the page that was left puts the very same scope back into
+ *   the state and a stale form would match it.
+ *
+ *   The token moves on every time a form is OPENED and every time the forms
+ *   are thrown away, and every form that is painted carries the token of the
+ *   moment of its paint in `data-open-token`.  A save writes only when the
+ *   form that was sent carried the token of NOW: a stale form writes NOTHING,
+ *   neither under the reader who left nor under the next one.
+ */
+let ui5OpenToken = 0;
+
+/**
+ * Stamps the token of NOW on every form of UI-5 of a page that is painted.
+ *
+ * THE TOKEN IS AN ATTRIBUTE
+ *   `paint()` leaves the page alone when its markup is the one that is
+ *   already on the screen, so the token is an ATTRIBUTE and never a property
+ *   of the element: the element that is left on the screen keeps the token of
+ *   the paint that built it.
+ *
+ * @param node the page that is about to be painted
+ * @returns the page
+ */
+function stampTheUi5OpenToken(node: HTMLElement): HTMLElement {
+  for (const form of node.querySelectorAll('form[data-form]')) {
+    form.setAttribute('data-open-token', String(ui5OpenToken));
+  }
+
+  return node;
+}
+
+/**
+ * Whether the form of the button that saved is the form of the token of NOW.
+ *
+ * @param button the button that saved the form
+ * @returns true when the form may write
+ */
+function isTheFormOfTheUi5OpenToken(button: HTMLButtonElement): boolean {
+  const form = button.closest('form');
+
+  if (form === null) return false;
+
+  return form.getAttribute('data-open-token') === String(ui5OpenToken);
+}
+
 /** The days of the calendar - a day of the office is 'YYYY-MM-DD'. */
 const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -4010,6 +4063,10 @@ function aDayIsNotADay(days: readonly string[]): boolean {
 function clearUi5Forms(): void {
   ui5Message = null;
 
+  // THE TOKEN MOVES ON - every form that is on the screen belongs to a paint
+  // that is over: the save of such a form writes NOTHING.
+  ui5OpenToken += 1;
+
   submittedFormsOfUi5.clear();
 
   creatingTransporter = false;
@@ -4034,6 +4091,10 @@ function clearUi5Forms(): void {
  */
 function handleTransporterCreateOpen(): void {
   if (writing) return;
+
+  // THE FORM IS AN OPEN - the token moves on with it: a form that was on the
+  // screen before this open may never write.
+  ui5OpenToken += 1;
 
   creatingTransporter = true;
   transporterCreateValues = null;
@@ -4079,9 +4140,13 @@ function handleTransporterCreateTyped(values: TransporterValues, touched: Set<st
  */
 async function handleTransporterCreateSave(
   values: TransporterValues,
-  _button: HTMLButtonElement,
+  button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
+  // writes NOTHING: not under the reader who left it and not under the next.
+  if (!isTheFormOfTheUi5OpenToken(button)) return;
 
   writing = true;
   ui5Message = null;
@@ -4163,6 +4228,10 @@ async function handleTransporterCreateSave(
 function handleTransporterEditOpen(): void {
   if (writing) return;
 
+  // THE FORM IS AN OPEN - the token moves on with it: a form that was on the
+  // screen before this open may never write.
+  ui5OpenToken += 1;
+
   editingTransporter = true;
   transporterEditValues = null;
   transporterEditTouched = new Set<string>();
@@ -4207,9 +4276,13 @@ function handleTransporterEditTyped(values: TransporterValues, touched: Set<stri
  */
 async function handleTransporterEditSave(
   values: TransporterValues,
-  _button: HTMLButtonElement,
+  button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
+  // writes NOTHING: not under the reader who left it and not under the next.
+  if (!isTheFormOfTheUi5OpenToken(button)) return;
 
   writing = true;
   ui5Message = null;
@@ -4285,6 +4358,10 @@ async function handleTransporterEditSave(
 function handleTruckAdd(): void {
   if (writing) return;
 
+  // THE FORM IS AN OPEN - the token moves on with it: a form that was on the
+  // screen before this open may never write.
+  ui5OpenToken += 1;
+
   truckForm = { scope: TRUCK_CREATE_SCOPE, id: null };
   truckValues = null;
   truckTouched = new Set<string>();
@@ -4300,6 +4377,10 @@ function handleTruckAdd(): void {
  */
 function handleTruckEdit(truckId: string): void {
   if (writing) return;
+
+  // THE FORM IS AN OPEN - the token moves on with it: a form that was on the
+  // screen before this open may never write.
+  ui5OpenToken += 1;
 
   truckForm = { scope: truckEditScope(truckId), id: truckId };
   truckValues = null;
@@ -4343,8 +4424,12 @@ function handleTruckTyped(values: TruckValues, touched: Set<string>): void {
  * @param values the values of the form
  * @param button the button that saves
  */
-async function handleTruckSave(values: TruckValues, _button: HTMLButtonElement): Promise<void> {
+async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
+
+  // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
+  // writes NOTHING: not under the reader who left it and not under the next.
+  if (!isTheFormOfTheUi5OpenToken(button)) return;
 
   writing = true;
   ui5Message = null;
@@ -4438,6 +4523,10 @@ async function handleTruckSave(values: TruckValues, _button: HTMLButtonElement):
 function handleDriverAdd(): void {
   if (writing) return;
 
+  // THE FORM IS AN OPEN - the token moves on with it: a form that was on the
+  // screen before this open may never write.
+  ui5OpenToken += 1;
+
   driverForm = { scope: DRIVER_CREATE_SCOPE, id: null };
   driverValues = null;
   driverTouched = new Set<string>();
@@ -4453,6 +4542,10 @@ function handleDriverAdd(): void {
  */
 function handleDriverEdit(driverId: string): void {
   if (writing) return;
+
+  // THE FORM IS AN OPEN - the token moves on with it: a form that was on the
+  // screen before this open may never write.
+  ui5OpenToken += 1;
 
   driverForm = { scope: driverEditScope(driverId), id: driverId };
   driverValues = null;
@@ -4496,8 +4589,12 @@ function handleDriverTyped(values: DriverValues, touched: Set<string>): void {
  * @param values the values of the form
  * @param button the button that saves
  */
-async function handleDriverSave(values: DriverValues, _button: HTMLButtonElement): Promise<void> {
+async function handleDriverSave(values: DriverValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
+
+  // THE FORM OF THE TOKEN OF NOW - a form that belongs to a paint that is over
+  // writes NOTHING: not under the reader who left it and not under the next.
+  if (!isTheFormOfTheUi5OpenToken(button)) return;
 
   writing = true;
   ui5Message = null;
@@ -4626,26 +4723,28 @@ async function paintTransporterList(stamp: RenderStamp): Promise<void> {
   if (!isCurrent(stamp)) return;
 
   paint(
-    renderTransporterList({
-      role: profile?.role ?? null,
-      transporters,
-      message: ui5Message,
-      creating: creatingTransporter,
-      draft: transporterCreateValues,
-      touched: transporterCreateTouched,
-      onCreate: handleTransporterCreateOpen,
-      onCancelCreate: handleTransporterCreateCancel,
-      onTyped: handleTransporterCreateTyped,
-      onSave: (values, button) => {
-        void handleTransporterCreateSave(values, button);
-      },
-      onOpen: (id) => {
-        void openTheTransporter(id);
-      },
-      onNavigate: (path) => {
-        navigate(path);
-      },
-    }),
+    stampTheUi5OpenToken(
+      renderTransporterList({
+        role: profile?.role ?? null,
+        transporters,
+        message: ui5Message,
+        creating: creatingTransporter,
+        draft: transporterCreateValues,
+        touched: transporterCreateTouched,
+        onCreate: handleTransporterCreateOpen,
+        onCancelCreate: handleTransporterCreateCancel,
+        onTyped: handleTransporterCreateTyped,
+        onSave: (values, button) => {
+          void handleTransporterCreateSave(values, button);
+        },
+        onOpen: (id) => {
+          void openTheTransporter(id);
+        },
+        onNavigate: (path) => {
+          navigate(path);
+        },
+      }),
+    ),
   );
 }
 
@@ -4691,48 +4790,50 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   transporterOfTheScreen = transporter;
 
   paint(
-    renderTransporterDetail({
-      role: profile?.role ?? null,
-      transporter,
-      trucks,
-      drivers,
-      message: ui5Message,
-      editing: editingTransporter,
-      editDraft: transporterEditValues,
-      editTouched: transporterEditTouched,
-      truckForm,
-      truckDraft: truckValues,
-      truckTouched,
-      driverForm,
-      driverDraft: driverValues,
-      driverTouched,
-      onEdit: handleTransporterEditOpen,
-      onCancelEdit: handleTransporterEditCancel,
-      onEditTyped: handleTransporterEditTyped,
-      onSaveEdit: (values, button) => {
-        void handleTransporterEditSave(values, button);
-      },
-      onAddTruck: handleTruckAdd,
-      onEditTruck: handleTruckEdit,
-      onCancelTruck: handleTruckCancel,
-      onTruckTyped: handleTruckTyped,
-      onSaveTruck: (values, button) => {
-        void handleTruckSave(values, button);
-      },
-      onAddDriver: handleDriverAdd,
-      onEditDriver: handleDriverEdit,
-      onCancelDriver: handleDriverCancel,
-      onDriverTyped: handleDriverTyped,
-      onSaveDriver: (values, button) => {
-        void handleDriverSave(values, button);
-      },
-      onBack: () => {
-        navigate('/transporters');
-      },
-      onNavigate: (path) => {
-        navigate(path);
-      },
-    }),
+    stampTheUi5OpenToken(
+      renderTransporterDetail({
+        role: profile?.role ?? null,
+        transporter,
+        trucks,
+        drivers,
+        message: ui5Message,
+        editing: editingTransporter,
+        editDraft: transporterEditValues,
+        editTouched: transporterEditTouched,
+        truckForm,
+        truckDraft: truckValues,
+        truckTouched,
+        driverForm,
+        driverDraft: driverValues,
+        driverTouched,
+        onEdit: handleTransporterEditOpen,
+        onCancelEdit: handleTransporterEditCancel,
+        onEditTyped: handleTransporterEditTyped,
+        onSaveEdit: (values, button) => {
+          void handleTransporterEditSave(values, button);
+        },
+        onAddTruck: handleTruckAdd,
+        onEditTruck: handleTruckEdit,
+        onCancelTruck: handleTruckCancel,
+        onTruckTyped: handleTruckTyped,
+        onSaveTruck: (values, button) => {
+          void handleTruckSave(values, button);
+        },
+        onAddDriver: handleDriverAdd,
+        onEditDriver: handleDriverEdit,
+        onCancelDriver: handleDriverCancel,
+        onDriverTyped: handleDriverTyped,
+        onSaveDriver: (values, button) => {
+          void handleDriverSave(values, button);
+        },
+        onBack: () => {
+          navigate('/transporters');
+        },
+        onNavigate: (path) => {
+          navigate(path);
+        },
+      }),
+    ),
   );
 }
 

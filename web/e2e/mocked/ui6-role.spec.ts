@@ -81,6 +81,16 @@ import {
 //   This file is additive and the helpers of ui6-e12.spec.ts are not exported:
 //   the same helpers are written out here, so that the tests of E12 and the
 //   tests of E17 are two files that no change of one can break in the other.
+//
+// E18 - THE READ OF THE PROFILE THAT FAILS (F1..F3)
+//   The role of the reader arrives with the read of app_users, and that read
+//   may FAIL: the interface is told nothing about the role, it shows the screen
+//   of the broken read ("Try again") and the reader tries again under a role
+//   that the interface does not know.  That screen carries no form at all - so
+//   the forms of UI-6 are thrown away by the failed read itself, whatever the
+//   role of the reader is (F2 pins that: the role did not change and the form
+//   goes all the same).
+//   F1 is the downgrade behind the failed read; F3 is the stale variant of it.
 // ---------------------------------------------------------------------------
 
 test.use({ timezoneId: 'America/Los_Angeles' });
@@ -353,6 +363,52 @@ async function theRefreshWasHeard(page: Page): Promise<void> {
     .toContain('TOKEN_REFRESHED');
 
   expect(await heardEvents(page)).not.toContain('SIGNED_IN');
+}
+
+/**
+ * The screen of the broken read of the profile - the screen that carries no
+ * form at all and the button that tries again.
+ *
+ * @param page the page of the browser
+ * @returns the button that tries again
+ */
+async function theScreenOfTheBrokenRead(page: Page): Promise<Locator> {
+  const retry = page.getByRole('button', { name: /^try again$/i });
+
+  await expect(retry).toBeVisible();
+
+  return retry;
+}
+
+/**
+ * Waits until the reads that the refresh caused have all arrived - the fake
+ * answers at once and a test that changes the answer of the profile while a
+ * read of the profile is still on its way would change the answer of a read
+ * that it did not mean to change.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ */
+async function theReadsSettled(page: Page, state: MockState): Promise<void> {
+  await waitForTheQuiet(page, () => callsOf(state).length, async () => {
+    await page.waitForTimeout(300);
+  });
+}
+
+/**
+ * The events that this tab heard during the WHOLE test - a refresh and nothing
+ * else.  A sign-in or a sign-out would throw the forms away for another reason
+ * (E16, and the change of the reader) and the test would be green for a reason
+ * that is not the reason of the test.
+ *
+ * @param page the page of the browser
+ */
+async function onlyTheRefreshWasHeard(page: Page): Promise<void> {
+  const events = await heardEvents(page);
+
+  expect(events).toContain('TOKEN_REFRESHED');
+  expect(events).not.toContain('SIGNED_IN');
+  expect(events).not.toContain('SIGNED_OUT');
 }
 
 // ---------------------------------------------------------------------------
@@ -810,6 +866,231 @@ test.describe('a role change of the same reader throws the UI-6 forms away (E17)
       expect(storageUploadCallsOf(state)).toEqual([]);
       expect(state.complianceDocuments).toHaveLength(rowsBefore);
       expect(state.storageObjects).toHaveLength(objectsBefore);
+    } finally {
+      release();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// F1..F3 - A READ OF THE PROFILE THAT FAILS THROWS THE FORMS AWAY (E18)
+// ---------------------------------------------------------------------------
+
+test.describe('a failed read of the profile throws the UI-6 forms away (E18)', () => {
+  test('F1: the ADD form is GONE after a failed read of the profile and Try again, the role having become finance', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForTheEventsOfTheAuth(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 F1 Of The Broken Read', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+    await markTheForm(form);
+    await markTheSection(page);
+
+    const profilesBefore = theReadsOf(state, 'app_users');
+
+    // THE ROLE OF THE SAME USER CHANGES AND THE READ THAT CARRIES IT FAILS -
+    // no sign-out, no other user, no walk to another route and no reload.
+    state.role = 'finance';
+    state.profileStatus = 500;
+
+    await otherTabRefreshesTheToken(context, page);
+    await theRefreshWasHeard(page);
+
+    // THE APP READS THE PROFILE AGAIN - AND THE READ IS BROKEN.
+    await theProfileWasReadAgain(state, profilesBefore);
+
+    // THE SCREEN OF THE BROKEN READ: it carries no form of UI-6 at all.
+    const retry = await theScreenOfTheBrokenRead(page);
+
+    await expect(theFormOfTheAdd(page)).toHaveCount(0);
+
+    // THE READS THAT THE REFRESH CAUSED HAVE ALL ARRIVED - from here on the
+    // answer of the profile is the answer that the test means.
+    await theReadsSettled(page, state);
+
+    // THE SERVER IS GOOD AGAIN AND THE READER TRIES AGAIN.
+    state.profileStatus = 200;
+
+    await retry.click();
+
+    // THE SECTION OF THE DOCUMENTS IS PAINTED AGAIN...
+    await theSectionWasPaintedAgain(page);
+
+    // ...AND THE FORM OF THE ROLE THAT THE INTERFACE NEVER KNEW IS NOT ON THE
+    // SCREEN ANY MORE.
+    await expect(theFormOfTheAdd(page)).toHaveCount(0);
+    await expect(theStaleForm(page, ADD)).toHaveCount(0);
+
+    // AND THE TEST IS ABOUT A REFRESH AND NOTHING ELSE.
+    await onlyTheRefreshWasHeard(page);
+  });
+
+  // -------------------------------------------------------------------------
+  // F2 - THE ROLE DID NOT CHANGE: THE FAILED READ THROWS THE FORM AWAY ALL THE
+  //      SAME
+  // -------------------------------------------------------------------------
+
+  test('F2: the ADD form is GONE after a failed read of the profile and Try again, the role having stayed administration', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForTheEventsOfTheAuth(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 F2 Of The Broken Read', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+    await markTheForm(form);
+    await markTheSection(page);
+
+    const profilesBefore = theReadsOf(state, 'app_users');
+
+    // THE ROLE DOES NOT CHANGE - only the read that the refresh carries is
+    // broken, and the reader tries again under a role that the interface did
+    // not read.
+    state.profileStatus = 500;
+
+    await otherTabRefreshesTheToken(context, page);
+    await theRefreshWasHeard(page);
+
+    await theProfileWasReadAgain(state, profilesBefore);
+
+    const retry = await theScreenOfTheBrokenRead(page);
+
+    await expect(theFormOfTheAdd(page)).toHaveCount(0);
+
+    await theReadsSettled(page, state);
+
+    state.profileStatus = 200;
+
+    await retry.click();
+
+    await theSectionWasPaintedAgain(page);
+
+    // THE FORM IS GONE ALL THE SAME: a read that failed is not a role that
+    // stayed, it is a role that the interface does not know.
+    await expect(theFormOfTheAdd(page)).toHaveCount(0);
+    await expect(theStaleForm(page, ADD)).toHaveCount(0);
+
+    await onlyTheRefreshWasHeard(page);
+  });
+
+  // -------------------------------------------------------------------------
+  // F3 - THE STALE VARIANT: THE PAINT AFTER TRY AGAIN IS HELD
+  // -------------------------------------------------------------------------
+
+  test('F3: after a failed read of the profile and Try again, the form that is still on the screen sends NOTHING', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await listenForTheEventsOfTheAuth(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 F3 Of The Broken Read', 'Transporter', '2027-06-01');
+    await chooseTheFile(form, PDF_OF_UI6);
+    await markTheForm(form);
+    await markTheSection(page);
+
+    const rowsBefore = state.complianceDocuments.length;
+    const objectsBefore = state.storageObjects.length;
+    const profilesBefore = theReadsOf(state, 'app_users');
+
+    // THE READ OF THE PAINT THAT FOLLOWS TRY AGAIN IS HELD - whatever the
+    // screen is, it is the screen that the reader is looking at.
+    const release = holdTable(state, 'transporters');
+
+    try {
+      state.role = 'finance';
+      state.profileStatus = 500;
+
+      await otherTabRefreshesTheToken(context, page);
+      await theRefreshWasHeard(page);
+
+      await theProfileWasReadAgain(state, profilesBefore);
+
+      const retry = await theScreenOfTheBrokenRead(page);
+
+      await theReadsSettled(page, state);
+
+      const readsBefore = theReadsOf(state, 'transporters');
+      const profilesAfterTheFailure = theReadsOf(state, 'app_users');
+
+      state.profileStatus = 200;
+
+      await retry.click();
+
+      // THE PROFILE WAS READ AGAIN AND THE PAINT THAT FOLLOWS IS ON ITS WAY
+      // AND HELD.
+      await theProfileWasReadAgain(state, profilesAfterTheFailure);
+      await theHeldPaintCame(state, 'transporters', readsBefore);
+
+      const stale = theStaleForm(page, ADD);
+
+      if ((await stale.count()) > 0) {
+        // THE FORM OF THE READ THAT FAILED IS STILL THE FORM OF THE SCREEN -
+        // and its Save may send nothing at all.
+        await expect(stale).toBeVisible();
+
+        await stale.getByRole('button', { name: /^save$/i }).click();
+
+        await nothingCame(page, state);
+
+        expect(theInsertsOfTheDocuments(state)).toEqual([]);
+        expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+        expect(storageUploadCallsOf(state)).toEqual([]);
+        expect(state.complianceDocuments).toHaveLength(rowsBefore);
+        expect(state.storageObjects).toHaveLength(objectsBefore);
+      } else {
+        // THE FORM IS NOT ON THE SCREEN AT ALL - the screen of the held paint
+        // carries no form of UI-6.
+        await expect(theFormOfTheAdd(page)).toHaveCount(0);
+      }
+
+      await onlyTheRefreshWasHeard(page);
     } finally {
       release();
     }

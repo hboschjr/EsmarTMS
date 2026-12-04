@@ -340,4 +340,90 @@ test.describe('PR #19: the form of UI-6 that sent its write does not send it aga
       })
       .toBe(2);
   });
+
+  // -------------------------------------------------------------------------
+  // U6-SUB-REF - THE WORDS OF THE SERVER STAY
+  // -------------------------------------------------------------------------
+
+  test('U6-SUB-REF: a second unchanged Save of a refused INSERT keeps the words of the server', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    // THE SERVER REFUSES THE ROW - 403, the words of PostgreSQL.
+    state.compliancePostRefusal = {
+      status: 403,
+      body: { code: '42501', message: REFUSAL, details: null, hint: null },
+    };
+
+    await installMock(context, state);
+    await signIn(page);
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, TYPE_OF_THE_TEST, 'Transporter', '2027-06-01');
+    await chooseTheFile(form, aPdfOfTheTest('submitted refused twice'));
+
+    const save = form.getByRole('button', { name: /^save$/i });
+
+    // THE FIRST SAVE - the INSERT goes out and the server refuses it.
+    await save.click();
+
+    await expect
+      .poll(() => theInsertsOfTheDocuments(state).length, {
+        message: 'the INSERT of the row never went out',
+      })
+      .toBe(1);
+
+    await expect
+      .poll(() => theWordsOfTheForm(page), {
+        timeout: 10_000,
+        message: 'the refusal of the server never came to the screen',
+      })
+      .toContain(REFUSAL);
+
+    // THE READER PRESSES SAVE AGAIN AND TYPES NOTHING - the write that went
+    // out is not sent again, and the words of the server are STILL there.
+    //
+    // THE WORDS OF THE SERVER ARE NOT CLEARED BEFORE THE GUARD
+    //   The message of the form is emptied AFTER the branch of the write that
+    //   went out: a second save of a form whose write was refused keeps the
+    //   words of the server (the same rule as UI-5, PR17 SF4 / U6-REF).
+    //
+    // RED today: the message of the form is emptied BEFORE the branch, so the
+    // refusal of the server goes away with the second Save and the reader
+    // reads a form that says nothing.
+    const readsBefore = theReadsOfTheDocuments(state).length;
+
+    await save.click();
+
+    // THE BARRIER - the paint of the second Save came: the screen was read
+    // again, and the words of the form are the words of THAT paint.
+    await expect
+      .poll(() => theReadsOfTheDocuments(state).length, {
+        timeout: 10_000,
+        message: 'the paint of the second Save never came',
+      })
+      .toBeGreaterThan(readsBefore);
+
+    await expect
+      .poll(() => theInsertsOfTheDocuments(state).length, {
+        timeout: 10_000,
+        message: 'the second Save of the reader sent the INSERT of the row again',
+      })
+      .toBe(1);
+
+    expect(
+      await theWordsOfTheForm(page),
+      'the words of the server are gone after the second Save of the reader',
+    ).toContain(REFUSAL);
+  });
 });

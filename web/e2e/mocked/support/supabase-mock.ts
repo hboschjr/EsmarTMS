@@ -797,6 +797,29 @@ export interface MockCall {
 }
 
 /**
+ * The answer of ONE read of the row of app_users - who asked and what he was
+ * told.
+ *
+ * THE NEXT READER
+ *   The row of the profile of the reader that comes is the row that decides
+ *   what he may do: a row that says that he is not active sends him to
+ *   /no-access, a row that says that his role may not read the documents
+ *   keeps him away from them, and a read that fails tells the interface
+ *   nothing at all.  A test may prove that the next reader really is that
+ *   reader.
+ */
+export interface ProfileAnswer {
+  /** The id of the caller - null when the read carried no token. */
+  sub: string | null;
+  /** The status of the answer - 200 is the normal one. */
+  status: number;
+  /** The role of the row - null when the answer was not a row. */
+  role: string | null;
+  /** The flag of active of the row. */
+  active: boolean;
+}
+
+/**
  * The body of the exchange of the code of the reset - the record of it.
  *
  * The body of the SDK carries two fields: the code of the link ("auth_code")
@@ -847,6 +870,53 @@ export interface MockState {
   financialReads: string[];
   /** The answer of the read of app_users - 200 is the normal one. */
   profileStatus: number;
+  /**
+   * The gate of the held answer of the read of app_users - null when none.
+   *
+   * THE PROFILE OF THE NEXT READER
+   *   The read of the row of app_users is the FIRST thing that the interface
+   *   does for a reader whose session it does not know yet, and the paint of
+   *   the screen of that reader WAITS for it.  A test that holds this gate
+   *   holds the paint of the next reader - and the screen of the reader that
+   *   was there before stays on the screen while it waits.
+   */
+  holdProfile: Promise<void> | null;
+  /**
+   * The role of the row of app_users of the SECOND user - null when the second
+   * user is the management of the fake.  A test uses it to make the next
+   * reader a reader that may not read the compliance documents.
+   */
+  roleOfTheSecondUser: string | null;
+  /**
+   * The flag of active of the row of app_users of the SECOND user - null when
+   * it is the flag of the state of the test.
+   *
+   * THE NEXT READER HAS NO INTERFACE
+   *   A row that says that the reader is not active any more sends him to
+   *   /no-access: he may not read the documents of a transporter - and the
+   *   signed link of the reader that was there before may not be his.
+   */
+  activeOfTheSecondUser: boolean | null;
+  /**
+   * The answer of the read of the row of app_users of the SECOND user - null
+   * when it is the answer of the state of the test.
+   *
+   * THE READ OF THE PROFILE OF THE NEXT READER FAILS
+   *   The interface is told nothing about the role of the next reader: the
+   *   screen that carries the link of the reader that was there before may
+   *   never be taken away by a paint that knows nothing.
+   */
+  profileStatusOfTheSecondUser: number | null;
+  /**
+   * The answers of the reads of the row of app_users - one entry for every
+   * read that arrived.
+   *
+   * WHO ASKED AND WHAT HE WAS TOLD
+   *   The record carries the id of the caller and the row that the fake is
+   *   about to answer: a test may prove that the next reader is the reader
+   *   that the variant of the test wants him to be.
+   */
+  profileAnswers: ProfileAnswer[];
   /** When it is true, the PATCH answers 200 with [] - a write of no row. */
   patchChangesNoRow: boolean;
   /**
@@ -1467,6 +1537,11 @@ export function freshState(): MockState {
     overrides: [],
     financialReads: [],
     profileStatus: 200,
+    holdProfile: null,
+    roleOfTheSecondUser: null,
+    activeOfTheSecondUser: null,
+    profileStatusOfTheSecondUser: null,
+    profileAnswers: [],
     patchChangesNoRow: false,
     patchRefusal: null,
     zeroRows: false,
@@ -1575,6 +1650,36 @@ export function holdTable(state: MockState, table: HeldTable): () => void {
     if (table === 'transporter_drivers') state.holdTransporterDrivers = null;
     if (table === 'compliance_documents') state.holdComplianceDocuments = null;
     if (table === 'approval_requests') state.holdApprovalRequests = null;
+
+    release();
+  };
+}
+
+/**
+ * Holds the answer of the read of the profile - the answer of the read of
+ * app_users waits for the release of the test.
+ *
+ * WHY A GATE OF ITS OWN
+ *   The read of the profile is the FIRST read of a reader that the interface
+ *   does not know yet, and the paint of the screen of that reader waits for
+ *   it.  A test that holds this gate holds that paint - and the screen of the
+ *   reader that was there before stays on the screen, with everything that is
+ *   on it, while the next reader waits.
+ *
+ * @param state the state of the fake
+ * @returns the function that releases the answer
+ */
+export function holdProfileRead(state: MockState): () => void {
+  let release = (): void => {};
+
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  state.holdProfile = gate;
+
+  return () => {
+    state.holdProfile = null;
 
     release();
   };
@@ -2524,8 +2629,65 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
   }
 
   if (table === 'app_users') {
-    if (state.profileStatus !== 200) {
-      await json(route, state.profileStatus, {
+    // WHO IS THE CALLER
+    //   The token of the session carries the id of the user that asked - and
+    //   the session of the browser is SHARED by its tabs: a tab that signs in
+    //   as another user asks for the row of THAT user without ever saying so
+    //   to the fake.  The id of the token is the truth; the id of the state is
+    //   the answer of the fake to the sign in with a password.
+    const sub = subOf(request.headers()['authorization'] ?? null);
+    const isTheSecondCaller = sameId(sub ?? state.currentUserId, USER_ID_TWO);
+
+    // THE ANSWER OF THE READ OF THE PROFILE - the answer of the row of the
+    // caller.  THE ANSWER OF THE SECOND CALLER MAY BE ANOTHER ONE: a test
+    // makes the read of the profile of the next reader fail, and the read of
+    // the reader that was there before stays the normal one.
+    const status =
+      isTheSecondCaller && state.profileStatusOfTheSecondUser !== null
+        ? state.profileStatusOfTheSecondUser
+        : state.profileStatus;
+
+    // The row of the caller - the second user of the fake project is
+    // MANAGEMENT, the first one is the role of the state of the test.  The
+    // column uuid of PostgreSQL compares the ids without the case of their
+    // letters.
+    //
+    // THE ROLE OF THE SECOND USER MAY BE ANOTHER ONE - a test makes the next
+    // reader a reader that may not read the compliance documents.  The rule of
+    // the fake is the rule it was: the second caller is the management of the
+    // fake, and the switch of a test only says something about the next
+    // reader.
+    const role =
+      isTheSecondCaller && state.roleOfTheSecondUser !== null
+        ? state.roleOfTheSecondUser
+        : sameId(state.currentUserId, USER_ID_TWO)
+          ? ROLE_TWO
+          : state.role;
+
+    // THE FLAG OF ACTIVE OF THE SECOND USER MAY BE FALSE - the next reader
+    // has no interface any more and he lands on /no-access.
+    const active =
+      isTheSecondCaller && state.activeOfTheSecondUser !== null
+        ? state.activeOfTheSecondUser
+        : state.active;
+
+    // THE RECORD OF THE ANSWER - a test may prove that the row of the next
+    // reader is the row that the variant of the test asks for.  The record is
+    // made when the read ARRIVES: the answer of a held read waits, but the
+    // row that it will carry is known already.
+    state.profileAnswers.push({ sub, status, role, active });
+
+    // THE READ OF THE PROFILE MAY BE HELD - the answer waits for the release
+    // of the test.  The paint of the screen of the reader that waits for this
+    // read waits with it: the screen of the reader that was there before stays
+    // on the screen until the answer comes.
+    if (state.holdProfile) {
+      state.heldReads += 1;
+      await state.holdProfile;
+    }
+
+    if (status !== 200) {
+      await json(route, status, {
         message: 'the fake database is broken',
         code: 'XX000',
       });
@@ -2533,13 +2695,7 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
-    // The row of the caller - the second user of the fake project is
-    // MANAGEMENT, the first one is the role of the state of the test.  The
-    // column uuid of PostgreSQL compares the ids without the case of their
-    // letters.
-    const role = sameId(state.currentUserId, USER_ID_TWO) ? ROLE_TWO : state.role;
-
-    await json(route, 200, [{ role, active: state.active }]);
+    await json(route, 200, [{ role, active }]);
 
     return;
   }
@@ -6601,6 +6757,23 @@ export function storageListCallsOf(state: MockState): MockCall[] {
  */
 export function storageSignCallsOf(state: MockState): MockCall[] {
   return state.calls.filter((call) => call.kind === 'storage' && call.target === 'sign');
+}
+
+/**
+ * The GETs of a signed URL - the calls that asked for the BYTES of an object
+ * with a signed address.
+ *
+ * THE TOKEN IS THE ONLY PROOF
+ *   A signed URL is a bearer address: the GET of it carries the token of the
+ *   link and nothing else, and no session of any reader is asked for.  A test
+ *   that proves that NO such GET went out proves that the file of the
+ *   document did not go out to anybody.
+ *
+ * @param state the state of the fake
+ * @returns the GETs of the signed URLs
+ */
+export function storageGetCallsOf(state: MockState): MockCall[] {
+  return state.calls.filter((call) => call.kind === 'storage' && call.target === 'get');
 }
 
 /**

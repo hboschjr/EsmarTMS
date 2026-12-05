@@ -2131,7 +2131,7 @@ async function anotherUserSignsIn(
 }
 
 test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are still on the screen', () => {
-  test('U5-H1: the stale CREATE form of a transporter sends NOTHING after another user signed in', async ({
+  test('U5-H1: the screen of the reader that is gone is BLANK and the stale CREATE form of a transporter sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2166,13 +2166,19 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
       // ANOTHER USER - the session of a browser belongs to its tabs.
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      // THE FORM OF THE READER THAT IS GONE IS STILL THE FORM OF THE SCREEN.
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
+
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
       // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'transporters');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the new transporter sent a write').toBe(false);
       expect(insertCallsOf(state, 'transporters')).toHaveLength(0);
@@ -2190,7 +2196,7 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
     }
   });
 
-  test('U5-H2: the stale EDIT form of a transporter sends NOTHING after another user signed in', async ({
+  test('U5-H2: the screen of the reader that is gone is BLANK and the stale EDIT form of a transporter sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2218,15 +2224,19 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      // THE TYPING COMES AFTER THE SWITCH - the listener of the stale form
-      // puts its own touched set back and the body of the write is not empty.
-      await form.locator('input[name="sage_code"]').fill('E2EUI5NEXT');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'transporters');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the transporter sent a write').toBe(false);
       expect(patchCallsOf(state, 'transporters')).toHaveLength(0);
@@ -2244,7 +2254,7 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
     }
   });
 
-  test('U5-H3: the stale CREATE form of a truck sends NOTHING after another user signed in and a second Add truck', async ({
+  test('U5-H3: the screen of the reader that is gone is BLANK and the stale CREATE form of a truck sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2274,20 +2284,19 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      // THE SECOND ADD TRUCK - on the page of the reader that is gone.  The
-      // state takes the scope of the create back and the stale form matches.
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await page.getByRole('button', { name: /^add truck$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'transporter_vehicles');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the new truck sent a write').toBe(false);
       expect(insertCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
@@ -2305,7 +2314,7 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
     }
   });
 
-  test('U5-H4: the stale EDIT form of a truck sends NOTHING after another user signed in and a second Edit', async ({
+  test('U5-H4: the screen of the reader that is gone is BLANK and the stale EDIT form of a truck sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2335,23 +2344,19 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      // THE SECOND EDIT OF THE SAME TRUCK - on the page of the reader that is
-      // gone: the state takes the very same scope back.
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await row.getByRole('button', { name: /^edit$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
-      // THE TYPING COMES AFTER THE SECOND CLICK.
-      await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer Of The Next User');
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'transporter_vehicles');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the truck sent a write').toBe(false);
       expect(patchCallsOf(state, 'transporter_vehicles')).toHaveLength(0);
@@ -2373,7 +2378,7 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
     }
   });
 
-  test('U5-H5: the stale CREATE form of a driver sends NOTHING after another user signed in and a second Add driver', async ({
+  test('U5-H5: the screen of the reader that is gone is BLANK and the stale CREATE form of a driver sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2403,18 +2408,19 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await page.getByRole('button', { name: /^add driver$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'transporter_drivers');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the new driver sent a write').toBe(false);
       expect(insertCallsOf(state, 'transporter_drivers')).toHaveLength(0);
@@ -2430,7 +2436,7 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
     }
   });
 
-  test('U5-H6: the stale EDIT form of a driver sends NOTHING after another user signed in and a second Edit', async ({
+  test('U5-H6: the screen of the reader that is gone is BLANK and the stale EDIT form of a driver sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2460,21 +2466,19 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'transporters', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await row.getByRole('button', { name: /^edit$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
-      // THE TYPING COMES AFTER THE SECOND CLICK.
-      await form.locator('input[name="phone"]').fill('0800009999');
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'transporter_drivers');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the driver sent a write').toBe(false);
       expect(patchCallsOf(state, 'transporter_drivers')).toHaveLength(0);
@@ -2634,9 +2638,14 @@ test.describe('U5-H1-H6, U5-R1, U5-R2 and U5-OK: the forms of UI-5 that are stil
 
       // THE HELD READ IS RELEASED - the paint of the next user lands and the
       // screen is the screen of the NEXT user.
+      //
+      //   THE MARK IS ON THE PAGE AND NOT ON A BUTTON OF IT - the screen of
+      //   the reader that is gone is BLANK (SF-E, Dennis 15h) and the button
+      //   of the next reader is not on the screen yet: the mark is put on the
+      //   page itself, and the paint of the next reader replaces it.
       await waitForThePaint(
         page,
-        page.getByRole('button', { name: /^create transporter$/i }),
+        page.locator('main').first(),
         async () => {
           release();
         },

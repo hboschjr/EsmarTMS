@@ -58,9 +58,11 @@ import { expect, test, type Page } from '@playwright/test';
 // ---------------------------------------------------------------------------
 
 import {
+  USER_EMAIL,
   USER_EMAIL_TWO,
   USER_ID,
   USER_ID_TWO,
+  USER_PASSWORD,
   freshState,
   holdProfileRead,
   installMock,
@@ -319,8 +321,13 @@ test.describe('the screen of the reader that is gone (SF-E)', () => {
 
     await installMock(context, state);
     await signIn(page);
-    await listenForSessions(page);
     await openTheScreenOfTheTests(page);
+
+    // THE PROBE OF THE SESSIONS - it is installed AFTER the last navigation:
+    // a navigation throws the window away and the probe of the sessions with
+    // it, and a test that waits for a session that may not come proves
+    // nothing.
+    await listenForSessions(page);
 
     const profilesBefore = theReadsOfTheProfile(state);
     const businessBefore = theBusinessReads(state);
@@ -365,8 +372,13 @@ test.describe('the screen of the reader that is gone (SF-E)', () => {
 
     await installMock(context, state);
     await signIn(page);
-    await listenForSessions(page);
     await openTheScreenOfTheTests(page);
+
+    // THE PROBE OF THE SESSIONS - it is installed AFTER the last navigation:
+    // a navigation throws the window away and the probe of the sessions with
+    // it, and a test that waits for a session that may not come proves
+    // nothing.
+    await listenForSessions(page);
 
     const profilesBefore = theReadsOfTheProfile(state);
 
@@ -408,8 +420,13 @@ test.describe('the screen of the reader that is gone (SF-E)', () => {
 
     await installMock(context, state);
     await signIn(page);
-    await listenForSessions(page);
     await openTheScreenOfTheTests(page);
+
+    // THE PROBE OF THE SESSIONS - it is installed AFTER the last navigation:
+    // a navigation throws the window away and the probe of the sessions with
+    // it, and a test that waits for a session that may not come proves
+    // nothing.
+    await listenForSessions(page);
 
     const profilesBefore = theReadsOfTheProfile(state);
 
@@ -493,5 +510,114 @@ test.describe('the screen of the reader that is gone (SF-E)', () => {
     await expect(
       theFormOfTheCreate(page, OPERATIONS.transporter).locator('[name="note"]'),
     ).toHaveValue(UNSAVED_DRAFT);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// THE SESSION OF THE START - THE START OF THE INTERFACE IS NOT A CHANGE OF
+// THE READER.
+//
+//   The event INITIAL_SESSION is the SDK saying: "this is the session that
+//   the browser has".  It is NOT a change of the reader and the screen of the
+//   start must stay: a reader that typed his e-mail and his password in the
+//   window between the two paints of the start loses every word otherwise -
+//   the second paint replaces the form with an EMPTY one, the click on "Sign
+//   in" finds nothing to send and NO request ever leaves the browser.
+//
+//   THE NEUTRAL PAGE OF SF-E MAY NOT COME HERE
+//     The neutral page of the change of the reader belongs to a reader that
+//     is GONE.  The session of the start is the session of the reader that is
+//     THERE - and his screen may not be blanked.
+//
+//   HOW THE TEST MAKES THE RACE DETERMINISTIC
+//     The clock of the browser is FROZEN before the page is opened: the work
+//     that the app leaves for the next tick of the clock - the session of
+//     Supabase that arrives at the start - stays in the queue of the browser
+//     and the test types in that window.
+//
+//   THE FORM IS TAKEN AS A HANDLE
+//     The test asks about THAT form and not about "a form": a form that was
+//     painted again is another form with other words.
+// ---------------------------------------------------------------------------
+
+test.describe('the session of the start (D-STARTSESSION)', () => {
+  test('D-STARTSESSION: the reader that types in the sign in form before the start session settles KEEPS his words', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    await installMock(context, state);
+
+    // THE CLOCK IS FROZEN BEFORE THE PAGE IS OPENED - the work of the start
+    // waits in the queue of the browser until the test lets it run.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now());
+
+    await page.goto('/login');
+
+    await expect(page.locator('input[name="email"]')).toBeVisible();
+
+    // THE FORM THE READER TYPES IN - the handle is taken once and it is never
+    // taken again.
+    const email = await page.locator('input[name="email"]').elementHandle();
+    const password = await page.locator('input[name="password"]').elementHandle();
+
+    await email!.fill(USER_EMAIL);
+    await password!.fill(USER_PASSWORD);
+
+    // THE APP IS IDLE - the session of the start settles and the event
+    // INITIAL_SESSION arrives.
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+
+    // THE FORM IS STILL THE FORM - the paint of the start may not take the
+    // words of the reader away.
+    expect(
+      await email!.evaluate((node) => node.isConnected),
+      'the login form was replaced while the reader was typing in it',
+    ).toBe(true);
+
+    expect(await email!.evaluate((node) => (node as HTMLInputElement).value)).toBe(USER_EMAIL);
+    expect(await password!.evaluate((node) => (node as HTMLInputElement).value)).toBe(USER_PASSWORD);
+
+    // AND THE NEUTRAL PAGE OF THE CHANGE OF THE READER IS NOT ON THE SCREEN -
+    // the session of the start is NOT a change of the reader.
+    expect(
+      await page.getByRole('status').count(),
+      'the neutral page of the change of the reader was painted on the session of the start',
+    ).toBe(0);
+  });
+
+  test('D-STARTSESSION: the tab that starts WITH a session shows the screen of its reader and NOT the neutral page', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    await installMock(context, state);
+
+    // THE PAGE IS OPENED ONCE - the session of the browser belongs to the
+    // ORIGIN and to nothing else.
+    await page.goto('/login');
+
+    // THE SESSION IS IN THE STORAGE BEFORE THE TAB STARTS - the event
+    // INITIAL_SESSION of the start carries the reader of the tab and the
+    // branch of the change of the reader is entered: there was NO reader
+    // before and there is one now.
+    await writeSession(page, 3600, USER_ID, USER_EMAIL);
+
+    await page.goto('/loads');
+
+    // THE SCREEN OF THE READER IS ON THE SCREEN - the session of the start is
+    // NOT a change of the reader and the screen of the start may not be
+    // blanked: the reader of the tab finds the rows of the loads.
+    await expect(page.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+
+    expect(
+      await page.getByRole('status').count(),
+      'the neutral page of the change of the reader was painted on the session of the start',
+    ).toBe(0);
   });
 });

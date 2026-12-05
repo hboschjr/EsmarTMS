@@ -217,7 +217,7 @@ function theNoteOfThePreparation(page: Page, operation: string) {
 // ---------------------------------------------------------------------------
 
 test.describe('the note of the reader that is gone (D-CROSSDRAFT)', () => {
-  test('MF1: the note of A that was typed after the switch of the reader is NOT the note of B', async ({
+  test('MF1: the screen of the reader that is gone is BLANK and the note of A is NOT the note of B', async ({
     context,
     page,
   }) => {
@@ -239,18 +239,20 @@ test.describe('the note of the reader that is gone (D-CROSSDRAFT)', () => {
 
     await expect(formOfA).toBeVisible();
 
-    // B SIGNS IN IN ANOTHER TAB while the paint that follows is held - the form
-    // of A is STILL on the screen.
+    // B SIGNS IN IN ANOTHER TAB while the paint that follows is held.
     const release = holdTable(state, 'transporters');
 
     try {
       await anotherTabSignsInAndThePaintIsHeld(context, page, state, USER_ID_TWO, USER_EMAIL_TWO);
 
-      await expect(formOfA).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of A is NOT on the screen any more: the neutral page of the
+      //   change of the reader is on the screen and the draft of A went with
+      //   it.  The reader that is here may not read the words of the reader
+      //   that is gone and may not type into his form.
+      await expect(formOfA).toHaveCount(0);
 
-      // A TYPES IN THE FORM THAT IS STILL ON THE SCREEN - and the form of A is
-      // the form of a reader that is gone.
-      await theNoteOfThePreparation(page, OPERATIONS.transporter).fill('A private stale note');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
     } finally {
       release();
     }

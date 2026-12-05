@@ -1824,7 +1824,7 @@ test.describe('the refusals of the forms of UI-5', () => {
     expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
   });
 
-  test('a date that was typed in HALF is refused and NOTHING goes out', async ({
+  test('a day that was typed in HALF is refused in the CONTINGENT expiry and NOTHING goes out', async ({
     context,
     page,
   }) => {
@@ -1842,7 +1842,21 @@ test.describe('the refusals of the forms of UI-5', () => {
     const form = page.locator(FORM.truckCreate);
 
     await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK HALF');
-    await form.locator('input[name="git_expiry"]').fill('2026-12');
+
+    // THE CONTRACT OF THE DAY IS THE ONE OF THE BROWSER - a day that is typed
+    // in HALF is the BAD INPUT of the date control and ONLY the keyboard
+    // makes the control say so: a day that is written into the control
+    // (fill()) is never the bad input of the control, and a control that was
+    // cleared on purpose is the very same empty control with NO bad input at
+    // all.  A day that was written in half is therefore a day that the
+    // browser has already thrown away.
+    //
+    //   THIS TEST IS THE SECOND DAY OF THE FORM - the CONTINGENT expiry of
+    //   the truck.  The day of the truck itself is U5-PARTIAL-DATE, and the
+    //   two tests prove that EVERY day of the form refuses a day that is
+    //   partial.
+    await partialDay(page, form.locator('input[name="git_contingent_expiry"]'), '2026-12-20');
+
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);

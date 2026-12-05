@@ -2421,7 +2421,10 @@ test.describe('the refusals of the form of a document', () => {
     expect(storageUploadCallsOf(state)).toEqual([]);
   });
 
-  test('refuses a day that was typed in half', async ({ context, page }) => {
+  test('refuses a day that was typed in half in the REPLACE form', async ({
+    context,
+    page,
+  }) => {
     const state = withUi6Rows(freshState());
 
     state.role = 'administration';
@@ -2430,14 +2433,30 @@ test.describe('the refusals of the form of a document', () => {
     await signIn(page);
     await openTheSection(page);
 
-    await page.getByRole('button', { name: /^add document$/i }).click();
+    // THE FORM OF THE REPLACE - the third form of a document.  The day of the
+    // CREATE is U6-PARTIAL-DATE and the day of the EDIT of the metadata is
+    // U6-PARTIAL-DATE as well, and this test proves that the THIRD form
+    // refuses a day that is partial in the very same words.
+    const row = theRowOfTheDocument(page, PDF_OF_UI6.name);
 
-    const form = theFormOfTheAdd(page);
+    await row.getByRole('button', { name: /^replace document$/i }).click();
+
+    const form = theFormOfTheReplace(page, DOCUMENT_UI6_ONE.id);
 
     await expect(form).toBeVisible();
 
-    await fillTheDocument(form, 'E2E UI6 Half A Day', 'Transporter', '2026-12');
+    await form.locator('[name="document_type"]').fill('E2E UI6 Half A Day');
     await chooseTheFile(form, PDF_OF_UI6);
+
+    // THE CONTRACT OF THE DAY IS THE ONE OF THE BROWSER - a day that is typed
+    // in HALF is the BAD INPUT of the date control and ONLY the keyboard
+    // makes the control say so: a day that is written into the control
+    // (fill()) is never the bad input of the control, and a control that was
+    // cleared on purpose is the very same empty control with NO bad input at
+    // all.  A day that was written in half is therefore a day that the
+    // browser has already thrown away.
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);

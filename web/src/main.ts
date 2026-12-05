@@ -812,10 +812,16 @@ function beginRender(): RenderStamp {
 /**
  * The neutral page of a change of the reader.
  *
- *   IT IS NOT PAINTED YET - see the branch of the change of the reader: the
- *   tests of the round prove that the form of the reader that is gone stays
- *   on the screen and the blank screen of the change of the reader is not
- *   landed.  The page is here for the change that lands with it.
+ * THE PAGE THAT CARRIES NOTHING
+ *   The reader that is gone takes his screen with him: his saved notes, his
+ *   typed drafts, the business fields of his screen and the names of his
+ *   files.  The page of the change of the reader carries NONE of them - it
+ *   says that the access is on its way and it waits.
+ *
+ * IT IS NOT THE PAGE OF NO ACCESS
+ *   The reader that is gone is not the reader that is here, and the answer of
+ *   the server decides what comes: the page of no access, the page of the
+ *   broken read of the profile or the screen of the next reader.
  *
  * THE PAGE THAT CARRIES NOTHING
  *   The reader that is gone takes his screen with him: his saved notes, his
@@ -828,7 +834,7 @@ function beginRender(): RenderStamp {
  *
  * @returns the page
  */
-export function renderTheNeutralPage(): HTMLElement {
+function renderTheNeutralPage(): HTMLElement {
   const status = el('p', { class: 'notice', role: 'status' }, 'Loading your access...');
 
   return el('main', { class: 'page page-narrow' }, el('h1', {}, 'Esmar TMS'), status);
@@ -8193,41 +8199,38 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // of an action is not the pop-up of a closing.
     clearUi7Forms();
 
-    // THE SCREEN OF THE READER THAT IS GONE GOES AWAY AT ONCE
+    // THE SCREEN OF THE READER THAT IS GONE GOES AWAY AT ONCE - SF-E
+    //   (Dennis 15h, 7431501295).
     //   The paint of the next reader waits for the answer of the server and
     //   that answer may take a while: until it comes, the DOM that is on the
     //   screen is the DOM of the reader that is GONE - his saved notes, his
     //   typed drafts, the business fields of his screen and the names of his
     //   files.  The next reader would read them and would type into them.
+    //   That is retained OLD PIXELS of a reader that is not there any more and
+    //   it is blanked HERE, in the one place where the change of the reader
+    //   is known.
     //
-    //   The paints that are on their way may not paint over this page: they
-    //   belong to the reader that is gone.
+    //   THE PAINTS THAT ARE ON THEIR WAY MAY NOT PAINT OVER THIS PAGE: they
+    //   belong to the reader that is gone - the render of the old reader is
+    //   invalidated before the neutral page is painted.
     //
     //   THE SESSION OF THE START IS NOT A CHANGE OF THE READER
     //     The event INITIAL_SESSION is the SDK saying: "this is the session
     //     that the browser has" - and the start of the interface has read that
     //     session itself and has painted the screen of it.  A paint here
     //     paints the sign in a SECOND time and the reader that typed in
-    //     between the two paints loses every word.
+    //     between the two paints loses every word.  The neutral page is
+    //     therefore NOT painted on the session of the start.
     //
-    //   THE STATE OF SF-E IN THIS BRANCH
-    //     The neutral page of the change of the reader is NOT painted here
-    //     yet: the tests of the round - 'MF1' of UI-7 and 'U5-H1' to 'U5-H6'
-    //     of UI-5 - prove that the form of the reader that is gone STAYS on
-    //     the screen after the change of the reader and that it sends NOTHING.
-    //     The blank screen of the change of the reader and those tests are
-    //     two things that cannot both be true: the tests have to be rewritten
-    //     with the blank screen and they are NOT rewritten yet.  The tests of
-    //     PR20 - 'D-RETAIN-INACTIVE', 'D-RETAIN-PROFILE-500' and
-    //     'D-RETAIN-OTHER-ROLE' - are RED on this base and they stay RED.
-    //
-    //     The flag of the page of no access (SF-A) and the controls of the
-    //     form of the preparation (SF-C) are landed and they do not need this
-    //     page.
-    //
-    //   The paints that are on their way may not paint over this page: they
-    //   belong to the reader that is gone.
-    beginRender();
+    //   THE TOKEN OF THE SAME READER IS NOT A CHANGE OF THE READER
+    //     A token that was REFRESHED of the SAME reader is not a change of
+    //     the reader: that reader keeps his screen and his work and the
+    //     neutral page would throw his words away.
+    if (event !== 'INITIAL_SESSION') {
+      beginRender();
+
+      paint(renderTheNeutralPage());
+    }
   }
 
   authUserId = nextUserId;

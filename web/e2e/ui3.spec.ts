@@ -51,10 +51,40 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //   each other - and every test uses ITS OWN load, its OWN legs and ITS OWN
 //   grants.  The order of the tests is NOT part of the contract any more.
 //
+// THE REFUSAL THAT THE GRANTS ANSWER COMES FROM THE DELIVERY
+//   The button that grants is painted ONLY while a refusal of the GIT is on
+//   the screen (web/src/views/load-detail.ts: the load, one of its legs or
+//   the last message of the screen).  The refusal of a CLOSING is written
+//   into the errors of the row that was refused (web/src/main.ts) and NOT
+//   into the last message of the screen: it stays on the screen of the load
+//   while the load is on it, and the button of the grant is there for the
+//   second leg as well.
+//
+// THE ACTIVATION OF THE OVER-COVER MAY NOT SUCCEED
+//   The activation of a load judges every leg against the cover of the truck
+//   of the leg (private.git_check_leg of the migrations) and the cover of the
+//   low-cover truck of the seed (1000.00) is BELOW the value of the load
+//   (50000.00): the activation of the over-cover ML is refused by the GIT
+//   itself.  The load of the run is therefore delivered while it is a DRAFT -
+//   the button of the delivery is on the screen of every load that is open -
+//   and the refusal of that delivery is the refusal of the GIT.
+//
+// THE ROOTS OF THE DEFECTS THAT THE LIVE RUN FOUND
+//   1. The button "Add leg" lives in the card of the LEGS and not in the
+//      card of the load: the click of the live run waited for a button that
+//      is never there.
+//   2. The name of the transporter of the seed is on SEVERAL rows of the build
+//      database and only the first of them owns the low-cover truck of the
+//      seed: the test walks the pick-list and keeps the transporter whose
+//      pick-list of trucks carries it.
+//   3. The button of the grant of MANAGEMENT is painted only while a refusal
+//      of the GIT is on the screen: the flow of the tests makes the refusal
+//      of the delivery first.
+//
 // THE LIVE SUITE IS A SUBSET OF THE WIDER MATRIX
 //   The exact over-cover DELIVERY refusal is covered by the mocked flow of
-//   UI-3 and by the live flow 'E2E git-block' of UI-1.  PR20 does NOT claim
-//   an identical live delivery scenario.
+//   UI-3 and by the live flow 'E2E git-block' of UI-1.  The live flow of
+//   UI-3 answers it with the grants of MANAGEMENT.
 //
 // THE TESTS ARE REPEATABLE
 //   They never delete anything: the grant of a leg is a new row every time and
@@ -215,6 +245,26 @@ function loadCard(page: Page): Locator {
 }
 
 /**
+ * The card of the legs on the detail page - the section that holds the heading
+ * "The legs" of the level 2, the table of the legs, the button that adds a leg
+ * and the form of the new leg.
+ *
+ * THE BUTTON THAT ADDS A LEG IS NOT IN THE CARD OF THE LOAD
+ *   The source (web/src/views/load-detail.ts) paints the legs in their own
+ *   section: the button "Add leg" and the form form[data-form="leg-add"] live
+ *   in the card of the legs and NOT in the card of the load.  A click on the
+ *   card of the load waits for a button that is never there.
+ *
+ * @param page the page of the browser
+ * @returns the card
+ */
+function legsCard(page: Page): Locator {
+  return page
+    .locator('section.card')
+    .filter({ has: page.getByRole('heading', { name: 'The legs', level: 2 }) });
+}
+
+/**
  * The notes of the load of the page - the definition that stands beside the
  * word "Notes" in the card of the load.
  *
@@ -305,6 +355,52 @@ async function createTheDraftLoadOfTheRun(page: Page, notes: string): Promise<vo
 }
 
 /**
+ * Chooses the transporter of the seed in the pick-list of the form of a leg.
+ *
+ * THE BUILD DATABASE HOLDS SEVERAL TRANSPORTERS WITH THE SAME NAME
+ *   The seed of web/e2e/seed.sql takes the transporter of the tests by its
+ *   name and takes the FIRST of them (the lowest id) - the old seed made one
+ *   per run and the build database still holds them.  Only that one owns the
+ *   low-cover truck of the seed ('E2E-UI3-01'), and the pick-list of the trucks
+ *   is the truth: the test walks the options with that name and keeps the one
+ *   whose pick-list carries the truck.  A leg with a truck of ANOTHER
+ *   transporter is refused by the database with 'the vehicle does not belong to
+ *   the transporter of the leg'.
+ *
+ * @param form the form of the new leg
+ */
+async function chooseTheTransporterOfTheSeed(form: Locator): Promise<void> {
+  const transporters = form.locator('select[name="transporter_id"]');
+  const options = transporters.locator('option');
+  const count = await options.count();
+
+  for (let index = 0; index < count; index += 1) {
+    const label = ((await options.nth(index).textContent()) ?? '').trim();
+
+    if (label !== SEED_TRANSPORTER) continue;
+
+    await transporters.selectOption({ index });
+
+    const truck = form
+      .locator('select[name="vehicle_id"] option')
+      .filter({ hasText: LOW_COVER_TRUCK });
+
+    // THE PICK-LIST OF THE TRUCKS ARRIVES AFTER THE TRANSPORTER WAS CHOSEN -
+    // and the transporter that is not the one of the seed has a pick-list of
+    // its own that does NOT carry the low-cover truck.
+    const found = await expect
+      .poll(async () => await truck.count(), { timeout: 10_000 })
+      .toBeGreaterThan(0)
+      .then(() => true)
+      .catch(() => false);
+
+    if (found) return;
+  }
+
+  throw new Error(`no transporter of the seed carries the truck ${LOW_COVER_TRUCK}`);
+}
+
+/**
  * Adds a leg to the load of the page - the leg names the transporter of the
  * seed, it carries the DEDICATED LOW-COVER truck and its delivery is in the
  * future.
@@ -316,20 +412,24 @@ async function createTheDraftLoadOfTheRun(page: Page, notes: string): Promise<vo
  *   assigns a truck - the grant carries the SNAPSHOT of the truck of the leg
  *   and the leg keeps the truck that it was made with.
  *
+ * THE FORM OF THE LEG
+ *   The source (web/src/views/load-detail.ts) paints the form of the new leg
+ *   in the card of the legs: its fields are 'transporter_id', 'vehicle_id',
+ *   'delivery_date' (a native date control), 'loading_address' and
+ *   'offloading_address'.
+ *
  * @param page the page of the browser
  */
 async function addTheLegOfTheRun(page: Page): Promise<void> {
-  await loadCard(page).getByRole('button', { name: /^add leg$/i }).click();
+  // THE BUTTON THAT ADDS A LEG - it is in the card of the LEGS and not in the
+  // card of the load.
+  await legsCard(page).getByRole('button', { name: /^add leg$/i }).click();
 
-  const form = page.locator('form[data-form="leg-add"]');
+  const form = legsCard(page).locator('form[data-form="leg-add"]');
 
   await expect(form).toBeVisible();
 
-  await form.locator('select[name="transporter_id"]').selectOption({ label: SEED_TRANSPORTER });
-
-  // THE PICK-LISTS OF THE TRANSPORTER - the trucks of the transporter arrive
-  // after the transporter was chosen.
-  await expect(form.locator('select[name="vehicle_id"] option')).not.toHaveCount(1);
+  await chooseTheTransporterOfTheSeed(form);
 
   await form
     .locator('select[name="vehicle_id"]')
@@ -365,6 +465,13 @@ function loadIdOfThePage(page: Page): string {
  * Delivers the load of the page - the button of the card of the load and NOT
  * a button of the list of the loads.
  *
+ * THE REFUSAL OF THE GIT IS ON THE ROW OF THE LOAD
+ *   The source (web/src/main.ts) writes the refusal of a closing into the
+ *   errors of the row that was refused and NOT into the last message of the
+ *   screen: the refusal of the delivery therefore STAYS on the screen of the
+ *   load while the load is on it - and the button of the grant of MANAGEMENT
+ *   is painted while that refusal is there.
+ *
  * @param page the page of the browser
  */
 async function deliverTheLoad(page: Page): Promise<void> {
@@ -374,6 +481,18 @@ async function deliverTheLoad(page: Page): Promise<void> {
 
 /**
  * Grants the GIT of ONE leg of the load of the page.
+ *
+ * THE GRANT IS OVER THE LOAD AND NOT OVER THE LEG
+ *   The source (web/src/views/load-detail.ts) paints the button "Grant GIT
+ *   override" and the form form[data-form="git-override"] in the card of the
+ *   LOAD: the grant is a right of MANAGEMENT over the whole load and every
+ *   leg of the load is judged on its own.
+ *
+ * THE FORM OF THE GRANT
+ *   Its fields are 'leg_id' (the pick-list names the legs "Leg 1", "Leg 2"),
+ *   'granted_vehicle_id' (the pick-list of the trucks of the transporter of
+ *   the leg, named by the registration), 'granted_value_zar',
+ *   'granted_delivery_date' (a native date control) and 'reason'.
  *
  * @param page the page of the browser
  * @param seq  the sequence of the leg
@@ -400,7 +519,7 @@ async function grantLeg(page: Page, seq: number): Promise<void> {
     .selectOption({ label: LOW_COVER_TRUCK });
 
   await form.locator('[name="reason"]').fill('E2E ui3 the customer confirmed the value');
-  await form.locator('input[name="granted_value_zar"]').fill('50000.00');
+  await form.locator('input[name="granted_value_zar"]').fill(VALUE_OF_THE_OVER_COVER);
   await form
     .locator('input[name="granted_delivery_date"]')
     .fill(await deliveryDateOf(page, seq));
@@ -420,9 +539,7 @@ async function grantLeg(page: Page, seq: number): Promise<void> {
  * @returns the day of the leg
  */
 async function deliveryDateOf(page: Page, seq: number): Promise<string> {
-  const row = page
-    .locator('section.card')
-    .filter({ has: page.getByRole('heading', { name: 'The legs', level: 2 }) })
+  const row = legsCard(page)
     .locator('tbody tr')
     .filter({
       has: page.locator('td[data-label="Leg"]', { hasText: new RegExp(`^${seq}$`) }),
@@ -448,6 +565,14 @@ test.describe('the grants of the GIT - UI-3', () => {
     await createTheDraftLoadOfTheRun(page, notes);
 
     await addTheLegOfTheRun(page);
+    await addTheLegOfTheRun(page);
+
+    // THE REFUSAL OF THE GIT - the value of the load is over the cover of the
+    // truck of the legs and the refusal of the database is shown UNCHANGED.
+    // It is on the row of the load and it stays there.
+    await deliverTheLoad(page);
+
+    await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
     // THE GRANT OF THE RUN - the reason of it is on the screen of the leg and
     // it is the reason of THIS run.
@@ -466,9 +591,15 @@ test.describe('the grants of the GIT - UI-3', () => {
     await createTheDraftLoadOfTheRun(page, notes);
 
     await addTheLegOfTheRun(page);
+    await addTheLegOfTheRun(page);
 
-    // A ROLE THAT ONLY READS NEVER GRANTS - the button of the grant is not on
-    // the screen of the load that the test made.
+    // THE REFUSAL OF THE GIT IS THERE - and the role that only reads may not
+    // grant: the button of the grant is not on the screen of the load that
+    // the test made.
+    await deliverTheLoad(page);
+
+    await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
+
     await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
   });
 
@@ -486,14 +617,8 @@ test.describe('the grants of the GIT - UI-3', () => {
     await addTheLegOfTheRun(page);
     await addTheLegOfTheRun(page);
 
-    // THE ACTIVATION OF THE DRAFT - the load of the run becomes an active ML
-    // and the address of the page stays the address of the load.
-    await loadCard(page).getByRole('button', { name: /^activate$/i }).click();
-
-    await expect(page.getByRole('alert')).toHaveCount(0);
-
-    // THE DELIVERY IS REFUSED - the value of the load is over the cover of the
-    // truck and the refusal of the database is shown UNCHANGED
+    // THE FIRST REFUSAL - the value of the load is over the cover of the
+    // truck of the legs and the refusal of the database is shown UNCHANGED
     await deliverTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);

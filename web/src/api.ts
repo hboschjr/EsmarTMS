@@ -38,7 +38,8 @@ import { CONTACT_COLUMNS, CUSTOMER_COLUMNS, POD_ITEM_COLUMNS } from './customers
 import { DRIVER_COLUMNS, TRANSPORTER_COLUMNS, TRUCK_COLUMNS } from './transporters';
 import { isPlainUnsignedDecimal, isPositiveUnsignedDecimal, parseLoadValue } from './decimal';
 import type { Profile } from './roles';
-import { COMPLIANCE_BUCKET, COMPLIANCE_COLUMNS } from './compliance';
+import { COMPLIANCE_BUCKET, COMPLIANCE_COLUMNS, UPLOAD_PATH_REFUSAL } from './compliance';
+import { APPROVAL_COLUMNS, type ApprovalRow } from './approvals';
 
 /** The columns of a row - the shape of the answer of the database. */
 export type Row = Record<string, unknown>;
@@ -2404,19 +2405,31 @@ export async function listComplianceObjects(
  * The upload of the file of a document - to the path of the row, and it never
  * overwrites an object.
  *
+ * THE PATH OF THE ANSWER IS THE PATH OF THE ROW
+ *   The answer of Storage carries the path of the object that was stored: an
+ *   answer without a refusal AND with the path of the row is a success, and
+ *   every other answer is a refusal - the reader is told and the row says
+ *   'Upload needed' rather than 'File available'.
+ *
  * @param path    the path of the object of the row
  * @param file    the file of the form
  * @param options the options of the upload
- * @returns the refusal of Storage, or null when the object is there
+ * @returns the refusal of Storage, or null when the object is at the path
  */
 export async function uploadComplianceObject(
   path: string,
   file: File,
   options: { contentType: string; upsert: false },
 ): Promise<string | null> {
-  const { error } = await supabase.storage.from(COMPLIANCE_BUCKET).upload(path, file, options);
+  const { data, error } = await supabase.storage.from(COMPLIANCE_BUCKET).upload(path, file, options);
 
-  if (error === null) return null;
+  if (error === null) {
+    const stored = (data as { path?: unknown } | null | undefined)?.path;
+
+    if (typeof stored === 'string' && stored !== '' && stored === path) return null;
+
+    return UPLOAD_PATH_REFUSAL;
+  }
 
   return messageFor(error as ServerError, 1);
 }
@@ -2455,4 +2468,131 @@ export async function signComplianceObject(path: string, seconds: number): Promi
   }
 
   return signed;
+}
+
+// ---------------------------------------------------------------------------
+// THE APPROVAL REQUESTS OF UI-7
+//
+// THE READ
+//   The read is SCOPED: it asks for the requests of ONE transporter - the
+//   transporter of the screen - and it asks for the TEN columns of the
+//   contract and for nothing else.  The order is the id ASCENDING, so that
+//   the rows of the screen are the rows of the database and never a guess.
+//
+// THE WRITES
+//   Every write asks for the row that it wants and for nothing else: the
+//   preparation inserts ONE row, the decision asks for a PENDING and
+//   UNCONSUMED row of that id, the approval of a transporter asks for a row
+//   that is NOT approved and the confirmation of a schedule asks for a row
+//   whose confirmer is still NULL.
+//
+//   The bodies carry the fields of the CLIENT only.  The id, the requester,
+//   the decider, the moments and the consumption belong to the database and
+//   never leave the interface.
+//
+// THE MONEY
+//   No amount is read and no amount is written.  The payment schedule is
+//   opaque text.
+// ---------------------------------------------------------------------------
+
+/**
+ * Reads the requests of ONE transporter.
+ *
+ * @param targetId the id of the transporter of the screen
+ * @returns the rows of the requests, the id ASCENDING
+ */
+export async function fetchApprovalRequests(targetId: string): Promise<ApprovalRow[]> {
+  const { data, error } = await supabase
+    .from('approval_requests')
+    .select(APPROVAL_COLUMNS.join(', '))
+    .eq('target_id', targetId)
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+
+  return (data as unknown as ApprovalRow[] | null) ?? [];
+}
+
+/**
+ * The PREPARATION of a request - the body carries the operation, the target
+ * and the note and nothing else.
+ *
+ * @param payload the body of the preparation
+ * @returns the answer of the write
+ */
+export async function createApprovalRequest(payload: Row): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('approval_requests')
+      .insert(payload)
+      .select(APPROVAL_COLUMNS.join(', '))
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The DECISION of a request - the body carries the status and nothing else
+ * and the write asks for a PENDING and UNCONSUMED row.
+ *
+ * @param requestId the id of the request
+ * @param payload   the body of the decision
+ * @returns the answer of the write
+ */
+export async function decideApprovalRequest(
+  requestId: string,
+  payload: Row,
+): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('approval_requests')
+      .update(payload)
+      .eq('id', requestId)
+      .eq('status', 'pending')
+      .is('consumed_at', null)
+      .select(APPROVAL_COLUMNS.join(', '))
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The FINAL STEP of the approval of a transporter - the body carries the
+ * status and nothing else and the write asks for a row that is not approved.
+ *
+ * @param transporterId the id of the transporter
+ * @returns the answer of the write
+ */
+export async function approveTransporter(transporterId: string): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('transporters')
+      .update({ status: 'approved' })
+      .eq('id', transporterId)
+      .neq('status', 'approved')
+      .select(TRANSPORTER_COLUMNS)
+      .maybeSingle(),
+  );
+}
+
+/**
+ * The FINAL STEP of the confirmation of a payment schedule - the body carries
+ * the confirmer of the caller and nothing else and the write asks for a row
+ * whose confirmer is still null.
+ *
+ * @param transporterId the id of the transporter
+ * @param callerId      the id of the caller
+ * @returns the answer of the write
+ */
+export async function confirmPaymentSchedule(
+  transporterId: string,
+  callerId: string,
+): Promise<WriteResult> {
+  return write(() =>
+    supabase
+      .from('transporters')
+      .update({ payment_schedule_confirmed_by: callerId })
+      .eq('id', transporterId)
+      .is('payment_schedule_confirmed_by', null)
+      .select(TRANSPORTER_COLUMNS)
+      .maybeSingle(),
+  );
 }

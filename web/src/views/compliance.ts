@@ -17,6 +17,13 @@
 //   embed, no inline viewer and no window.open - and the address of the file
 //   is never written anywhere but in the href of that anchor.
 //
+//   The anchor carries the marker COMPLIANCE_LINK_MARK: the link of an open
+//   leaves the screen with its state - a change of the reader, a change of the
+//   page and the 60 seconds of its life take it away - and the marker is the
+//   way to find the anchor that is on the page when the state is thrown away.
+//   The paint that follows may be late, and the address of a file is a BEARER
+//   address: the reader that comes may not read the documents at all.
+//
 // THE FORMS
 //   The four forms carry the names of the columns of the database and ONE
 //   pick-list of the association whose options are the literal 'Transporter',
@@ -33,6 +40,18 @@ import { cancelButton, field, saveButton, selectField, textField, valueOf, type 
 
 /** The scope of the form of the add of a document. */
 export const COMPLIANCE_CREATE_SCOPE = 'compliance-create';
+
+/**
+ * The marker of the anchor of the signed link of an open.
+ *
+ * THE LINK LEAVES THE SCREEN WITH ITS STATE
+ *   The state of the link of an open is thrown away by a change of the
+ *   reader, by a change of the page and by the 60 seconds of its life - and
+ *   the RENDERED anchor has to go with it.  The marker is the way to find
+ *   that anchor on the page: the paint that follows a change may be late, and
+ *   the address of a file is a bearer address.
+ */
+export const COMPLIANCE_LINK_MARK = 'data-compliance-link';
 
 /** The prefix of the scope of the form of the edit of the metadata. */
 export const COMPLIANCE_EDIT_PREFIX = 'compliance-edit:';
@@ -520,6 +539,9 @@ function documentRow(
             href: context.link.url,
             target: '_blank',
             rel: 'noopener noreferrer',
+            // THE MARKER OF THE LINK OF AN OPEN - the anchor is found by it
+            // when the link leaves the screen with its state.
+            [COMPLIANCE_LINK_MARK]: 'true',
           },
           'Open the file',
         ),

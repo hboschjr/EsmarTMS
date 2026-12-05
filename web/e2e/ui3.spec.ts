@@ -51,23 +51,33 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //   each other - and every test uses ITS OWN load, its OWN legs and ITS OWN
 //   grants.  The order of the tests is NOT part of the contract any more.
 //
-// THE REFUSAL THAT THE GRANTS ANSWER COMES FROM THE DELIVERY
+// THE REFUSAL THAT THE GRANTS ANSWER COMES FROM THE RISE OF THE VALUE
 //   The button that grants is painted ONLY while a refusal of the GIT is on
 //   the screen (web/src/views/load-detail.ts: the load, one of its legs or
 //   the last message of the screen).  The refusal of a CLOSING is written
 //   into the errors of the row that was refused (web/src/main.ts) and NOT
 //   into the last message of the screen: it stays on the screen of the load
 //   while the load is on it, and the button of the grant is there for the
-//   second leg as well.
+//   second leg as well.  The refusal of the RISE of the value is the last
+//   message of the screen (web/src/main.ts: the scope 'load-edit') and it is
+//   painted in the form of the edit of the load: the button of the grant is
+//   there for every leg of the load while that refusal is on the screen.
 //
-// THE ACTIVATION OF THE OVER-COVER MAY NOT SUCCEED
-//   The activation of a load judges every leg against the cover of the truck
-//   of the leg (private.git_check_leg of the migrations) and the cover of the
-//   low-cover truck of the seed (1000.00) is BELOW the value of the load
-//   (50000.00): the activation of the over-cover ML is refused by the GIT
-//   itself.  The load of the run is therefore delivered while it is a DRAFT -
-//   the button of the delivery is on the screen of every load that is open -
-//   and the refusal of that delivery is the refusal of the GIT.
+// THE LOAD OF THE RUN IS CREATED AT THE COVER AND ITS VALUE IS RAISED AFTER
+// THE GRANTS
+//   The check of a leg (private.git_check_leg of the migrations) refuses a leg
+//   whose truck has a cover BELOW the value of the load AT THE MOMENT THE LEG
+//   IS WRITTEN, and an override is per leg: it can never exist before the leg.
+//   The live run at b2ae248 wrote the leg of the over-cover and the GIT
+//   refused the save ('GIT: load value exceeds cover').  The load of the run
+//   is therefore created AT the cover of the low-cover truck of the seed
+//   (1000.00), its legs carry that truck, and the value of the load is raised
+//   - the form of the edit of a DRAFT carries the value - AFTER the grants of
+//   MANAGEMENT.  The rise over the cover is refused by the GIT itself:
+//   private.loads_guard judges every leg of the load, one by one, when the
+//   value of the load changes.  ONE grant is not enough - the rise is refused
+//   until EVERY leg of the load is granted - and then the over-cover goes
+//   through and the load is activated and delivered on the grants.
 //
 // THE ROOTS OF THE DEFECTS THAT THE LIVE RUN FOUND
 //   1. The button "Add leg" lives in the card of the LEGS and not in the
@@ -79,7 +89,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //      pick-list of trucks carries it.
 //   3. The button of the grant of MANAGEMENT is painted only while a refusal
 //      of the GIT is on the screen: the flow of the tests makes the refusal
-//      of the delivery first.
+//      of the RISE of the value first.
+//   4. The check of a leg refuses the leg of an over-cover load at the moment
+//      the leg is written: the load of the run is created AT the cover and
+//      the value is raised after the grants (see above).
 //
 // THE LIVE SUITE IS A SUBSET OF THE WIDER MATRIX
 //   The exact over-cover DELIVERY refusal is covered by the mocked flow of
@@ -131,6 +144,20 @@ const SEED_CUSTOMER = 'E2E Test Customer';
 
 /** The value of the load of the over-cover - it is OVER the cover of the truck. */
 const VALUE_OF_THE_OVER_COVER = '50000.00';
+
+/**
+ * The value of the load of the run WHEN IT IS CREATED - it is AT the cover of
+ * the low-cover truck of the seed.
+ *
+ * WHY AT THE COVER
+ *   The check of a leg (private.git_check_leg of the migrations) refuses a leg
+ *   whose truck has a cover below the value of the load at the moment the leg
+ *   is written and an override is per leg: it can never exist before the leg.
+ *   The load of the run is therefore created AT the cover, its legs carry the
+ *   low-cover truck and the value is raised (the form of the edit of a DRAFT
+ *   carries the value) after the grants of MANAGEMENT.
+ */
+const VALUE_AT_THE_COVER = '1000.00';
 
 /**
  * The notes of the load of THIS run.
@@ -325,6 +352,14 @@ async function openLoad(page: Page, notes: string, status: string): Promise<void
  *   The seed does not make the over-cover load any more: the test makes its
  *   own load, with its own notes, and it opens its own detail.
  *
+ * THE VALUE OF THE NEW LOAD IS AT THE COVER
+ *   The check of a leg refuses a leg whose truck has a cover below the value
+ *   of the load at the moment the leg is written (private.git_check_leg of the
+ *   migrations) and an override is per leg: it can never exist before the leg.
+ *   The load of the run is therefore created AT the cover of the low-cover
+ *   truck of the seed and the value is raised by the helper that follows -
+ *   after the grants of MANAGEMENT.
+ *
  * @param page  the page of the browser
  * @param notes the notes of the load of the run
  */
@@ -341,7 +376,7 @@ async function createTheDraftLoadOfTheRun(page: Page, notes: string): Promise<vo
   await form.locator('select[name="kind"]').selectOption('ML');
   await form.locator('select[name="customer_id"]').selectOption({ label: SEED_CUSTOMER });
   await form.locator('input[name="notes"]').fill(notes);
-  await form.locator('input[name="load_value_zar"]').fill(VALUE_OF_THE_OVER_COVER);
+  await form.locator('input[name="load_value_zar"]').fill(VALUE_AT_THE_COVER);
   await form.locator('input[name="depot"]').fill(`E2E ui3 depot of the run ${notes}`);
   await form.locator('input[name="controller"]').fill(`E2E ui3 controller of the run ${notes}`);
 
@@ -352,6 +387,39 @@ async function createTheDraftLoadOfTheRun(page: Page, notes: string): Promise<vo
   // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE.
   await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}/);
   await expect(notesOfTheLoad(page)).toHaveText(notes);
+}
+
+/**
+ * Raises the value of the load of the run over the cover of its truck.
+ *
+ * THE FORM OF THE EDIT CARRIES THE VALUE
+ *   The form of the edit of a DRAFT load carries the value of the load
+ *   (web/src/views/load-detail.ts) and the value that was typed goes out with
+ *   the save (web/src/main.ts).  The rise over the cover is REFUSED by the GIT
+ *   until EVERY leg of the load is granted (private.loads_guard judges every
+ *   leg of the load, one by one, when the value of the load changes) and the
+ *   refusal is the exact 'GIT: load value exceeds cover'.
+ *
+ * THE FORM MAY ALREADY BE OPEN
+ *   A refusal keeps the form of the edit open with the values that were typed:
+ *   the helper opens the form only when it is closed.
+ *
+ * @param page the page of the browser
+ */
+async function raiseTheValueOfTheLoad(page: Page): Promise<void> {
+  const form = page.locator('form[data-form="load-edit"]');
+
+  if ((await form.count()) === 0) {
+    await loadCard(page).getByRole('button', { name: /^edit$/i }).click();
+
+    await expect(form).toBeVisible();
+  }
+
+  // THE VALUE THAT IS OVER THE COVER - the reader types it, so it goes out
+  // with the save.
+  await form.locator('input[name="load_value_zar"]').fill(VALUE_OF_THE_OVER_COVER);
+
+  await form.getByRole('button', { name: /^save$/i }).click();
 }
 
 /**
@@ -472,6 +540,11 @@ function loadIdOfThePage(page: Page): string {
  *   load while the load is on it - and the button of the grant of MANAGEMENT
  *   is painted while that refusal is there.
  *
+ * THE DELIVERY OF THE OVER-COVER GOES THROUGH ON THE GRANTS
+ *   The load of the run is delivered AFTER the grants of every leg of it: the
+ *   snapshot of every leg is judged on the grant of its own leg and the cover
+ *   of the truck of the leg is BELOW the value of the load.
+ *
  * @param page the page of the browser
  */
 async function deliverTheLoad(page: Page): Promise<void> {
@@ -567,10 +640,10 @@ test.describe('the grants of the GIT - UI-3', () => {
     await addTheLegOfTheRun(page);
     await addTheLegOfTheRun(page);
 
-    // THE REFUSAL OF THE GIT - the value of the load is over the cover of the
-    // truck of the legs and the refusal of the database is shown UNCHANGED.
-    // It is on the row of the load and it stays there.
-    await deliverTheLoad(page);
+    // THE REFUSAL OF THE GIT - the value of the load is raised over the cover of
+    // the truck of the legs and the refusal of the database is shown UNCHANGED.
+    // It is in the form of the edit of the load and it stays there.
+    await raiseTheValueOfTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
@@ -596,14 +669,14 @@ test.describe('the grants of the GIT - UI-3', () => {
     // THE REFUSAL OF THE GIT IS THERE - and the role that only reads may not
     // grant: the button of the grant is not on the screen of the load that
     // the test made.
-    await deliverTheLoad(page);
+    await raiseTheValueOfTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
     await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
   });
 
-  test('management grants a leg and the delivery of the load is still refused', async ({
+  test('management grants a leg and the over-cover is still refused until every leg is granted', async ({
     page,
   }) => {
     skipWithoutPreview();
@@ -617,9 +690,9 @@ test.describe('the grants of the GIT - UI-3', () => {
     await addTheLegOfTheRun(page);
     await addTheLegOfTheRun(page);
 
-    // THE FIRST REFUSAL - the value of the load is over the cover of the
+    // THE FIRST REFUSAL - the value of the load is raised over the cover of the
     // truck of the legs and the refusal of the database is shown UNCHANGED
-    await deliverTheLoad(page);
+    await raiseTheValueOfTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
@@ -627,13 +700,21 @@ test.describe('the grants of the GIT - UI-3', () => {
     // judged on its own
     await grantLeg(page, 1);
 
-    await deliverTheLoad(page);
+    // THE RISE IS STILL REFUSED - the second leg of the load has no grant yet
+    await raiseTheValueOfTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveText(GIT_COVER);
 
-    // THE GRANT OF THE SECOND LEG - AND NOW THE DELIVERY GOES THROUGH
+    // THE GRANT OF THE SECOND LEG - AND NOW THE OVER-COVER GOES THROUGH
     await grantLeg(page, 2);
 
+    await raiseTheValueOfTheLoad(page);
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.locator('form[data-form="load-edit"]')).toHaveCount(0);
+
+    // THE DELIVERY OF THE OVER-COVER LOAD - it goes through on the grants of
+    // every leg of the load
     await deliverTheLoad(page);
 
     await expect(page.getByRole('alert')).toHaveCount(0);

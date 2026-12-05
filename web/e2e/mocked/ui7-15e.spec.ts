@@ -739,7 +739,17 @@ test.describe('the flag of the page of no access that lives on (D-STALEFLAG)', (
 
     // THE NEXT READER IS AN ACTIVE READER AND THE ROW OF THE TRANSPORTER IS
     // THERE AGAIN.
+    //
+    // THE ROW COMES BACK - the row was taken away for the READER THAT LOST
+    // HIS INTERFACE only: the RLS of that reader may not read the row and the
+    // answer of the server is an empty list.  The NEXT reader is active and
+    // may read the row, so the row goes back into the fake of the database.
+    // (The row was taken away here and never put back in an earlier draft of
+    // this test: the click of the row below then timed out on a row that was
+    // never on the screen and the defect was never named.)
     state.activeOfTheSecondUser = true;
+
+    state.transporters = [...state.transporters, TRANSPORTER_UI7_ONE];
 
     await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
     await waitForTheSessionOf(page, USER_ID_TWO);
@@ -757,11 +767,27 @@ test.describe('the flag of the page of no access that lives on (D-STALEFLAG)', (
 
     await expect(page).toHaveURL(/\/transporters$/);
 
-    await page
-      .getByRole('row')
-      .filter({ hasText: 'E2E-UI7-0001' })
-      .getByRole('button', { name: /^open$/i })
-      .click();
+    // THE NEXT READER IS NOT BOUNCED - the flag of the reader that is gone is
+    // off and the next reader stays on the list of the transporters.
+    //
+    // RED on the base: the flag lives on and the next reader is thrown back
+    // to /no-access.  THE ASSERTION BELOW NAMES THE DEFECT - without it the
+    // test would only time out on the click of a row that is never on the
+    // screen, and a timeout says nothing about the defect.
+    expect(
+      thePathOfThePage(page),
+      'the next reader was bounced to the page of no access',
+    ).toBe('/transporters');
+
+    // AND THE ROW OF THE TRANSPORTER IS ON THE SCREEN OF THE NEXT READER.
+    const row = page.getByRole('row').filter({ hasText: 'E2E-UI7-0001' });
+
+    await expect(
+      row,
+      'the row of the transporter is not on the screen of the next reader',
+    ).toBeVisible();
+
+    await row.getByRole('button', { name: /^open$/i }).click();
 
     await nothingCame(page, state);
 

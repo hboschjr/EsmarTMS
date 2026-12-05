@@ -60,8 +60,23 @@ import {
 //   A test that clicks Save when the paint of the next reader has already
 //   landed proves nothing: the app has thrown the form away and there is no
 //   button to click.  Every test of this file HOLDS the read that the paint
-//   of the next screen needs, waits for that request to be ON ITS WAY, and
-//   asserts that the stale form is STILL ON THE SCREEN before it clicks Save.
+//   of the next screen needs and waits for that request to be ON ITS WAY.
+//
+//   WHAT THE SCREEN SHOWS IN THAT MOMENT - SF-E (DENNIS 15h)
+//     A change of the READER leaves the screen of the reader that is gone:
+//     the neutral page is on the screen and the form of the reader that is
+//     gone is NOT on the screen any more.  The tests of a change of the
+//     reader (Y1, Y4, Y5, Y6) assert that the stale form is GONE and that
+//     the neutral page is on the screen, and they keep the proof that
+//     NOTHING was written - there is no form to write with and the "database"
+//     of the fake is untouched.
+//
+//     A change of the SAME reader is NOT a change of the reader: the screen
+//     stays and the form stays (Y2, Y3, Z1..Z5), and a walk to another route
+//     keeps the form of the page (Y7).  The proof that a form that IS on the
+//     screen sends nothing lives in Y8 and Y9: they put the node of the form
+//     of the reader that is gone back on the screen and its Save sends
+//     NOTHING.
 //
 // THE SCOPE IS REUSABLE - THE TOKEN IS NOT
 //   'compliance-create' is the scope of EVERY add form and
@@ -315,7 +330,7 @@ async function nothingCame(page: Page, state: MockState): Promise<void> {
 // ---------------------------------------------------------------------------
 
 test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
-  test('Y1: the stale ADD form sends NOTHING after another user signed in', async ({
+  test('Y1: the screen of the reader that is gone is BLANK and the stale ADD form sends NOTHING after another user signed in', async ({
     context,
     page,
   }) => {
@@ -360,13 +375,20 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
         USER_EMAIL_TWO,
       );
 
-      // THE FORM OF THE READER THAT IS GONE IS STILL THE FORM OF THE SCREEN.
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
       const stale = theStaleForm(page, ADD);
 
-      await expect(stale).toBeVisible();
+      await expect(stale).toHaveCount(0);
 
-      await stale.getByRole('button', { name: /^save$/i }).click();
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       await nothingCame(page, state);
 
       expect(theInsertsOfTheDocuments(state)).toEqual([]);
@@ -519,7 +541,7 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
   // Y4 - THE STALE EDIT FORM
   // -------------------------------------------------------------------------
 
-  test('Y4: the stale EDIT form sends NOTHING after another user signed in', async ({
+  test('Y4: the screen of the reader that is gone is BLANK and the stale EDIT form sends NOTHING after another user signed in', async ({
     context,
     page,
   }) => {
@@ -561,16 +583,20 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
         USER_EMAIL_TWO,
       );
 
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
       const stale = theStaleForm(page, `form[data-form="compliance-edit:${DOCUMENT_UI6_ONE.id}"]`);
 
-      await expect(stale).toBeVisible();
+      await expect(stale).toHaveCount(0);
 
-      // THE TYPING COMES AFTER THE SWITCH - the listener of the stale form
-      // puts its own touched set back and the body of the write is not empty.
-      await stale.locator('[name="document_type"]').fill('E2E UI6 Y4 Of The Next User');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await stale.getByRole('button', { name: /^save$/i }).click();
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       await nothingCame(page, state);
 
       expect(theUpdatesOfTheDocuments(state)).toEqual([]);
@@ -590,7 +616,7 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
   // Y5 - THE STALE REPLACE FORM
   // -------------------------------------------------------------------------
 
-  test('Y5: the stale REPLACE form sends NOTHING after another user signed in', async ({
+  test('Y5: the screen of the reader that is gone is BLANK and the stale REPLACE form sends NOTHING after another user signed in', async ({
     context,
     page,
   }) => {
@@ -635,15 +661,23 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
         USER_EMAIL_TWO,
       );
 
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
       const stale = theStaleForm(
         page,
         `form[data-form="compliance-replace:${DOCUMENT_UI6_ONE.id}"]`,
       );
 
-      await expect(stale).toBeVisible();
+      await expect(stale).toHaveCount(0);
 
-      await stale.getByRole('button', { name: /^save$/i }).click();
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       await nothingCame(page, state);
 
       expect(theInsertsOfTheDocuments(state)).toEqual([]);
@@ -660,7 +694,7 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
   // Y6 - THE STALE RETRY FORM
   // -------------------------------------------------------------------------
 
-  test('Y6: the stale RETRY form lists NOTHING and uploads NOTHING after another user signed in', async ({
+  test('Y6: the screen of the reader that is gone is BLANK and the stale RETRY form lists NOTHING and uploads NOTHING after another user signed in', async ({
     context,
     page,
   }) => {
@@ -705,12 +739,20 @@ test.describe('the forms of UI-6 that stay on the screen (E12/E15)', () => {
         USER_EMAIL_TWO,
       );
 
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
       const stale = theStaleForm(page, `form[data-form="compliance-retry:${DOCUMENT_UI6_TWO.id}"]`);
 
-      await expect(stale).toBeVisible();
+      await expect(stale).toHaveCount(0);
 
-      await stale.getByRole('button', { name: /^retry upload$/i }).click();
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       await nothingCame(page, state);
 
       // THE STALE FORM IS REFUSED BEFORE ANY REQUEST AT ALL - the folder is

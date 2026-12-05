@@ -352,7 +352,13 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
       ? null
       : context.documents.find((document) => document.id === open.documentId) ?? null;
   const touched = context.touched;
-  const form = el('form', { class: 'form', 'data-form': scope });
+  // THE BROWSER MAY NOT REFUSE THE FORM - the control of the day of the
+  // expiry is a native date control and the browser blocks the sending of a
+  // form that carries a day that is not a day: the submit never leaves the
+  // browser and the reader sees the bubble of the browser instead of the words
+  // of the interface.  The interface refuses the day ITSELF - it reads the
+  // flag of the browser - and it refuses it with the words of the interface.
+  const form = el('form', { class: 'form', 'data-form': scope, novalidate: true });
   const grid = el('div', { class: 'form-grid' });
 
   if (open.kind === 'retry') {

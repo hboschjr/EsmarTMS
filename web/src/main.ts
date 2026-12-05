@@ -4916,7 +4916,15 @@ async function saveComplianceRow(
 
   try {
     // E8 - the whole form is refused in front of the reader: NOTHING is written.
-    const refusal = validateComplianceDocument({ values, file, badInput: false });
+    //
+    // THE NATIVE DAY CONTROL - the flag of the browser is asked for: the
+    // control of the day of the expiry is a native date control and the
+    // BROWSER itself knows that its value is a day that is not a day.
+    const refusal = validateComplianceDocument({
+      values,
+      file,
+      badInput: aControlIsInBadInput(button, ['expiry_date']),
+    });
 
     if (refusal !== null) {
       complianceFormMessage = { scope, text: refusal };

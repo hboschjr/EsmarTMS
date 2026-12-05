@@ -83,19 +83,32 @@ export const TRANSPORTER_FIELDS: ReadonlyArray<{
 ];
 
 /** The fields of the form of a truck - the cover is NOT one of them. */
-export const TRUCK_FIELDS: ReadonlyArray<{ name: keyof TruckValues; label: string }> = [
+export const TRUCK_FIELDS: ReadonlyArray<{
+  name: keyof TruckValues;
+  label: string;
+  type?: string;
+}> = [
   { name: 'registration', label: 'Registration' },
   { name: 'git_policy_number', label: 'GIT policy number' },
   { name: 'git_insurer', label: 'GIT insurer' },
-  { name: 'git_expiry', label: 'GIT expiry' },
-  { name: 'git_contingent_expiry', label: 'GIT contingent expiry' },
+  // THE DAYS OF THE GIT ARE DAYS OF THE CALENDAR - the control is a native
+  // date control, so the browser itself refuses a day that is not a day and
+  // the reader may never type half of a day.
+  { name: 'git_expiry', label: 'GIT expiry', type: 'date' },
+  { name: 'git_contingent_expiry', label: 'GIT contingent expiry', type: 'date' },
 ];
 
 /** The fields of the form of a driver. */
-export const DRIVER_FIELDS: ReadonlyArray<{ name: keyof DriverValues; label: string }> = [
+export const DRIVER_FIELDS: ReadonlyArray<{
+  name: keyof DriverValues;
+  label: string;
+  type?: string;
+}> = [
   { name: 'full_name', label: 'Full name' },
   { name: 'licence_number', label: 'Licence number' },
-  { name: 'licence_expiry', label: 'Licence expiry' },
+  // THE DAY OF THE LICENCE IS A DAY OF THE CALENDAR - the native date
+  // control.
+  { name: 'licence_expiry', label: 'Licence expiry', type: 'date' },
   { name: 'phone', label: 'Phone' },
 ];
 
@@ -188,7 +201,7 @@ export interface Ui5FormContext {
  */
 function buildForm(
   scope: string,
-  fields: ReadonlyArray<{ name: string; label: string }>,
+  fields: ReadonlyArray<{ name: string; label: string; type?: string }>,
   values: Record<string, string>,
   touched: Set<string>,
   context: Ui5FormContext,
@@ -198,7 +211,9 @@ function buildForm(
   const grid = el('div', { class: 'form-grid' });
 
   for (const field of fields) {
-    grid.appendChild(textField(scope, field.label, field.name, values[field.name] ?? ''));
+    grid.appendChild(
+      textField(scope, field.label, field.name, values[field.name] ?? '', undefined, field.type),
+    );
   }
 
   if (context.message !== null && context.message.scope === scope) {
@@ -524,6 +539,11 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
       el('td', { 'data-label': 'Cover' }, formatZar(truck.git_cover_limit_zar ?? null)),
       el('td', { 'data-label': 'GIT expiry' }, optionalText(truck.git_expiry ?? null)),
       el('td', { 'data-label': 'GIT contingent expiry' }, optionalText(truck.git_contingent_expiry ?? null)),
+      // THE METADATA OF THE ROW - it is READ ONLY: the id, the maker and the
+      // moment of the row are read and never written by the reader.
+      el('td', { 'data-label': 'Id' }, optionalText(truck.id)),
+      el('td', { 'data-label': 'Created by' }, optionalText(truck.created_by ?? null)),
+      el('td', { 'data-label': 'Created at' }, optionalText(truck.created_at ?? null)),
     );
 
     if (mayWrite) {
@@ -553,6 +573,9 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
         el('th', { scope: 'col' }, 'Cover'),
         el('th', { scope: 'col' }, 'GIT expiry'),
         el('th', { scope: 'col' }, 'GIT contingent expiry'),
+        el('th', { scope: 'col' }, 'Id'),
+        el('th', { scope: 'col' }, 'Created by'),
+        el('th', { scope: 'col' }, 'Created at'),
         el('th', { scope: 'col' }, 'Actions'),
       ),
     ),
@@ -611,6 +634,11 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
       el('td', { 'data-label': 'Licence number' }, optionalText(driver.licence_number ?? null)),
       el('td', { 'data-label': 'Licence expiry' }, optionalText(driver.licence_expiry ?? null)),
       el('td', { 'data-label': 'Phone' }, optionalText(driver.phone ?? null)),
+      // THE METADATA OF THE ROW - it is READ ONLY: the id, the maker and the
+      // moment of the row are read and never written by the reader.
+      el('td', { 'data-label': 'Id' }, optionalText(driver.id)),
+      el('td', { 'data-label': 'Created by' }, optionalText(driver.created_by ?? null)),
+      el('td', { 'data-label': 'Created at' }, optionalText(driver.created_at ?? null)),
     );
 
     if (mayWrite) {
@@ -638,6 +666,9 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
         el('th', { scope: 'col' }, 'Licence number'),
         el('th', { scope: 'col' }, 'Licence expiry'),
         el('th', { scope: 'col' }, 'Phone'),
+        el('th', { scope: 'col' }, 'Id'),
+        el('th', { scope: 'col' }, 'Created by'),
+        el('th', { scope: 'col' }, 'Created at'),
         el('th', { scope: 'col' }, 'Actions'),
       ),
     ),

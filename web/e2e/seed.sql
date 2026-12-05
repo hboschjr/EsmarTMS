@@ -1188,13 +1188,6 @@ $$;
 -- 5 - THE FIXTURES OF UI-3
 --
 -- WHAT THEY ARE
---   * 'E2E ui3 over-cover'  an ACTIVE ML with TWO legs on a DEDICATED truck
---     ('E2E-UI3-01') whose cover (1000.00) is BELOW the value of the load
---     (50000.00).  The delivery of that load is refused by the database with
---     'GIT: load value exceeds cover' - and MANAGEMENT grants the legs:
---     the grant of ONE leg does NOT carry the load (every leg is judged on
---     its own), and the grant of the SECOND leg lets the retry through.
---
 --   * 'E2E ui3 closed'  a CANCELLED LC whose leg is cancelled with it, with
 --     the SNAPSHOT of the GIT of its truck and the seven fields of BE-1: the
 --     row that MANAGEMENT edits with a reason and that the roles that only
@@ -1204,55 +1197,31 @@ $$;
 --   The day of the legs is today + 10 and the expiry of the truck is
 --   today + 365.
 --
--- THE GRANT OF THE SEED - THE PATTERN OF THE SEED, NOT A NEW ONE
---   The leg of the over-cover scenario needs a grant of the seed to be put
---   on the truck and to be activated: the cover of the truck (1000.00) is
---   below the value of the load (50000.00) and the invariant of the GIT
---   refuses the truck and the activation without a grant that carries the
---   leg.
+-- THE DEDICATED LOW-COVER TRUCK
+--   The truck 'E2E-UI3-01' of the transporter of the seed stays: its cover
+--   (1000.00) is BELOW the value of the loads (50000.00), so the invariant
+--   of the GIT refuses it without a grant of MANAGEMENT.  The seed only
+--   makes sure that the truck is there.
 --
---   The grant of the FIRST leg is RETAINED and the grant of the SECOND leg
---   is removed - the very pattern of the scenario 'E2E git-block' above (the
---   voiding of a grant belongs to the server, so the seed - which runs as
---   postgres, the owner of the table - removes THE grant that it has just
---   inserted, and nothing else).  The load keeps its value and its truck
---   keeps its cover: the second leg is over the cover and the delivery of
---   the load is refused, while the grant of the first leg is there and
---   carries NOTHING.
---
---   WHY THE RETAINED GRANT IS NOT ENOUGH
---   A grant is bound to ONE leg, ONE truck, ONE day and ONE amount
---   (private.git_override_covers): the grant of the first leg does not carry
---   the second leg of the ML, and the delivery of the load is refused until
---   MANAGEMENT grants the second leg as well.
---
---   WHY THE GRANT MAY NOT BE MADE STALE BY THE POLICY OF THE TRUCK
---   The plan of UI-3 wanted the grant of the seed to be kept and to be made
---   stale by a change of the policy of the dedicated truck.  The database
---   refuses that change: private.vehicles_guard() is an AFTER UPDATE trigger
---   and it judges the legs of the open loads with the NEW policy of the
---   truck - the grant of the seed no longer matches and the invariant of the
---   GIT refuses the change with 'GIT: load value exceeds cover'.  The seed
---   therefore uses the pattern that it has always used - the one of the
---   scenario 'E2E git-block' - and the seed never disables a trigger.
+-- WHAT IS NOT SEEDED ANY MORE
+--   The ACTIVE ML of UI-3 with TWO legs is GONE: its load, its legs, its
+--   grants of the seed, its activation and the voiding of its second grant
+--   are not written any more.  The seed of UI-3 keeps the closed LC and the
+--   dedicated low-cover truck, and it makes no load for that truck.
 --
 -- IT TOPS UP AND IT DOES NOT DOUBLE
---   The load of the over-cover scenario is looked up by its notes (an ACTIVE
---   load whose legs are all active) and the load of the closed scenario by
---   its notes (any status): a load that a test closed stays closed and a NEW
---   load is added for the scenario.  The truck of the over-cover scenario is
---   looked up by its registration AND BY THE TRANSPORTER of the seed.
+--   The load of the closed scenario is looked up by its notes (any status):
+--   a load that a test closed stays closed and a NEW load is added for the
+--   scenario.  The dedicated truck is looked up by its registration AND BY
+--   THE TRANSPORTER of the seed.
 -- ---------------------------------------------------------------------------
 do $$
 declare
   v_customer        uuid;
   v_transporter     uuid;
   v_truck_good      uuid;
-  v_truck_ui3       uuid;
   v_load            uuid;
   v_leg1            uuid;
-  v_leg2            uuid;
-  v_grant2          uuid;
 begin
   -- the shared rows: they are looked up again by their own names
   select c.id into v_customer
@@ -1276,90 +1245,26 @@ begin
    order by v.id
    limit 1;
 
-  -- the DEDICATED truck of the over-cover scenario: its cover (1000.00) is
-  -- below the value of the load (50000.00), so the invariant of the GIT
-  -- refuses the load without a grant.  It is the truck of the transporter of
-  -- the seed - like every other truck of the seed.
-  select v.id into v_truck_ui3
-    from public.transporter_vehicles v
-   where v.registration = 'E2E-UI3-01'
-     and v.transporter_id = v_transporter
-   order by v.id
-   limit 1;
-
-  if v_truck_ui3 is null then
+  -- the DEDICATED low-cover truck of the scenario: its cover (1000.00) is
+  -- below the value of the loads (50000.00), so the invariant of the GIT
+  -- refuses it without a grant of MANAGEMENT.  The seed only makes sure
+  -- that the truck is there - it makes NO load for it.  It is the truck of
+  -- the transporter of the seed - like every other truck of the seed.
+  if not exists (
+    select 1
+      from public.transporter_vehicles v
+     where v.registration = 'E2E-UI3-01'
+       and v.transporter_id = v_transporter
+  ) then
     insert into public.transporter_vehicles
       (id, transporter_id, registration, git_policy_number, git_insurer,
        git_cover_limit_zar, git_expiry, driver_licence_expiry)
     values (gen_random_uuid(), v_transporter, 'E2E-UI3-01', 'E2E-GIT-UI3-001',
-            'E2E Test Insurer', 1000.00, current_date + 365, current_date + 900)
-    returning id into v_truck_ui3;
+            'E2E Test Insurer', 1000.00, current_date + 365, current_date + 900);
   end if;
 
   -- -------------------------------------------------------------------------
-  -- 5.1 - 'E2E ui3 over-cover': the ACTIVE ML with TWO legs on the dedicated
-  --       truck.  The delivery of the load is refused with 'GIT: load value
-  --       exceeds cover' until MANAGEMENT grants the second leg.
-  -- -------------------------------------------------------------------------
-  select l.id into v_load
-    from public.loads l
-   where l.notes = 'E2E ui3 over-cover'
-     and l.status = 'active'
-     and exists (select 1 from public.legs g where g.load_id = l.id)
-     and not exists (
-           select 1 from public.legs g
-            where g.load_id = l.id
-              and g.status is distinct from 'active'
-         )
-   order by l.created_at desc
-   limit 1;
-
-  if v_load is null then
-    insert into public.loads (id, kind, customer_id, load_value_zar, notes)
-    values (gen_random_uuid(), 'ML', v_customer, 50000.00, 'E2E ui3 over-cover')
-    returning id into v_load;
-
-    -- the legs start WITHOUT a truck: a draft load may have a leg without a
-    -- truck and the check of the GIT does not run on it
-    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
-    values (gen_random_uuid(), v_load, 1, v_transporter, null, current_date + 10)
-    returning id into v_leg1;
-
-    insert into public.legs (id, load_id, seq, transporter_id, vehicle_id, delivery_date)
-    values (gen_random_uuid(), v_load, 2, v_transporter, null, current_date + 10)
-    returning id into v_leg2;
-
-    update public.legs set status = 'active' where id in (v_leg1, v_leg2);
-
-    -- the grant of the FIRST leg: it is RETAINED and it carries nothing of the
-    -- second leg of the ML
-    insert into public.git_overrides
-      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
-    values (v_leg1, 'E2E seed: a synthetic management grant for the browser tests',
-            v_truck_ui3, 50000.00, current_date + 10);
-
-    -- the grant of the SECOND leg: it lets the truck and the activation
-    -- through - and it goes away again (the pattern of the scenario
-    -- 'E2E git-block', see the note above)
-    insert into public.git_overrides
-      (leg_id, reason, granted_vehicle_id, granted_value_zar, granted_delivery_date)
-    values (v_leg2, 'E2E seed: a synthetic management grant for the browser tests',
-            v_truck_ui3, 50000.00, current_date + 10)
-    returning id into v_grant2;
-
-    -- the truck goes to the legs under the grants
-    update public.legs set vehicle_id = v_truck_ui3 where id in (v_leg1, v_leg2);
-
-    -- the load is activated under the grants
-    update public.loads set status = 'active' where id = v_load;
-
-    -- the grant of the second leg goes away: the second leg is over the cover
-    -- of the truck and the delivery of the load is refused
-    delete from public.git_overrides where id = v_grant2;
-  end if;
-
-  -- -------------------------------------------------------------------------
-  -- 5.2 - 'E2E ui3 closed': the CANCELLED LC whose leg is cancelled with it.
+  -- 5.1 - 'E2E ui3 closed': the CANCELLED LC whose leg is cancelled with it.
   --       The server takes the snapshot of the GIT of the truck at the close,
   --       so the leg carries a REAL snapshot and MANAGEMENT may edit it with
   --       a reason.
@@ -1601,24 +1506,45 @@ $$;
 --     the truck WITHOUT an expiry - and one driver with the expiry of his
 --     licence.
 --
+--   The five trucks of a relative day carry the KEY of the day in their
+--   registration, so every day of the seed adds FIVE NEW trucks of their
+--   own and the six trucks of the day before stay where they are.
+--
 -- THE DAYS OF THE TRUCKS HOLD RELATIVE TO THE DAY OF JOHANNESBURG
 --   The window of the list of the GIT of the next thirty days is the day of
 --   Africa/Johannesburg and the thirtieth day after it.  The seed therefore
 --   writes the days of its trucks with
 --     (now() at time zone 'Africa/Johannesburg')::date
---   and it REFRESHES them on every top-up: a seed that wrote them once would
---   put the truck of today in the past tomorrow - and the browser test of
---   UI-5 waits for a truck that expires on the thirtieth day.
+--   and the KEY of the day is part of the REGISTRATION of the truck: the
+--   registration of the truck of today is
+--     'E2E UI5 ' || the day || ' GIT TODAY'
+--   Every day therefore APPENDS FIVE NEW trucks and the trucks of the day
+--   before stay where they are.
+--
+-- THE SEED NEVER UPDATES AND IT NEVER DELETES
+--   The five trucks of a day are INSERTED ONLY: every one of them goes in
+--   with
+--     on conflict (transporter_id, registration) do nothing
+--   and there is NO branch that updates a row.  A top-up of the same day
+--   therefore finds the five trucks of that day and writes NOTHING, and a
+--   top-up of a later day adds five new trucks and touches NOTHING that is
+--   already there.
 --
 -- IT TOPS UP AND IT DOES NOT DOUBLE
---   The transporter is looked up by its Sage code, the truck by its
---   registration and the driver by his full name: a row that is already there
---   stays as it is and NOTHING is written - except the day of the five trucks
---   that hold a relative day, which is refreshed.
+--   The transporter is looked up by its Sage code, the truck without an
+--   expiry by its registration and the driver by his full name: a row that
+--   is already there stays as it is and NOTHING is written.
 --
 -- IT NEVER DELETES AND IT NEVER UPDATES ANOTHER ROW
---   The block only inserts the rows of its own scenario and it only updates
---   the day of its own trucks.
+--   The block only inserts the rows of its own scenario and it never writes
+--   a row that is already there.
+--
+-- THE GROWTH IS AN ACCEPTED TRADE-OFF OF THE TEST DATA
+--   The rows of the older days stay in the database - one set of five
+--   trucks per day that the seed ran.  They are synthetic rows of the
+--   domain example.test, they are never shown by the browser tests (the
+--   tests look for the trucks of TODAY) and they are the price of a seed
+--   that NEVER refreshes a date and NEVER deletes a row.
 --
 -- EVERYTHING BELONGS TO THE DOMAIN example.test
 --   There is no real company, no real person and no real address in this
@@ -1630,7 +1556,10 @@ declare
   v_transporter uuid;
   v_truck      uuid;
   v_driver     uuid;
+  -- THE KEY OF THE DAY - the day of Johannesburg.  It is the key of the
+  -- registration of the five trucks and it is the base of their expiry.
   v_today      date := (now() at time zone 'Africa/Johannesburg')::date;
+  v_suffix     text;
   v_registration text;
   v_policy     text;
   v_day_offset int;
@@ -1650,40 +1579,30 @@ begin
   end if;
 
   -- THE FIVE TRUCKS OF A RELATIVE DAY - yesterday, today, the tenth day, the
-  -- thirtieth day and the thirty-first day.
-  for v_registration, v_policy, v_day_offset in
+  -- thirtieth day and the thirty-first day.  The KEY of the day (the day of
+  -- Johannesburg) is part of the registration, so every day of the seed is
+  -- a set of FIVE NEW trucks.
+  for v_suffix, v_policy, v_day_offset in
     select *
       from (values
-        ('E2E UI5 GIT YESTERDAY', 'E2E-GIT-UI5-YESTERDAY', -1),
-        ('E2E UI5 GIT TODAY',     'E2E-GIT-UI5-TODAY',      0),
-        ('E2E UI5 GIT PLUS10',    'E2E-GIT-UI5-PLUS10',    10),
-        ('E2E UI5 GIT PLUS30',    'E2E-GIT-UI5-PLUS30',    30),
-        ('E2E UI5 GIT PLUS31',    'E2E-GIT-UI5-PLUS31',    31)
-      ) as rows(registration, policy, day_offset)
+        ('YESTERDAY', 'E2E-GIT-UI5-YESTERDAY', -1),
+        ('TODAY',     'E2E-GIT-UI5-TODAY',      0),
+        ('PLUS10',    'E2E-GIT-UI5-PLUS10',    10),
+        ('PLUS30',    'E2E-GIT-UI5-PLUS30',    30),
+        ('PLUS31',    'E2E-GIT-UI5-PLUS31',    31)
+      ) as rows(suffix, policy, day_offset)
   loop
-    select v.id into v_truck
-      from public.transporter_vehicles v
-     where v.transporter_id = v_transporter
-       and v.registration = v_registration
-     order by v.id
-     limit 1;
+    v_registration := 'E2E UI5 ' || v_today::text || ' GIT ' || v_suffix;
 
-    if v_truck is null then
-      insert into public.transporter_vehicles
-        (id, transporter_id, registration, git_policy_number, git_insurer,
-         git_cover_limit_zar, git_expiry)
-      values (gen_random_uuid(), v_transporter, v_registration, v_policy,
-              'E2E UI5 Insurer', 500000.00, v_today + v_day_offset)
-      returning id into v_truck;
-    else
-      -- THE DAY IS REFRESHED - and it is written ONLY when it is not the day
-      -- that the scenario wants: a top-up that finds the fixtures true writes
-      -- NOTHING.
-      update public.transporter_vehicles
-         set git_expiry = v_today + v_day_offset
-       where id = v_truck
-         and git_expiry is distinct from v_today + v_day_offset;
-    end if;
+    -- INSERT ONLY: the truck of the day is written once and it is NEVER
+    -- updated and NEVER deleted - the unique index of the registration
+    -- inside the transporter is the whole guard of the top-up.
+    insert into public.transporter_vehicles
+      (id, transporter_id, registration, git_policy_number, git_insurer,
+       git_cover_limit_zar, git_expiry)
+    values (gen_random_uuid(), v_transporter, v_registration, v_policy,
+            'E2E UI5 Insurer', 500000.00, v_today + v_day_offset)
+    on conflict (transporter_id, registration) do nothing;
   end loop;
 
   -- THE TRUCK WITHOUT AN EXPIRY - it is never in the window of the GIT.

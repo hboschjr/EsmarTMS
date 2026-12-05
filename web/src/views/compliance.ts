@@ -376,7 +376,12 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
       );
     }
 
-    grid.appendChild(textField(scope, 'Expiry date', 'expiry_date', values.expiry_date));
+    // THE DAY OF THE EXPIRY IS A DAY OF THE CALENDAR - the control is a
+    // native date control, so the browser itself refuses a day that is not a
+    // day and the reader may never type half of a day.
+    grid.appendChild(
+      textField(scope, 'Expiry date', 'expiry_date', values.expiry_date, undefined, 'date'),
+    );
     grid.appendChild(
       textField(scope, 'Original filename', 'original_filename', values.original_filename),
     );

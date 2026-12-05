@@ -88,7 +88,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=185
+planned=206
 passed=0
 failed=0
 number=0
@@ -221,36 +221,93 @@ apply_seed() {
 #
 # THE SCENARIO OF THE TRANSPORTER
 #   A SYNTHETIC transporter - 'E2E UI5 Transporter' with the Sage code
-#   'E2EUI5' - with SIX trucks and with ONE driver.  The days of the trucks
-#   hold relative to the day of Johannesburg: the truck of today expires on
-#   the day of the window of the GIT and the truck of the thirty-first day
-#   expires after it.
+#   'E2EUI5' - with SIX trucks of the CURRENT SET and with ONE driver.  The
+#   days of the trucks hold relative to the day of Johannesburg: the truck of
+#   today expires on the day of the window of the GIT and the truck of the
+#   thirty-first day expires after it.
+#
+# THE KEY OF THE DAY
+#   The trucks of the CURRENT SET carry the day of Johannesburg of NOW in
+#   their REGISTRATION: 'E2E UI5 ' || the key || ' GIT TODAY'.  The key is
+#   written in SQL and never in the shell, so that the check reads the day of
+#   the database and not the day of the machine that runs the script.
+#
+# THE CURRENT SET
+#   FIVE trucks that carry the key of today and ONE truck that carries no
+#   expiry at all ('E2E UI5 GIT WITHOUT').  The trucks of the days that came
+#   before are NOT part of the current set: they are the rows of the days that
+#   are gone and the seed of today may not count them.
 #
 # THE REFRESH OF THE DAYS
 #   The day of the truck of today is the day of Johannesburg of NOW: a seed
 #   that wrote the day once would put it in the past tomorrow.  The check of
 #   the day is therefore the proof that the top-up REFRESHED it.
 #
+# THE AUDIT TRAIL
+#   The trigger private.audit_row() writes an 'UPDATE' row for EVERY update of
+#   a row of the scenario - the transporter, its trucks and its driver - so a
+#   scenario that was applied again and changed nothing leaves no 'UPDATE' row.
+#   (The table public.transporter_drivers carries no trigger of the audit:
+#   only the transporter and its trucks can be caught by it.)
+#
 # THE LABEL OF THE PHASE
 #   Every phase says in its own words where it found the rows - a check of
 #   the fixtures that does not say where it ran proves less.
+
+# the day of Johannesburg of NOW - the key of the trucks of the CURRENT SET
+UI5_TODAY_SQL="(now() at time zone 'Africa/Johannesburg')::date"
+
+# the five registrations of the trucks of the CURRENT SET
+UI5_REG_YESTERDAY_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::date::text || ' GIT YESTERDAY'"
+UI5_REG_TODAY_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::date::text || ' GIT TODAY'"
+UI5_REG_PLUS10_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::date::text || ' GIT PLUS10'"
+UI5_REG_PLUS30_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::date::text || ' GIT PLUS30'"
+UI5_REG_PLUS31_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::date::text || ' GIT PLUS31'"
+
+# the six registrations of the CURRENT SET - the five of the key of today and
+# the truck WITHOUT an expiry, which is the same on every day
+UI5_CURRENT_SET_SQL="$UI5_REG_YESTERDAY_SQL, $UI5_REG_TODAY_SQL, $UI5_REG_PLUS10_SQL, $UI5_REG_PLUS30_SQL, $UI5_REG_PLUS31_SQL, 'E2E UI5 GIT WITHOUT'"
+
+# the ids of the rows of the scenario 'E2E ui5 transporter' - the transporter,
+# its trucks and its driver
+UI5_IDS_SQL="select t.id::text from public.transporters t where t.sage_code = 'E2EUI5'
+       union all
+       select v.id::text from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5'
+       union all
+       select d.id::text from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5'"
+
 check_ui5_fixtures() {
   local where="$1"
 
   check_number "there is exactly one transporter 'E2E UI5 Transporter' $where" "1" \
     "$(count_of "select count(*) from public.transporters where sage_code = 'E2EUI5' and name = 'E2E UI5 Transporter'")"
 
-  check_number "the transporter 'E2E UI5 Transporter' has exactly six trucks $where" "6" \
-    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5'")"
+  check_number "the transporter 'E2E UI5 Transporter' has exactly six trucks of the CURRENT SET $where" "6" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration in ($UI5_CURRENT_SET_SQL)")"
 
-  check_number "the truck of today of 'E2E UI5 Transporter' holds the day of Johannesburg $where" "1" \
-    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT TODAY' and v.git_expiry = (now() at time zone 'Africa/Johannesburg')::date")"
+  check_number "the truck of YESTERDAY of 'E2E UI5 Transporter' holds the day before the day of Johannesburg $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = ($UI5_REG_YESTERDAY_SQL) and v.git_expiry = $UI5_TODAY_SQL - 1")"
+
+  check_number "the truck of TODAY of 'E2E UI5 Transporter' holds the day of Johannesburg $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = ($UI5_REG_TODAY_SQL) and v.git_expiry = $UI5_TODAY_SQL")"
+
+  check_number "the truck of the tenth day of 'E2E UI5 Transporter' holds the tenth day $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = ($UI5_REG_PLUS10_SQL) and v.git_expiry = $UI5_TODAY_SQL + 10")"
 
   check_number "the truck of the thirtieth day of 'E2E UI5 Transporter' holds the thirtieth day $where" "1" \
-    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT PLUS30' and v.git_expiry = (now() at time zone 'Africa/Johannesburg')::date + 30")"
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = ($UI5_REG_PLUS30_SQL) and v.git_expiry = $UI5_TODAY_SQL + 30")"
 
-  check_number "the transporter 'E2E UI5 Transporter' has exactly one driver $where" "1" \
-    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = 'E2E UI5 Driver'")"
+  check_number "the truck of the thirty-first day of 'E2E UI5 Transporter' holds the thirty-first day $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = ($UI5_REG_PLUS31_SQL) and v.git_expiry = $UI5_TODAY_SQL + 31")"
+
+  check_number "the truck 'E2E UI5 GIT WITHOUT' of 'E2E UI5 Transporter' holds no expiry $where" "1" \
+    "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT WITHOUT' and v.git_expiry is null")"
+
+  check_number "there is exactly one driver 'E2E UI5 Driver' with the licence 'E2E-LIC-UI5-001' $where" "1" \
+    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = 'E2E UI5 Driver' and d.licence_number = 'E2E-LIC-UI5-001' and d.licence_expiry = $UI5_TODAY_SQL + 200")"
+
+  check_number "the rows of 'E2E ui5 transporter' were not updated $where" "0" \
+    "$(count_of "select count(*) from public.audit_log a where a.action = 'UPDATE' and a.record_id in ($UI5_IDS_SQL)")"
 }
 
 # the notes of the scenarios as a SQL list
@@ -288,14 +345,26 @@ ui6_row_count() {
 # scenario 'E2E ui6 compliance' may never change.  The four rows of UI-6 are
 # left out of it - and so are the three rows of UI-7, which are declared
 # below: a scenario has no business in the fingerprint of another one.
+#
+# THE CHILD ROWS OF UI-5 ARE LEFT OUT OF IT AS WELL
+#   The trucks of the scenario 'E2E ui5 transporter' carry the day of
+#   Johannesburg of today in their registration, so the seed of a new day
+#   writes five trucks that did not exist the day before.  That is the seed's
+#   own promise and not a change of UI-6 or of UI-7, so the trucks and the
+#   driver of the transporter with the Sage code 'E2EUI5' are left out of the
+#   count - exactly as the rows of UI-6 and of UI-7 are left out of it.
 other_scenario_counts() {
   count_of "select
       (select count(*) from public.loads) || '/' ||
       (select count(*) from public.legs) || '/' ||
       (select count(*) from public.customers) || '/' ||
       (select count(*) from public.transporters t where t.id <> '$UI6_TRANSPORTER' and t.id not in ($UI7_IDS_SQL)) || '/' ||
-      (select count(*) from public.transporter_vehicles v where v.id <> '$UI6_TRUCK') || '/' ||
-      (select count(*) from public.transporter_drivers d where d.id <> '$UI6_DRIVER') || '/' ||
+      (select count(*) from public.transporter_vehicles v
+        where v.id <> '$UI6_TRUCK'
+          and not exists (select 1 from public.transporters t where t.id = v.transporter_id and t.sage_code = 'E2EUI5')) || '/' ||
+      (select count(*) from public.transporter_drivers d
+        where d.id <> '$UI6_DRIVER'
+          and not exists (select 1 from public.transporters t where t.id = d.transporter_id and t.sage_code = 'E2EUI5')) || '/' ||
       (select count(*) from public.customer_contacts) || '/' ||
       (select count(*) from public.pod_checklist_items) || '/' ||
       (select count(*) from public.compliance_documents c where c.id <> '$UI6_DOCUMENT')"
@@ -310,8 +379,12 @@ other_scenario_counts_but_deliver() {
       (select count(*) from public.legs g where g.load_id not in (select l.id from public.loads l where l.notes = 'E2E deliver')) || '/' ||
       (select count(*) from public.customers) || '/' ||
       (select count(*) from public.transporters t where t.id <> '$UI6_TRANSPORTER' and t.id not in ($UI7_IDS_SQL)) || '/' ||
-      (select count(*) from public.transporter_vehicles v where v.id <> '$UI6_TRUCK') || '/' ||
-      (select count(*) from public.transporter_drivers d where d.id <> '$UI6_DRIVER') || '/' ||
+      (select count(*) from public.transporter_vehicles v
+        where v.id <> '$UI6_TRUCK'
+          and not exists (select 1 from public.transporters t where t.id = v.transporter_id and t.sage_code = 'E2EUI5')) || '/' ||
+      (select count(*) from public.transporter_drivers d
+        where d.id <> '$UI6_DRIVER'
+          and not exists (select 1 from public.transporters t where t.id = d.transporter_id and t.sage_code = 'E2EUI5')) || '/' ||
       (select count(*) from public.customer_contacts) || '/' ||
       (select count(*) from public.pod_checklist_items) || '/' ||
       (select count(*) from public.compliance_documents c where c.id <> '$UI6_DOCUMENT')"
@@ -496,11 +569,11 @@ done
 
 # --- the fixtures of UI-3 ----------------------------------------------------
 #
-# THE SCENARIO OF THE OVER-COVER ML
-#   An ACTIVE ML with TWO legs on the dedicated truck 'E2E-UI3-01', whose
-#   cover (1000.00) is below the value of the load (50000.00).  The delivery of
-#   the load is refused with 'GIT: load value exceeds cover' - and the grant of
-#   ONE leg does not carry the load.
+# THE SCENARIO OF THE OVER-COVER ML IS GONE
+#   The seed writes NO load of the over-cover of UI-3: there is no active ML
+#   on the dedicated truck 'E2E-UI3-01' any more, no delivery is refused
+#   with 'GIT: load value exceeds cover' and no leg of the scenario carries a
+#   grant of the seed.  The check below is the proof that the row is not there.
 #
 # THE SCENARIO OF THE CLOSED LC
 #   A CANCELLED LC whose leg is cancelled with it and carries the snapshot of
@@ -508,24 +581,8 @@ done
 echo
 echo "-- the checks of the fixtures of UI-3"
 
-check_number "there is exactly one active load 'E2E ui3 over-cover'" "1" \
-  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover' and status = 'active'")"
-
-check_number "'E2E ui3 over-cover' has exactly two legs and they are all active" "1" \
-  "$(count_of "select count(*) from public.loads l where l.notes = 'E2E ui3 over-cover' and l.status = 'active' and (select count(*) from public.legs g where g.load_id = l.id and g.status = 'active') = 2")"
-
-check_number "the legs of 'E2E ui3 over-cover' are on the dedicated truck 'E2E-UI3-01'" "2" \
-  "$(count_of "select count(*) from public.legs g join public.loads l on l.id = g.load_id join public.transporter_vehicles v on v.id = g.vehicle_id where l.notes = 'E2E ui3 over-cover' and v.registration = 'E2E-UI3-01'")"
-
-check_number "the cover of 'E2E-UI3-01' is below the value of 'E2E ui3 over-cover'" "t" \
-  "$(is_of "exists (select 1 from public.transporter_vehicles v join public.legs g on g.vehicle_id = v.id join public.loads l on l.id = g.load_id where v.registration = 'E2E-UI3-01' and l.notes = 'E2E ui3 over-cover' and v.git_cover_limit_zar < l.load_value_zar)")"
-
-check_number "the delivery of 'E2E ui3 over-cover' is refused with 'GIT: load value exceeds cover'" \
-  "GIT: load value exceeds cover" \
-  "$(delivery_refusal_of 'E2E ui3 over-cover')"
-
-check_number "the first leg of 'E2E ui3 over-cover' carries the grant of the seed and the second one does not" "t" \
-  "$(is_of "exists (select 1 from public.legs g join public.loads l on l.id = g.load_id join public.git_overrides o on o.leg_id = g.id where l.notes = 'E2E ui3 over-cover' and g.seq = 1) and not exists (select 1 from public.legs g join public.loads l on l.id = g.load_id join public.git_overrides o on o.leg_id = g.id where l.notes = 'E2E ui3 over-cover' and g.seq = 2)")"
+check_number "the seed wrote no 'E2E ui3 over-cover' load" "0" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover'")"
 
 check_number "there is exactly one cancelled load 'E2E ui3 closed'" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed' and status = 'cancelled'")"
@@ -618,9 +675,6 @@ echo "-- the checks after the third apply"
 check_number "there is again exactly one ACTIVE 'E2E deliver' load" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E deliver' and status = 'active'")"
 
-check_number "there is again exactly one ACTIVE 'E2E ui3 over-cover' load" "1" \
-  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover' and status = 'active'")"
-
 check_number "there is again exactly one 'E2E ui3 closed' load" "1" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 closed'")"
 
@@ -635,9 +689,6 @@ check_number "the customer 'E2E UI4 Customer' still has exactly one contact" "1"
 
 check_number "the checklist of 'E2E UI4 Customer' still has exactly one document of the order 0" "1" \
   "$(count_of "select count(*) from public.pod_checklist_items p join public.customers c on c.id = p.customer_id where c.sage_code = 'E2EUI4' and p.document_type = 'E2E UI4 POD baseline' and p.display_order = 0")"
-
-check_number "the seed did not take the grant of the first leg of 'E2E ui3 over-cover' away" "1" \
-  "$(count_of "select count(*) from public.git_overrides o join public.legs g on g.id = o.leg_id join public.loads l on l.id = g.load_id where l.notes = 'E2E ui3 over-cover' and g.seq = 1")"
 
 # --- the fixtures of UI-5 ----------------------------------------------------
 echo
@@ -796,6 +847,17 @@ check_number "there is exactly one customer 'E2E UI4 Customer' on the database o
 check_number "the customer 'E2E UI4 Customer' has exactly one contact on the database of the old seed" "1" \
   "$(count_of "select count(*) from public.customer_contacts cc join public.customers c on c.id = cc.customer_id where c.sage_code = 'E2EUI4' and cc.full_name = 'E2E UI4 Contact'")"
 
+# --- the fixtures of UI-3 ----------------------------------------------------
+#
+# THE SCENARIO OF THE OVER-COVER ML
+#   The seed writes NO load of the over-cover of UI-3: the scenario is gone
+#   and the browser tests of UI-3 read the scenarios that are left.
+echo
+echo "-- the checks of the fixtures of UI-3 on the database of the old seed"
+
+check_number "the seed wrote no 'E2E ui3 over-cover' load" "0" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover'")"
+
 # --- the fixtures of UI-5 ----------------------------------------------------
 echo
 echo "-- the checks of the fixtures of UI-5 on the database of the old seed"
@@ -911,6 +973,63 @@ check_ui7_repeat "after the second apply on the database of the old seed" "$ui7_
 # ===========================================================================
 
 build_database
+
+# --- the fixtures of YESTERDAY ------------------------------------------------
+#
+# THE ROWS THAT ARE ALREADY THERE
+#   The trucks of the scenario 'E2E ui5 transporter' carry the day of
+#   Johannesburg of today in their registration.  A database that has been
+#   alive for a day therefore holds the trucks of YESTERDAY as well - and the
+#   seed of today may neither touch them nor count them.
+#
+# THE FIXTURES ARE INDEPENDENT
+#   The five rows below are FIXTURES of the scratch database: they are written
+#   with a plain INSERT, they carry the key of yesterday and they are NOT the
+#   rows under test.  The rows under test are the ones of the key of today and
+#   the seed writes them itself.
+#
+# THE TRANSPORTER COMES FIRST
+#   The seed would write the transporter 'E2E UI5 Transporter' - the fixtures
+#   need it, so it is written first and only when it is not there yet.
+UI5_YESTERDAY_KEY_SQL="(now() at time zone 'Africa/Johannesburg')::date - 1"
+UI5_PREV_REG_YESTERDAY_SQL="'E2E UI5 ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text || ' GIT YESTERDAY'"
+UI5_PREV_REG_TODAY_SQL="'E2E UI5 ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text || ' GIT TODAY'"
+UI5_PREV_REG_PLUS10_SQL="'E2E UI5 ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text || ' GIT PLUS10'"
+UI5_PREV_REG_PLUS30_SQL="'E2E UI5 ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text || ' GIT PLUS30'"
+UI5_PREV_REG_PLUS31_SQL="'E2E UI5 ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text || ' GIT PLUS31'"
+
+echo
+echo "-- inserting the trucks of UI-5 of YESTERDAY (the fixtures of the day before)"
+"${PSQL[@]}" -d "$PGDATABASE" <<'PRIOR_DAY_FIXTURES'
+begin;
+
+-- THE TRANSPORTER OF THE SCENARIO OF UI-5 - the seed would write it, but the
+-- fixtures below need it
+insert into public.transporters (id, name, sage_code, sage_name, status)
+select gen_random_uuid(), 'E2E UI5 Transporter', 'E2EUI5',
+       'E2E UI5 Transporter', 'approved'
+ where not exists (select 1 from public.transporters where sage_code = 'E2EUI5');
+
+-- THE FIVE TRUCKS OF YESTERDAY - each of them holds the day that it held
+-- yesterday: the day before yesterday, yesterday, the ninth day, the
+-- twenty-ninth day and the thirtieth day
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry)
+select gen_random_uuid(), t.id,
+       'E2E UI5 ' || p.key::text || ' GIT ' || p.suffix,
+       'E2E-GIT-UI5-' || p.suffix, 'E2E UI5 Insurer', 500000.00,
+       p.key + p.day_offset
+  from (values ((now() at time zone 'Africa/Johannesburg')::date - 1, 'YESTERDAY', -1),
+               ((now() at time zone 'Africa/Johannesburg')::date - 1, 'TODAY',      0),
+               ((now() at time zone 'Africa/Johannesburg')::date - 1, 'PLUS10',    10),
+               ((now() at time zone 'Africa/Johannesburg')::date - 1, 'PLUS30',    30),
+               ((now() at time zone 'Africa/Johannesburg')::date - 1, 'PLUS31',    31)
+        ) as p(key, suffix, day_offset)
+  join public.transporters t on t.sage_code = 'E2EUI5';
+
+commit;
+PRIOR_DAY_FIXTURES
 
 echo
 echo "-- applying web/e2e/seed.sql (the first time)"
@@ -1098,11 +1217,29 @@ check_number "the activation of 'E2E ui2a git-expired' is refused with 'GIT: pol
   "GIT: policy expired" \
   "$(refusal_of 'E2E ui2a git-expired')"
 
+# --- the fixtures of UI-3 ----------------------------------------------------
+#
+# THE SCENARIO OF THE OVER-COVER ML
+#   The seed writes NO load of the over-cover of UI-3: the days do not bring
+#   the scenario back.
+echo
+echo "-- the checks of the fixtures of UI-3 after the days have passed"
+
+check_number "the seed wrote no 'E2E ui3 over-cover' load" "0" \
+  "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover'")"
+
 # --- the fixtures of UI-5 ----------------------------------------------------
 echo
 echo "-- the checks of the fixtures of UI-5 after the days have passed"
 
 check_ui5_fixtures "after the days have passed"
+
+# THE ROWS OF YESTERDAY ARE STILL THE ROWS OF YESTERDAY
+#   The top-up of the seed refreshes the days of the CURRENT SET and it may
+#   not touch the trucks that carry the key of yesterday: they belong to a day
+#   that is gone and they keep the day that they held yesterday.
+check_number "the trucks of UI-5 of YESTERDAY kept their own days" "5" \
+  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and ( (v.registration = ($UI5_PREV_REG_YESTERDAY_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL - 1) or (v.registration = ($UI5_PREV_REG_TODAY_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL) or (v.registration = ($UI5_PREV_REG_PLUS10_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 10) or (v.registration = ($UI5_PREV_REG_PLUS30_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 30) or (v.registration = ($UI5_PREV_REG_PLUS31_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 31) )")"
 
 # --- the fixtures of UI-6 ----------------------------------------------------
 #

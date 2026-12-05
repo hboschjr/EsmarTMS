@@ -63,10 +63,12 @@ import {
   type MockState,
 } from './support/supabase-mock';
 import {
+  DASH,
   DRIVER_UI5_ONE,
   DRIVER_UI5_TWO,
   FORM,
   TRUCK_UI5_ONE,
+  TRUCK_UI5_TWO,
   TRANSPORTER_UI5_ONE,
   driverEditForm,
   openTransporter,
@@ -105,6 +107,28 @@ const DUPLICATE_REGISTRATION =
 /** The refusal of a duplicate licence number - the bytes of the database. */
 const DUPLICATE_LICENCE =
   'duplicate key value violates unique constraint "transporter_drivers_transporter_licence_key"';
+
+/**
+ * The refusal of the check of the GIT of the database - the words of the
+ * database, shown UNCHANGED.
+ *
+ *   The words are the words of a policy that EXPIRED before the day of the
+ *   database: the check of the GIT is asked about the NEW policy of the truck
+ *   and not about the old one.
+ */
+const GIT_REFUSAL = 'GIT: policy expired';
+
+/** The day of the database of the tests of the GIT - it is fixed. */
+const THE_DAY_OF_THE_DATABASE = '2026-12-04';
+
+/** The day of the delivery of the leg of the tests of the GIT. */
+const THE_DAY_OF_THE_DELIVERY = '2026-12-08';
+
+/** The day that the check of the GIT refuses - it is before the day of the database. */
+const THE_DAY_THAT_IS_REFUSED = '2026-11-30';
+
+/** The day that the check of the GIT allows - it is after the day of the delivery. */
+const THE_DAY_THAT_IS_ALLOWED = '2026-12-25';
 
 /** The text that tries to be a script - it is never a script. */
 const XSS = '<img src=x onerror=window.__xss=1>';
@@ -168,6 +192,72 @@ function gitListRequests(state: MockState): string[] {
   return requestsOf(state, 'transporter_vehicles')
     .filter((request) => request.query.includes('git_expiry=gte.'))
     .map((request) => `${request.method} ${request.query}`);
+}
+
+/**
+ * Makes the day of a control a day that is PARTIAL - the way a READER makes it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is WRITTEN into the control (fill()) is never the bad input of
+ *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
+ *   very same empty control with NO bad input at all.  Only the keyboard makes
+ *   the control say that it has the bad input - and the bad input is the only
+ *   thing that tells a PARTIAL day from a day that the reader cleared on
+ *   purpose.
+ *
+ * @param page    the page of the browser
+ * @param control the control of the day
+ * @param day     the day that the reader types first
+ */
+async function partialDay(page: Page, control: Locator, day: string): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // A DAY THAT IS A DAY ...
+  await control.fill(day);
+
+  // ... AND THEN ONE PART OF IT IS BACKSPACED AWAY WITH THE KEYBOARD.
+  await control.click();
+  await page.keyboard.press('Backspace');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+}
+
+/**
+ * The words of the headers of the table of a row - the head of its table.
+ *
+ * @param row the row of the table
+ * @returns the words of every header
+ */
+async function theHeadersOfTheTableOf(row: Locator): Promise<string[]> {
+  const headers = await row.locator('xpath=ancestor::table').locator('thead th').allTextContents();
+
+  return headers.map((text) => text.trim());
+}
+
+/**
+ * The cell of a row that is in the column of a header.
+ *
+ * @param row     the row of the table
+ * @param headers the headers of the table
+ * @param name    the name of the column
+ * @returns the cell of the column
+ */
+function theCellOf(row: Locator, headers: readonly string[], name: string): Locator {
+  const index = headers.indexOf(name);
+
+  if (index < 0) throw new Error(`the table has NO column of ${name}`);
+
+  return row.locator('td').nth(index);
 }
 
 // ---------------------------------------------------------------------------
@@ -4736,5 +4826,508 @@ test.describe('CX-1 .. CX-6: the Cancel of a form of UI-5 does not invalidate th
     expect(stored?.full_name).toBe(DRIVER_UI5_ONE.full_name);
     expect(insertCallsOf(state, 'transporter_drivers')).toHaveLength(0);
     expect(patchCallsOf(state, 'transporter_drivers')).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U5-DATE-CONTROLS AND U5-PARTIAL-DATE: THE DAYS OF THE TRUCKS AND OF THE
+// DRIVERS ARE THE DAYS OF THE BROWSER.
+//
+// WHAT IS PROVED HERE
+//   * the expiry of the GIT of a truck and the expiry of the licence of a
+//     driver are the DATE CONTROLS OF THE BROWSER - input[type=date] - in the
+//     CREATE of the form and in the EDIT of it;
+//   * a day that the reader typed IN HALF - a day that the control of the
+//     browser calls the bad input - is refused in front of the reader with the
+//     exact words 'Enter the date in full, or clear the field.' and NOTHING
+//     goes out: no POST and no PATCH of the trucks and of the drivers.
+//
+// WHY IT IS RED ON THE BASE
+//   The controls of the base are TEXT controls: they carry the text that was
+//   typed and they know NOTHING of the bad input of the browser.  A text
+//   control can never carry the bad input - and a day that was typed in half
+//   is a day that the base refuses with the very same words, so the refusal
+//   alone proves nothing: the CONTROL has to be the day of the browser.
+// ---------------------------------------------------------------------------
+
+test.describe('U5-DATE-CONTROLS and U5-PARTIAL-DATE: the days of UI-5', () => {
+  test('U5-DATE-CONTROLS: the CREATE and the EDIT of a truck and of a driver carry the date controls of the browser', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    // THE CREATE OF A TRUCK - the two days of the policy of the GIT.
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const create = page.locator(FORM.truckCreate);
+
+    await expect(create).toHaveCount(1);
+    await expect(
+      create.locator('input[name="git_expiry"]'),
+      'the GIT expiry of the CREATE of a truck is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+    await expect(
+      create.locator('input[name="git_contingent_expiry"]'),
+      'the contingent expiry of the CREATE of a truck is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+
+    await create.getByRole('button', { name: /^cancel$/i }).click();
+    await expect(create).toHaveCount(0);
+
+    // THE EDIT OF A TRUCK - the two days of the policy of the GIT.
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const edit = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(edit).toHaveCount(1);
+    await expect(
+      edit.locator('input[name="git_expiry"]'),
+      'the GIT expiry of the EDIT of a truck is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+    await expect(
+      edit.locator('input[name="git_contingent_expiry"]'),
+      'the contingent expiry of the EDIT of a truck is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+
+    await edit.getByRole('button', { name: /^cancel$/i }).click();
+    await expect(edit).toHaveCount(0);
+
+    // THE CREATE OF A DRIVER - the day of the licence.
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const driverCreate = page.locator(FORM.driverCreate);
+
+    await expect(driverCreate).toHaveCount(1);
+    await expect(
+      driverCreate.locator('input[name="licence_expiry"]'),
+      'the expiry of the licence of the CREATE of a driver is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+
+    await driverCreate.getByRole('button', { name: /^cancel$/i }).click();
+    await expect(driverCreate).toHaveCount(0);
+
+    // THE EDIT OF A DRIVER - the day of the licence.
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const driverEdit = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(driverEdit).toHaveCount(1);
+    await expect(
+      driverEdit.locator('input[name="licence_expiry"]'),
+      'the expiry of the licence of the EDIT of a driver is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+  });
+
+  test('U5-PARTIAL-DATE: a day that is PARTIAL is refused and NOTHING goes out (the truck)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK PARTIAL');
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the control of
+    // the browser refuses the day and its value becomes '' (the bad input of
+    // the control).
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not a NULL that clears the day of
+    // a row that the reader never asked to clear.
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+    expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+    expect(
+      restCallsOf(state, 'transporter_vehicles').filter(
+        (call) => call.method === 'POST' || call.method === 'PATCH',
+      ),
+    ).toEqual([]);
+  });
+
+  test('U5-PARTIAL-DATE: a day that is PARTIAL is refused and NOTHING goes out (the driver)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Partial');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-PARTIAL');
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="licence_expiry"]'), '2027-07-01');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(insertCallsOf(state, 'transporter_drivers')).toEqual([]);
+    expect(patchCallsOf(state, 'transporter_drivers')).toEqual([]);
+    expect(
+      restCallsOf(state, 'transporter_drivers').filter(
+        (call) => call.method === 'POST' || call.method === 'PATCH',
+      ),
+    ).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U5-CHILD-METADATA: THE TRUCKS AND THE DRIVERS CARRY THEIR ID, THEIR MAKER
+// AND THEIR MOMENT AS READ ONLY.
+//
+// WHAT IS PROVED HERE
+//   * the table of the trucks and the table of the drivers carry the columns
+//     'Id', 'Created by' and 'Created at' - with the values that the API
+//     already reads (id, created_by and created_at) and with the headers that
+//     carry the same words;
+//   * a metadata that is NULL is shown as the dash of the interface - '-';
+//   * the cells are READ ONLY: there is NO control in them.
+//
+// WHY IT IS RED ON THE BASE
+//   The columns are NOT there: the base shows the registration, the policy,
+//   the cover and the expiries of the truck and the name, the licence and the
+//   phone of the driver - and NOT the id, the maker and the moment of them.
+// ---------------------------------------------------------------------------
+
+test.describe('U5-CHILD-METADATA: the metadata of the trucks and of the drivers', () => {
+  test('U5-CHILD-METADATA: the tables of the trucks and of the drivers carry the id, the maker and the moment as READ ONLY', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    // A ROW WITHOUT THE METADATA - the dash of the interface.
+    state.vehicles = [
+      ...state.vehicles,
+      {
+        id: '88888888-8888-4888-8888-000000000013',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        registration: 'E2E UI5 TRUCK 04',
+        git_policy_number: 'E2E-GIT-UI5-004',
+        git_insurer: 'E2E UI5 Insurer Four',
+        git_cover_limit_zar: '100000.00',
+        git_expiry: '2026-12-13',
+        git_contingent_expiry: null,
+        created_by: null,
+        created_at: null,
+      },
+    ];
+
+    state.drivers = [
+      ...state.drivers,
+      {
+        id: '99999999-9999-4999-8999-000000000013',
+        transporter_id: TRANSPORTER_UI5_ONE.id,
+        full_name: 'E2E UI5 Driver Delta',
+        licence_number: 'E2E-LIC-UI5-004',
+        licence_expiry: null,
+        phone: null,
+        created_by: null,
+        created_at: null,
+      },
+    ];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    // THE TABLE OF THE TRUCKS.
+    const truck = page.locator(`tr[data-id="${TRUCK_UI5_ONE.id}"]`);
+
+    await expect(truck).toHaveCount(1);
+
+    const headOfTheTrucks = await theHeadersOfTheTableOf(truck);
+
+    expect(headOfTheTrucks, 'the table of the trucks has NO column of the id').toContain('Id');
+    expect(headOfTheTrucks, 'the table of the trucks has NO column of the maker').toContain(
+      'Created by',
+    );
+    expect(headOfTheTrucks, 'the table of the trucks has NO column of the moment').toContain(
+      'Created at',
+    );
+
+    await expect(theCellOf(truck, headOfTheTrucks, 'Id')).toHaveText(TRUCK_UI5_ONE.id);
+    await expect(theCellOf(truck, headOfTheTrucks, 'Created by')).toHaveText(
+      TRUCK_UI5_ONE.created_by as string,
+    );
+    await expect(theCellOf(truck, headOfTheTrucks, 'Created at')).toHaveText(
+      TRUCK_UI5_ONE.created_at as string,
+    );
+
+    // THE ROW WITHOUT THE METADATA - THE DASH.
+    const truckWithout = page.locator('tr[data-id="88888888-8888-4888-8888-000000000013"]');
+
+    await expect(truckWithout).toHaveCount(1);
+    await expect(theCellOf(truckWithout, headOfTheTrucks, 'Created by')).toHaveText(DASH);
+    await expect(theCellOf(truckWithout, headOfTheTrucks, 'Created at')).toHaveText(DASH);
+
+    // READ ONLY - there is NO control in the row of the truck.
+    await expect(truck.locator('input')).toHaveCount(0);
+    await expect(truck.locator('select')).toHaveCount(0);
+
+    // THE TABLE OF THE DRIVERS.
+    const driver = page.locator(`tr[data-id="${DRIVER_UI5_ONE.id}"]`);
+
+    await expect(driver).toHaveCount(1);
+
+    const headOfTheDrivers = await theHeadersOfTheTableOf(driver);
+
+    expect(headOfTheDrivers, 'the table of the drivers has NO column of the id').toContain('Id');
+    expect(headOfTheDrivers, 'the table of the drivers has NO column of the maker').toContain(
+      'Created by',
+    );
+    expect(headOfTheDrivers, 'the table of the drivers has NO column of the moment').toContain(
+      'Created at',
+    );
+
+    await expect(theCellOf(driver, headOfTheDrivers, 'Id')).toHaveText(DRIVER_UI5_ONE.id);
+    await expect(theCellOf(driver, headOfTheDrivers, 'Created by')).toHaveText(
+      DRIVER_UI5_ONE.created_by as string,
+    );
+    await expect(theCellOf(driver, headOfTheDrivers, 'Created at')).toHaveText(
+      DRIVER_UI5_ONE.created_at as string,
+    );
+
+    // THE ROW WITHOUT THE METADATA - THE DASH.
+    const driverWithout = page.locator('tr[data-id="99999999-9999-4999-8999-000000000013"]');
+
+    await expect(driverWithout).toHaveCount(1);
+    await expect(theCellOf(driverWithout, headOfTheDrivers, 'Created by')).toHaveText(DASH);
+    await expect(theCellOf(driverWithout, headOfTheDrivers, 'Created at')).toHaveText(DASH);
+
+    // READ ONLY - there is NO control in the row of the driver.
+    await expect(driver.locator('input')).toHaveCount(0);
+    await expect(driver.locator('select')).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U5-GIT-ROLLBACK: A REFUSED CHANGE OF THE POLICY LEAVES THE TRUCK EXACTLY AS
+// IT WAS.
+//
+// WHAT IS PROVED HERE
+//   * the check of the database refuses the policy of a truck that carries a
+//     leg - and the words of the refusal are shown to the reader UNCHANGED;
+//   * a REFUSED change moves NOTHING: every field of the truck of the fake is
+//     exactly the field of before - and the truck of the screen is the truck
+//     of before after a fresh read of the detail;
+//   * an ALLOWED change is committed: the new day is the day of the truck of
+//     the fake and the day of the screen after a fresh read of the detail.
+//
+// WHY IT IS RED ON THE BASE
+//   The fake of the database writes the fields of the reader on the row of the
+//   truck BEFORE it asks the check of the GIT - so a write that the check
+//   refuses leaves the truck of the fake CHANGED: the day of the policy is the
+//   day that the check refused and the row of the screen shows it after the
+//   next read.
+// ---------------------------------------------------------------------------
+
+/**
+ * Puts a load and a leg in the state of the fake - the leg carries the truck
+ * and the day of the delivery of it.
+ *
+ * @param state   the state of the fake
+ * @param truckId the id of the truck of the leg
+ * @param mark    the mark of the load and of the leg
+ */
+function withTheLegOfTheTruck(state: MockState, truckId: string, mark: string): MockState {
+  const loadId = `dddddddd-0000-4000-8000-0000000000${mark}`;
+  const legId = `eeeeeeee-0000-4000-8000-0000000000${mark}`;
+
+  state.loads = [
+    ...state.loads,
+    {
+      id: loadId,
+      loadcon: `E2E UI5 LOAD GIT ${mark}`,
+      kind: null,
+      status: null,
+      notes: null,
+      load_value_zar: 100000,
+    },
+  ];
+
+  state.legs = [
+    ...state.legs,
+    {
+      id: legId,
+      load_id: loadId,
+      seq: 1,
+      status: null,
+      delivery_date: THE_DAY_OF_THE_DELIVERY,
+      vehicle_id: truckId,
+    },
+  ];
+
+  return state;
+}
+
+test.describe('U5-GIT-ROLLBACK: the check of the GIT of the database', () => {
+  test('U5-GIT-ROLLBACK: a refused change of the policy leaves the truck EXACTLY as it was', async ({
+    context,
+    page,
+  }) => {
+    const state = withTheLegOfTheTruck(withUi5Rows(freshState()), TRUCK_UI5_ONE.id, '01');
+
+    state.role = 'administration';
+
+    // THE DAY OF THE DATABASE - it is fixed, so that the check of the GIT does
+    // not depend on the day of the machine.
+    state.todayOfSast = THE_DAY_OF_THE_DATABASE;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE POLICY THAT THE CHECK OF THE DATABASE REFUSES - the day of the
+    // policy is before the day of the database.
+    await form.locator('input[name="git_expiry"]').fill(THE_DAY_THAT_IS_REFUSED);
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // THE WRITE WENT OUT - and the answer of the server was a refusal.
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    // THE WORDS OF THE SERVER - they are shown UNCHANGED.
+    await expect(page.getByRole('alert').filter({ hasText: GIT_REFUSAL })).toHaveCount(1);
+
+    // THE ROW OF THE FAKE IS EXACTLY THE ROW OF BEFORE - the refusal moved
+    // NOTHING.
+    const stored = state.vehicles.find((vehicle) => vehicle.id === TRUCK_UI5_ONE.id);
+
+    expect(stored?.git_expiry, 'the refused write changed the day of the policy').toBe(
+      TRUCK_UI5_ONE.git_expiry,
+    );
+    expect(stored?.git_contingent_expiry).toBe(TRUCK_UI5_ONE.git_contingent_expiry);
+    expect(stored?.registration).toBe(TRUCK_UI5_ONE.registration);
+    expect(stored?.git_policy_number).toBe(TRUCK_UI5_ONE.git_policy_number);
+    expect(stored?.git_insurer).toBe(TRUCK_UI5_ONE.git_insurer);
+    expect(stored?.git_cover_limit_zar).toBe(TRUCK_UI5_ONE.git_cover_limit_zar);
+    expect(stored?.created_by).toBe(TRUCK_UI5_ONE.created_by);
+    expect(stored?.created_at).toBe(TRUCK_UI5_ONE.created_at);
+    expect(stored).toEqual(TRUCK_UI5_ONE);
+
+    // A FRESH READ OF THE DETAIL - the truck of the screen is the truck of
+    // before.
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    const onScreen = page.locator(`tr[data-id="${TRUCK_UI5_ONE.id}"]`);
+
+    await expect(onScreen).toHaveCount(1);
+    await expect(
+      onScreen,
+      'the truck of the screen carries the day that the check refused',
+    ).toContainText(TRUCK_UI5_ONE.git_expiry as string);
+    await expect(onScreen).not.toContainText(THE_DAY_THAT_IS_REFUSED);
+  });
+
+  test('U5-GIT-ROLLBACK: a change that the check of the database ALLOWS is committed', async ({
+    context,
+    page,
+  }) => {
+    const state = withTheLegOfTheTruck(withUi5Rows(freshState()), TRUCK_UI5_TWO.id, '02');
+
+    state.role = 'administration';
+
+    state.todayOfSast = THE_DAY_OF_THE_DATABASE;
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 02' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_TWO.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY THAT THE CHECK OF THE DATABASE ALLOWS - it is after the day of
+    // the database and after the day of the delivery of the leg.
+    await form.locator('input[name="git_expiry"]').fill(THE_DAY_THAT_IS_ALLOWED);
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    // NO REFUSAL - the form is gone and the write is the day of the truck.
+    await expect(page.getByRole('alert').filter({ hasText: GIT_REFUSAL })).toHaveCount(0);
+    await expect(form).toHaveCount(0);
+
+    const stored = state.vehicles.find((vehicle) => vehicle.id === TRUCK_UI5_TWO.id);
+
+    expect(stored?.git_expiry).toBe(THE_DAY_THAT_IS_ALLOWED);
+
+    // A FRESH READ OF THE DETAIL - the day of the screen is the day of the
+    // write.
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    const onScreen = page.locator(`tr[data-id="${TRUCK_UI5_TWO.id}"]`);
+
+    await expect(onScreen).toHaveCount(1);
+    await expect(onScreen).toContainText(THE_DAY_THAT_IS_ALLOWED);
   });
 });

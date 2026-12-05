@@ -672,3 +672,461 @@ test.describe('the decision that was thrown away (MD1)', () => {
     expect(state.approvalRequests[0].status).toBe('pending');
   });
 });
+
+// ---------------------------------------------------------------------------
+// SF-A - THE FLAG OF THE PAGE OF NO ACCESS THAT LIVES ON (D-STALEFLAG)
+// ---------------------------------------------------------------------------
+
+/**
+ * The path of the page of the browser - the path and not the whole address.
+ *
+ * @param page the page of the browser
+ * @returns the path
+ */
+function thePathOfThePage(page: Page): string {
+  return new URL(page.url()).pathname;
+}
+
+/**
+ * The reads of the table of the transporters that the browser has made.
+ *
+ * @param state the state of the fake
+ * @returns the number of the reads
+ */
+function theTransporterReads(state: MockState): number {
+  return theReadsOf(state, 'transporters');
+}
+
+test.describe('the flag of the page of no access that lives on (D-STALEFLAG)', () => {
+  test('D-STALEFLAG-1: the reader that lost his interface reaches /no-access and the NEXT reader is NOT bounced', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+    await listenForSessions(page);
+    await openTheSection(page);
+
+    // THE ROW OF THE READER SAYS THAT HE IS NOT ACTIVE ANY MORE.
+    state.active = false;
+
+    // AND THE READ OF THE TRANSPORTER ANSWERS WITH NO ROW AT ALL - the
+    // answer of the RLS of a row that the reader may not read: 200 with an
+    // empty list and NEVER a refusal.
+    state.transporters = state.transporters.filter(
+      (transporter) => transporter.id !== TRANSPORTER_UI7_ONE.id,
+    );
+
+    await theTokenOfTheReaderIsRefreshed(page, state);
+
+    await nothingCame(page, state);
+
+    // THE READER THAT LOST HIS INTERFACE IS ON THE PAGE OF NO ACCESS.
+    //
+    // RED on the base: the paint of the detail that ends early does not take
+    // the flag with it - the reader is left on the LIST of the transporters
+    // and the flag lives on for the NEXT reader.
+    expect(
+      thePathOfThePage(page),
+      'the reader that lost his interface is not on the page of no access',
+    ).toBe('/no-access');
+
+    // THE NEXT READER IS AN ACTIVE READER AND THE ROW OF THE TRANSPORTER IS
+    // THERE AGAIN.
+    state.activeOfTheSecondUser = true;
+
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+    await waitForTheSessionOf(page, USER_ID_TWO);
+
+    await nothingCame(page, state);
+
+    // THE FIRST WALK OF THE NEXT READER - the link of the list of the
+    // transporters.  THE PAGE IS NOT RELOADED: the flag of the base lives in
+    // the memory of the tab and a reload would take it away.
+    const link = page.getByRole('link', { name: 'Transporters' });
+
+    await expect(link).toBeVisible();
+
+    await link.click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-UI7-0001' })
+      .getByRole('button', { name: /^open$/i })
+      .click();
+
+    await nothingCame(page, state);
+
+    // THE NEXT READER STAYS ON THE DETAIL THAT HE ASKED FOR - the flag of the
+    // reader that is gone does not bounce him.
+    expect(
+      thePathOfThePage(page),
+      'the next reader was bounced away from the detail that he asked for',
+    ).toBe(`/transporters/${TRANSPORTER_UI7_ONE.id}`);
+  });
+
+  test('D-STALEFLAG-2: the read that FAILED also reaches /no-access and the NEXT reader is NOT bounced', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+    await listenForSessions(page);
+    await openTheSection(page);
+
+    // THE ROW OF THE READER SAYS THAT HE IS NOT ACTIVE ANY MORE.
+    state.active = false;
+
+    // AND THE READ OF THE TRANSPORTER IS BROKEN - the answer of the server is
+    // the plain object of PostgREST.
+    state.readFailures['transporters'] = 500;
+
+    await theTokenOfTheReaderIsRefreshed(page, state);
+
+    await nothingCame(page, state);
+
+    // THE READER THAT LOST HIS INTERFACE IS ON THE PAGE OF NO ACCESS - and
+    // NOT on the error of the read that failed.
+    //
+    // RED on the base: the early exit of the paint of the detail does not
+    // take the flag with it.
+    expect(
+      thePathOfThePage(page),
+      'the reader that lost his interface is not on the page of no access',
+    ).toBe('/no-access');
+
+    // THE READ OF THE NEXT READER IS FINE AGAIN.
+    delete state.readFailures['transporters'];
+
+    state.activeOfTheSecondUser = true;
+
+    await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+    await waitForTheSessionOf(page, USER_ID_TWO);
+
+    await nothingCame(page, state);
+
+    const link = page.getByRole('link', { name: 'Transporters' });
+
+    await expect(link).toBeVisible();
+
+    await link.click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-UI7-0001' })
+      .getByRole('button', { name: /^open$/i })
+      .click();
+
+    await nothingCame(page, state);
+
+    // THE NEXT READER OPENS THE DETAIL AND STAYS ON IT.
+    expect(
+      thePathOfThePage(page),
+      'the next reader was bounced away from the detail that he asked for',
+    ).toBe(`/transporters/${TRANSPORTER_UI7_ONE.id}`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SF-B AND SF-C - THE PRE-READ OF THE PREPARATION OF A REQUEST (D-PREREAD)
+// ---------------------------------------------------------------------------
+
+/** The note of the tests of the preparation - it belongs to nobody at all. */
+const NOTE_OF_A = 'A note that belongs to the first reader';
+
+/**
+ * The controls of the form of the preparation - the nodes THEMSELVES and not
+ * the locators of them: a locator finds the control of the form that is on
+ * the screen NOW and a form that was painted again has other controls.
+ *
+ * @param page the page of the browser
+ */
+async function rememberTheControlsOfTheForm(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      __pr20Controls?: (HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement)[];
+    };
+
+    const form = document.querySelector('form[data-form="approval-create:transporter_approval"]');
+
+    win.__pr20Controls =
+      form === null
+        ? []
+        : (Array.from(
+            form.querySelectorAll('input, select, textarea, button'),
+          ) as (HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement)[]);
+  });
+}
+
+/**
+ * The flag of 'disabled' of the controls that were remembered - a control
+ * that was disabled and that was never given back carries the flag even
+ * when its form left the screen.
+ *
+ * @param page the page of the browser
+ * @returns the flags
+ */
+async function theDisabledFlagsOfTheRememberedControls(page: Page): Promise<boolean[]> {
+  return page.evaluate(() => {
+    const win = window as unknown as {
+      __pr20Controls?: (HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement)[];
+    };
+
+    return (win.__pr20Controls ?? []).map((control) => control.disabled);
+  });
+}
+
+test.describe('the pre-read of the preparation of a request (D-PREREAD)', () => {
+  test('D-PREREAD-USER: the note of A is NEVER the request of B', async ({ context, page }) => {
+    const state = withUi7Rows(freshState());
+
+    // A IS A MANAGEMENT - he may raise a request of the approval of a
+    // transporter.
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+    await listenForSessions(page);
+    await openTheSection(page);
+
+    // A OPENS THE PREPARATION AND TYPES A NOTE OF HIS OWN.
+    await page.getByRole('button', { name: /^request transporter approval$/i }).click();
+
+    const form = theFormOfTheCreate(page, OPERATIONS.transporter);
+
+    await expect(form).toBeVisible();
+
+    await theNoteOfThePreparation(page, OPERATIONS.transporter).fill(NOTE_OF_A);
+
+    // THE READ OF THE TARGET IS HELD - the preparation reads the target
+    // BEFORE it asks for the request.
+    const readsBefore = theTransporterReads(state);
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await theHeldReadCame(state, 'transporters', readsBefore);
+
+      // B SIGNS IN IN ANOTHER TAB - the session of a browser is shared by its
+      // tabs.
+      await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+      await waitForTheSessionOf(page, USER_ID_TWO);
+
+      // THE READ OF THE TARGET IS ANSWERED NOW - and the reader of the
+      // preparation is B.
+      release();
+    } finally {
+      release();
+    }
+
+    await nothingCame(page, state);
+
+    // NO REQUEST WENT OUT - the pre-read of A belongs to A and A is gone.
+    //
+    // GREEN on the base: the token of the open moves with the reader and the
+    // answer that comes late paints nothing.  RED on the mutant MT2 - the
+    // check of the token after the pre-read is the thing that stops it.
+    expect(
+      theInsertsOfTheRequests(state),
+      'a request went out under the session of the OTHER reader',
+    ).toEqual([]);
+
+    expect(state.approvalRequests, 'a request of the other reader was created').toEqual([]);
+
+    // AND THE NOTE OF A IS NOWHERE - it may never become the request of B.
+    expect(
+      state.approvalRequests.filter((request) => request.note === NOTE_OF_A),
+      'the note of A became a request',
+    ).toEqual([]);
+  });
+
+  test('D-PREREAD-USER (CONTROL): without a change of the reader the request goes out ONCE, with the note of the reader', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^request transporter approval$/i }).click();
+
+    const form = theFormOfTheCreate(page, OPERATIONS.transporter);
+
+    await expect(form).toBeVisible();
+
+    await theNoteOfThePreparation(page, OPERATIONS.transporter).fill(NOTE_OF_A);
+
+    const readsBefore = theTransporterReads(state);
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      await theHeldReadCame(state, 'transporters', readsBefore);
+
+      // THE READ IS ANSWERED AND THE READER IS STILL THE SAME READER.
+      release();
+    } finally {
+      release();
+    }
+
+    await theWriteCame(state, 'POST', 1);
+    await nothingCame(page, state);
+
+    // EXACTLY ONE REQUEST - with the note of the reader and with HIS id.
+    expect(theInsertsOfTheRequests(state)).toHaveLength(1);
+
+    const row = state.approvalRequests[state.approvalRequests.length - 1];
+
+    expect(row.note).toBe(NOTE_OF_A);
+    expect(row.requested_by).toBe(USER_ID);
+  });
+
+  test('D-PREREAD-CONTROLS: the note, the Save and the Cancel are HELD while the pre-read is on its way', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^request transporter approval$/i }).click();
+
+    const form = theFormOfTheCreate(page, OPERATIONS.transporter);
+
+    await expect(form).toBeVisible();
+
+    const note = theNoteOfThePreparation(page, OPERATIONS.transporter);
+    const save = form.getByRole('button', { name: /^save$/i });
+    const cancel = form.getByRole('button', { name: /^cancel$/i });
+
+    await note.fill(NOTE_OF_A);
+
+    const readsBefore = theTransporterReads(state);
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      await save.click();
+
+      await theHeldReadCame(state, 'transporters', readsBefore);
+
+      // THE CONTROLS OF THE FORM ARE HELD - the reader may not type, may not
+      // save a second time and may not press a Cancel that does nothing at
+      // all.
+      //
+      // RED on the base: the form of the preparation leaves the Cancel
+      // enabled and the click on it is a silent no-op.
+      await expect(note).toBeDisabled();
+      await expect(save).toBeDisabled();
+      await expect(cancel).toBeDisabled();
+
+      release();
+    } finally {
+      release();
+    }
+
+    await theWriteCame(state, 'POST', 1);
+    await nothingCame(page, state);
+
+    // THE SAVE THAT WAS STARTED IS NOT QUEUED AND NOT CANCELLED - it goes
+    // through ONCE, with the note that the reader typed.
+    expect(theInsertsOfTheRequests(state)).toHaveLength(1);
+
+    const row = state.approvalRequests[state.approvalRequests.length - 1];
+
+    expect(row.note).toBe(NOTE_OF_A);
+    expect(row.requested_by).toBe(USER_ID);
+  });
+
+  test('D-PREREAD-FAILURE (CONTROL): the pre-read that FAILED says the words of the server, sends NO request and gives the controls back', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^request transporter approval$/i }).click();
+
+    const form = theFormOfTheCreate(page, OPERATIONS.transporter);
+
+    await expect(form).toBeVisible();
+
+    const note = theNoteOfThePreparation(page, OPERATIONS.transporter);
+    const save = form.getByRole('button', { name: /^save$/i });
+
+    await note.fill(NOTE_OF_A);
+
+    // THE CONTROLS OF THE FORM ARE REMEMBERED - they are the nodes themselves.
+    await rememberTheControlsOfTheForm(page);
+
+    // THE HELD READ OF THE TARGET FAILS - the answer of the server is the
+    // plain object of PostgREST.
+    state.heldReadFailures['transporters'] = 500;
+
+    const readsBefore = theTransporterReads(state);
+
+    const release = holdTable(state, 'transporters');
+
+    try {
+      await save.click();
+
+      await theHeldReadCame(state, 'transporters', readsBefore);
+
+      release();
+    } finally {
+      release();
+    }
+
+    await nothingCame(page, state);
+
+    // THE WORDS OF THE SERVER - and not the words of the storage.
+    const alerts = (await theAlerts(page)).join(' | ');
+
+    expect(
+      alerts,
+      `the alert does not carry the words of the error of the server: ${alerts}`,
+    ).toContain('the fake database is broken');
+
+    // NO REQUEST WENT OUT.
+    expect(theInsertsOfTheRequests(state)).toEqual([]);
+
+    // THE CONTROLS OF THE FORM ARE GIVEN BACK - the reader may type, save and
+    // cancel again.  A form that was disabled and that was never given back
+    // keeps its flag even when it left the screen.
+    const flags = await theDisabledFlagsOfTheRememberedControls(page);
+
+    expect(flags, 'a control of the form was never given back').not.toContain(true);
+
+    // AND THE DRAFT OF THE READER IS STILL THERE.
+    await expect(theNoteOfThePreparation(page, OPERATIONS.transporter)).toHaveValue(NOTE_OF_A);
+  });
+});

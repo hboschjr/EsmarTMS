@@ -31,22 +31,35 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //
 // THE SEED
 //   The rows of the tests are the rows of web/e2e/seed.sql:
-//   * 'E2E ui3 over-cover' - an ACTIVE ML with TWO legs on the dedicated truck
-//     'E2E-UI3-01', whose cover is below the value of the load.  The delivery
-//     of the load is refused with 'GIT: load value exceeds cover' until
-//     MANAGEMENT grants BOTH legs - the grant of ONE leg carries nothing.
 //   * 'E2E ui3 closed' - a CANCELLED LC whose leg is cancelled with it and
 //     carries the snapshot of the GIT of its truck.
 //   * 'E2E ui4 closed-leg' - a CANCELLED LC whose leg is cancelled with it,
 //     carries the snapshot of the GIT of its truck, carries the two ADDRESSES
 //     of the leg and a DEDICATED truck and a DEDICATED driver of a DEDICATED
 //     transporter - the row that MANAGEMENT edits with a reason.
+//   * the truck 'E2E-UI3-01' of the transporter of the seed - the DEDICATED
+//     LOW-COVER truck whose cover (1000.00) is BELOW the value of the loads
+//     (50000.00), so the invariant of the GIT refuses the load of it without
+//     a grant of MANAGEMENT.
+//
+// THE OVER-COVER SCENARIO IS OWNED BY THE TESTS NOW
+//   The seed does NOT make an ACTIVE ML of the over-cover any more: the
+//   active load, its legs, its grants of the seed, its activation and the
+//   voiding of its second grant are NOT in the seed.  The three tests of the
+//   grants make their OWN draft ML through the interface of the application -
+//   the notes of the load carry the suffix of the run, so two runs never meet
+//   each other - and every test uses ITS OWN load, its OWN legs and ITS OWN
+//   grants.  The order of the tests is NOT part of the contract any more.
+//
+// THE LIVE SUITE IS A SUBSET OF THE WIDER MATRIX
+//   The exact over-cover DELIVERY refusal is covered by the mocked flow of
+//   UI-3 and by the live flow 'E2E git-block' of UI-1.  PR20 does NOT claim
+//   an identical live delivery scenario.
 //
 // THE TESTS ARE REPEATABLE
 //   They never delete anything: the grant of a leg is a new row every time and
-//   the edit of a closed row is a new audit row every time.  The scenario of
-//   the over-cover ML is consumed by its delivery - the seed makes a NEW load
-//   for the scenario on the next run.
+//   the edit of a closed row is a new audit row every time.  The load of a run
+//   carries the suffix of the run and it is never consumed by another run.
 //
 // THE DETAIL BEFORE THE FIRST CLICK
 //   The application changes the address of the page before it paints the detail
@@ -62,7 +75,6 @@ type Role = (typeof ROLES)[number];
 
 /** The notes of the loads of the tests. */
 const NOTES = {
-  overCover: 'E2E ui3 over-cover',
   closed: 'E2E ui3 closed',
   closedLeg: 'E2E ui4 closed-leg',
 } as const;
@@ -74,10 +86,51 @@ const NOTES = {
  * the status tells the rows of the SAME notes apart.
  */
 const STATUS = {
-  overCover: 'active',
   closed: 'cancelled',
   closedLeg: 'cancelled',
 } as const;
+
+/** The registration of the dedicated low-cover truck of the seed. */
+const LOW_COVER_TRUCK = 'E2E-UI3-01';
+
+/** The name of the transporter of the seed. */
+const SEED_TRANSPORTER = 'E2E Test Transporter';
+
+/** The name of the customer of the seed. */
+const SEED_CUSTOMER = 'E2E Test Customer';
+
+/** The value of the load of the over-cover - it is OVER the cover of the truck. */
+const VALUE_OF_THE_OVER_COVER = '50000.00';
+
+/**
+ * The notes of the load of THIS run.
+ *
+ * THE SUFFIX OF THE RUN
+ *   The load of a run is its own: the notes carry the moment of the run and a
+ *   piece of chance, so two runs on the same build project never meet each
+ *   other and a test never reads the load of another run.
+ *
+ * @returns the notes of the load of this run
+ */
+function theNotesOfTheRun(): string {
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  return `E2E ui3 over-cover run ${suffix}`;
+}
+
+/**
+ * The day of the delivery of the leg of the run - it is in the future, so the
+ * expiry of the truck of the seed is over it.
+ *
+ * @returns the day - 'YYYY-MM-DD'
+ */
+function theDayOfTheDelivery(): string {
+  const day = new Date();
+
+  day.setDate(day.getDate() + 10);
+
+  return day.toISOString().slice(0, 10);
+}
 
 /** The refusal of the GIT that the database really produces. */
 const GIT_COVER = 'GIT: load value exceeds cover';
@@ -216,6 +269,82 @@ async function openLoad(page: Page, notes: string, status: string): Promise<void
 }
 
 /**
+ * Creates a DRAFT ML of the run through the interface and opens it.
+ *
+ * THE LOAD IS OWNED BY THE RUN
+ *   The seed does not make the over-cover load any more: the test makes its
+ *   own load, with its own notes, and it opens its own detail.
+ *
+ * @param page  the page of the browser
+ * @param notes the notes of the load of the run
+ */
+async function createTheDraftLoadOfTheRun(page: Page, notes: string): Promise<void> {
+  await page.goto('/loads');
+
+  await page.getByRole('button', { name: /^create load$/i }).click();
+
+  const form = page.locator('form[data-form="load-create"]');
+
+  await expect(form).toBeVisible();
+
+  // THE KIND IS AN ML - the over-cover of the seed was an ML.
+  await form.locator('select[name="kind"]').selectOption('ML');
+  await form.locator('select[name="customer_id"]').selectOption({ label: SEED_CUSTOMER });
+  await form.locator('input[name="notes"]').fill(notes);
+  await form.locator('input[name="load_value_zar"]').fill(VALUE_OF_THE_OVER_COVER);
+  await form.locator('input[name="depot"]').fill(`E2E ui3 depot of the run ${notes}`);
+  await form.locator('input[name="controller"]').fill(`E2E ui3 controller of the run ${notes}`);
+
+  await form.getByRole('button', { name: /^save$/i }).click();
+
+  await expect(form).toHaveCount(0);
+
+  // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE.
+  await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}/);
+  await expect(notesOfTheLoad(page)).toHaveText(notes);
+}
+
+/**
+ * Adds a leg to the load of the page - the leg names the transporter of the
+ * seed, it carries the DEDICATED LOW-COVER truck and its delivery is in the
+ * future.
+ *
+ * THE TRUCK OF THE LEG
+ *   The truck of a leg is chosen when the leg is MADE: the form of the leg
+ *   carries the pick-list of the trucks of the transporter of the leg and the
+ *   form of the EDIT of a leg carries no truck at all.  The grant NEVER
+ *   assigns a truck - the grant carries the SNAPSHOT of the truck of the leg
+ *   and the leg keeps the truck that it was made with.
+ *
+ * @param page the page of the browser
+ */
+async function addTheLegOfTheRun(page: Page): Promise<void> {
+  await loadCard(page).getByRole('button', { name: /^add leg$/i }).click();
+
+  const form = page.locator('form[data-form="leg-add"]');
+
+  await expect(form).toBeVisible();
+
+  await form.locator('select[name="transporter_id"]').selectOption({ label: SEED_TRANSPORTER });
+
+  // THE PICK-LISTS OF THE TRANSPORTER - the trucks of the transporter arrive
+  // after the transporter was chosen.
+  await expect(form.locator('select[name="vehicle_id"] option')).not.toHaveCount(1);
+
+  await form
+    .locator('select[name="vehicle_id"]')
+    .selectOption({ label: LOW_COVER_TRUCK });
+
+  await form.locator('input[name="delivery_date"]').fill(theDayOfTheDelivery());
+  await form.locator('input[name="loading_address"]').fill('E2E ui3 loading address of the run');
+  await form.locator('input[name="offloading_address"]').fill('E2E ui3 offloading address');
+
+  await form.getByRole('button', { name: /^save$/i }).click();
+
+  await expect(form).toHaveCount(0);
+}
+
+/**
  * The id of the load of the page - it is in the address of the detail.
  *
  * THE ID OF THE AUDIT ROW
@@ -262,6 +391,14 @@ async function grantLeg(page: Page, seq: number): Promise<void> {
   // THE LEG OF THE GRANT - the pick-list names the legs "Leg 1", "Leg 2" and
   // its first option is the empty one: the grant is for ONE leg.
   await form.locator('select[name="leg_id"]').selectOption({ label: `Leg ${seq}` });
+
+  // THE TRUCK OF THE GRANT - the grant carries the SNAPSHOT of the truck of
+  // the leg.  It does NOT assign the truck: the leg keeps the truck that it
+  // was made with.
+  await form
+    .locator('select[name="granted_vehicle_id"]')
+    .selectOption({ label: LOW_COVER_TRUCK });
+
   await form.locator('[name="reason"]').fill('E2E ui3 the customer confirmed the value');
   await form.locator('input[name="granted_value_zar"]').fill('50000.00');
   await form
@@ -297,34 +434,41 @@ async function deliveryDateOf(page: Page, seq: number): Promise<string> {
 }
 
 test.describe('the grants of the GIT - UI-3', () => {
-  // THE ORDER OF THE TESTS IS PART OF THE CONTRACT
-  //   The scenario of the over-cover ML is CONSUMED by its delivery: the
-  //   delivery closes the load and the seed makes a NEW one for the next run -
-  //   inside ONE run there is only ONE active load of the notes.
-  //
-  //   THE TEST THAT DELIVERS STAYS LAST: the two tests that only read need
-  //   that active load of the seed - with the grant of the seed on its leg 1 -
-  //   and the delivery of that load leaves nothing for a test that follows.
-  //   A test that only reads may never run after the one that delivers.
+  // THE ORDER OF THE TESTS IS NOT PART OF THE CONTRACT ANY MORE
+  //   Every test makes its OWN draft ML with the suffix of the run and every
+  //   test grants ITS OWN legs: nothing is shared and nothing is consumed.
 
   test('the history of the grants is on the screen of the leg', async ({ page }) => {
     skipWithoutPreview();
     skipWithout('MANAGEMENT');
 
-    await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.overCover, STATUS.overCover);
+    const notes = theNotesOfTheRun();
 
-    // THE REASON OF THE GRANT OF THE SEED IS ON THE SCREEN
-    await expect(page.getByText('E2E seed: a synthetic management grant for the browser tests')).toBeVisible();
+    await login(page, 'MANAGEMENT');
+    await createTheDraftLoadOfTheRun(page, notes);
+
+    await addTheLegOfTheRun(page);
+
+    // THE GRANT OF THE RUN - the reason of it is on the screen of the leg and
+    // it is the reason of THIS run.
+    await grantLeg(page, 1);
+
+    await expect(page.getByText('E2E ui3 the customer confirmed the value').first()).toBeVisible();
   });
 
   test('the roles that only read do NOT see the button that grants', async ({ page }) => {
     skipWithoutPreview();
     skipWithout('OPERATIONS');
 
-    await login(page, 'OPERATIONS');
-    await openLoad(page, NOTES.overCover, STATUS.overCover);
+    const notes = theNotesOfTheRun();
 
+    await login(page, 'OPERATIONS');
+    await createTheDraftLoadOfTheRun(page, notes);
+
+    await addTheLegOfTheRun(page);
+
+    // A ROLE THAT ONLY READS NEVER GRANTS - the button of the grant is not on
+    // the screen of the load that the test made.
     await expect(page.getByRole('button', { name: /^grant git override$/i })).toHaveCount(0);
   });
 
@@ -334,8 +478,19 @@ test.describe('the grants of the GIT - UI-3', () => {
     skipWithoutPreview();
     skipWithout('MANAGEMENT');
 
+    const notes = theNotesOfTheRun();
+
     await login(page, 'MANAGEMENT');
-    await openLoad(page, NOTES.overCover, STATUS.overCover);
+    await createTheDraftLoadOfTheRun(page, notes);
+
+    await addTheLegOfTheRun(page);
+    await addTheLegOfTheRun(page);
+
+    // THE ACTIVATION OF THE DRAFT - the load of the run becomes an active ML
+    // and the address of the page stays the address of the load.
+    await loadCard(page).getByRole('button', { name: /^activate$/i }).click();
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
 
     // THE DELIVERY IS REFUSED - the value of the load is over the cover of the
     // truck and the refusal of the database is shown UNCHANGED
@@ -358,6 +513,13 @@ test.describe('the grants of the GIT - UI-3', () => {
 
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByText(/^delivered$/i).first()).toBeVisible();
+
+    // AND THE GRANTS OF THE RUN ARE THE GRANTS OF THE SERVER - the two grants
+    // that the test made carry the policy of the low-cover truck and they
+    // carry the value of the load that is OVER that cover.
+    await page.reload();
+
+    await expect(page.getByText(LOW_COVER_TRUCK).first()).toBeVisible();
   });
 });
 

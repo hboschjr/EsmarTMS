@@ -24,7 +24,7 @@ name: db
 #     concurrency test and the upgrade test);
 #   * tests/race_r7.sh   - the races of the review round 7 (33 assertions),
 #     which scripts/test.sh does NOT run;
-#   * scripts/test-seed.sh - the seed of the suite (206 assertions), which
+#   * scripts/test-seed.sh - the seed of the suite (207 assertions), which
 #     scripts/test.sh does NOT run either.
 #
 # THE PINS (the workflow is immutable)
@@ -93,7 +93,7 @@ jobs:
       #   * tests/race_r7.sh    - the races of the review round 7 (33
       #     assertions): the raise of the value of a load against the cut of
       #     the cover and against the swap of the truck;
-      #   * scripts/test-seed.sh - the seed of the suite (206 assertions).
+      #   * scripts/test-seed.sh - the seed of the suite (207 assertions).
       #
       # Both of them use the database of the runner and the env of the job
       # (PGHOST, PGPORT and PGUSER), and neither of them joins the total of

@@ -88,7 +88,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=206
+planned=207
 passed=0
 failed=0
 number=0
@@ -514,6 +514,58 @@ check_ui7_repeat() {
     "$(other_scenario_counts)"
 }
 
+
+# ===========================================================================
+# PHASE 0 - THE KEY OF THE DAY OF THE SEED OF UI-5
+# ===========================================================================
+#
+# THE KEY OF THE DAY IS READ OUT OF THE SEED ITSELF
+#   The seed of UI-5 writes the days of its trucks with the day of
+#   JOHANNESBURG - the day of the reader - and NOT with the day of UTC.  The
+#   two are the very same day for twenty-two hours of the day and they are
+#   NOT the same day in the two hours around midnight: at 00:30 of
+#   Johannesburg the day of UTC is still the day before.  A check that runs at
+#   an ordinary hour of the day cannot see that difference at all, so the
+#   check below asks the seed's OWN expression at a FIXED INSTANT inside the
+#   gap.
+#
+#   The expression is taken out of web/e2e/seed.sql as it is written there:
+#   the check proves the seed of the file and not a copy of it.  A seed that
+#   writes the day of UTC is caught at once, whatever the hour of the day is
+#   and whatever the machine that runs the script believes the day is.
+#
+# THE INSTANT
+#   2026-12-06 00:30 of Johannesburg - that is 2026-12-05 22:30 of UTC - so
+#   the day of Johannesburg is the 6th of December and the day of UTC is the
+#   5th of December.
+#
+# A SEED WITHOUT THE KEY
+#   A seed that does not carry the assignment at all leaves the expression
+#   empty and the check fails with an empty value: the key is missing and the
+#   check says so.
+
+echo
+echo "-- the key of the day of the seed of UI-5"
+
+UI5_DAY_KEY="$(sed -nE "s/.*v_today[[:space:]]+date[[:space:]]*:=[[:space:]]*(.*);[[:space:]]*$/\1/p" web/e2e/seed.sql | head -1)"
+
+UI5_THE_GAP_INSTANT="'2026-12-06 00:30:00+02'::timestamptz"
+
+# the day of the seed's own expression at a FIXED INSTANT
+day_of_the_seed_at() {
+  local instant="$1"
+  local expr="${UI5_DAY_KEY//now()/$instant}"
+
+  if [ -z "$expr" ]; then
+    echo ""
+    return
+  fi
+
+  "${PSQL[@]}" -At -c "select ${expr}::text;" 2>/dev/null | tr -d '[:space:]'
+}
+
+check_number "the key of the day of the seed of UI-5 is the day of Johannesburg and NOT the day of UTC" \
+  "2026-12-06" "$(day_of_the_seed_at "$UI5_THE_GAP_INSTANT")"
 
 # ===========================================================================
 # PHASE 1 - a fresh database

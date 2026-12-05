@@ -228,7 +228,7 @@ the repository) applies the seed of the browser tests three times to a
 scratch database and says so:
 
 ```
-scripts/test-seed.sh      # the summary is "SUMMARY: planned=206 passed=206 failed=0"
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=207 passed=207 failed=0"
 ```
 
 ---

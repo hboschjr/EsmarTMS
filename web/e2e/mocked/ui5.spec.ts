@@ -60,7 +60,9 @@ import {
   requestsWithMethod,
   restCallsOf,
   writeSession,
+  type MockDriver,
   type MockState,
+  type MockVehicle,
 } from './support/supabase-mock';
 import {
   DASH,
@@ -230,6 +232,148 @@ async function partialDay(page: Page, control: Locator, day: string): Promise<vo
 
   // ... AND ITS VALUE IS ''.
   await expect(control).toHaveValue('');
+}
+
+/**
+ * Types ONE segment of a day into an EMPTY control of the browser - the way a
+ * READER makes it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is typed into an EMPTY control of the browser fires NO input
+ *   event at all: the value of the control stays '' and the control ALONE says
+ *   that it has the bad input.  An interface that listens for the input events
+ *   never hears of the day that was typed in half.
+ *
+ *   THIS IS NOT THE WORD OF THE partialDay
+ *     The partialDay starts with a WHOLE day that was written into the
+ *     control and it takes one segment of it away with the keyboard: the
+ *     writing of the whole day fired an input event and the flag of the bad
+ *     input was heard.  Here the control is EMPTY and the only thing that
+ *     happens is the ONE digit of the day.
+ *
+ * THE SEGMENT OF THE DAY
+ *   The control of the browser has the segments of the locale of the browser:
+ *   in en-US the order is the month, the day and the year.  The focus of an
+ *   empty control is the MONTH and ArrowRight moves it to the DAY.
+ *
+ * @param page         the page of the browser
+ * @param control      the control of the day
+ * @param clearedFirst whether the control was cleared before the digit
+ */
+async function partialDayFromEmpty(
+  page: Page,
+  control: Locator,
+  clearedFirst: boolean,
+): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // THE CONTROL IS EMPTY - the control that the reader cleared on purpose is
+  // the very same empty control and it says NOTHING that is wrong.
+  if (clearedFirst) {
+    await control.fill('');
+  }
+
+  await expect(control).toHaveValue('');
+
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(false);
+
+  // THE COUNTER OF THE INPUT EVENTS - an ordinary listener on the control: it
+  // changes NOTHING of the control and NOTHING of the interface.
+  await control.evaluate((node) => {
+    const counted = { events: 0 };
+
+    (node as HTMLInputElement & { __countedEvents?: { events: number } }).__countedEvents = counted;
+
+    node.addEventListener('input', () => {
+      counted.events += 1;
+    });
+  });
+
+  // THE SEGMENT OF THE DAY - the focus of the control is the month and
+  // ArrowRight moves it to the day.
+  await control.focus();
+  await page.keyboard.press('ArrowRight');
+
+  // AND THE READER TYPES THE DAY - one digit and NOTHING else.
+  await page.keyboard.press('1');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+
+  // AND THE DIGIT FIRED NO INPUT EVENT AT ALL.
+  expect(
+    await control.evaluate(
+      (node) =>
+        (node as HTMLInputElement & { __countedEvents?: { events: number } }).__countedEvents
+          ?.events ?? -1,
+    ),
+    'the digit of the day fired an input event',
+  ).toBe(0);
+}
+
+/**
+ * Saves a form a SECOND time - with nothing changed - and waits for the app
+ * to settle.
+ *
+ * THE BARRIER OF THE SECOND SAVE
+ *   The click of the Save is the trigger and the wait is over when the log of
+ *   the fake stands still for two rounds: a write that went out is IN the log
+ *   before the test reads it.  A test that looked at the log right after the
+ *   click could look at a log that the write has not reached yet - and it
+ *   would prove nothing.
+ *
+ *   The refusal of the second Save paints the screen again and the paint
+ *   reads the fake: the wait covers that read as well.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ * @param form  the form of the reader
+ */
+async function saveAgainAndWait(page: Page, state: MockState, form: Locator): Promise<void> {
+  await waitForTheQuiet(page, () => state.requests.length, async () => {
+    await form.getByRole('button', { name: /^save$/i }).click();
+  });
+}
+
+/**
+ * The truck of the fake that a test looks for - the row with its day.
+ *
+ * @param state the state of the fake
+ * @param id    the id of the truck
+ * @returns the truck of the fake
+ */
+function theTruckOfTheFake(state: MockState, id: string): MockVehicle {
+  const truck = state.vehicles.find((vehicle) => vehicle.id === id);
+
+  expect(truck, `there is no truck ${id} in the fake`).toBeDefined();
+
+  return truck as MockVehicle;
+}
+
+/**
+ * The driver of the fake that a test looks for - the row with its day.
+ *
+ * @param state the state of the fake
+ * @param id    the id of the driver
+ * @returns the driver of the fake
+ */
+function theDriverOfTheFake(state: MockState, id: string): MockDriver {
+  const driver = state.drivers.find((candidate) => candidate.id === id);
+
+  expect(driver, `there is no driver ${id} in the fake`).toBeDefined();
+
+  return driver as MockDriver;
 }
 
 /**
@@ -1862,6 +2006,42 @@ test.describe('the refusals of the forms of UI-5', () => {
     await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
 
     expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE SECOND SAVE - THE OTHER DAY OF THE TRUCK IS TOUCHED AND THE
+    // REFUSAL STAYS
+    //   The reader changes the OTHER day of the truck - the day of the GIT
+    //   itself - and he saves again.  The refusal of the CONTINGENT expiry
+    //   must stay: the flag of a day belongs to THAT day and the edit of
+    //   another day never clears it.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-18');
+
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save sent the truck with the empty day',
+    ).toEqual([]);
+
+    // THE REFUSAL IS STILL THE SAME ONE AND THE FORM IS STILL OPEN.
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the CONTINGENT day
+    // IN FULL.
+    await form.locator('input[name="git_contingent_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as {
+      git_expiry: unknown;
+      git_contingent_expiry: unknown;
+    };
+
+    // BOTH DAYS WENT OUT AS THE READER WROTE THEM.
+    expect(body.git_expiry).toBe('2026-12-18');
+    expect(body.git_contingent_expiry).toBe('2026-12-20');
   });
 
   test('a date that was CLEARED ON PURPOSE goes out as a NULL', async ({ context, page }) => {
@@ -4998,6 +5178,45 @@ test.describe('U5-DATE-CONTROLS and U5-PARTIAL-DATE: the days of UI-5', () => {
         (call) => call.method === 'POST' || call.method === 'PATCH',
       ),
     ).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back, the form stays open and NOTHING goes out.
+    //
+    //   THE DAY OF THE PAINTED CONTROL
+    //     The refusal paints the form again and the painted control is a
+    //     control with an EMPTY value and with NO bad input - the browser has
+    //     already thrown the half day away.  A second Save that only asks the
+    //     painted control would send the EMPTY day as a NULL and the truck
+    //     would be written with NO expiry at all.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save sent the truck with the empty day',
+    ).toEqual([]);
+    expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE REFUSAL IS STILL THE SAME ONE AND THE FORM IS STILL OPEN.
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as {
+      git_expiry: unknown;
+      git_contingent_expiry: unknown;
+    };
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the day
+    // that he never touched is still a NULL.
+    expect(body.git_expiry).toBe('2026-12-20');
+    expect(body.git_contingent_expiry).toBeNull();
   });
 
   test('U5-PARTIAL-DATE: a day that is PARTIAL is refused and NOTHING goes out (the driver)', async ({
@@ -5039,6 +5258,316 @@ test.describe('U5-DATE-CONTROLS and U5-PARTIAL-DATE: the days of UI-5', () => {
         (call) => call.method === 'POST' || call.method === 'PATCH',
       ),
     ).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back and NOTHING goes out.  A second Save that sent the empty
+    //   day of the painted control would write a driver with NO expiry.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_drivers'),
+      'the SECOND Save sent the driver with the empty day',
+    ).toEqual([]);
+    expect(patchCallsOf(state, 'transporter_drivers')).toEqual([]);
+
+    // THE REFUSAL IS STILL THE SAME ONE AND THE FORM IS STILL OPEN.
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_drivers')[0].body as {
+      licence_expiry: unknown;
+    };
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT.
+    expect(body.licence_expiry).toBe('2027-07-01');
+  });
+
+  test('U5-PARTIAL-DATE: the SECOND Save of a truck that is EDITED does not erase the day (the GIT expiry)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE SECOND SAVE - THE REFUSAL OF AN EDIT OF ANOTHER FIELD
+    //   The reader changes the INSURER of the policy - a field that has
+    //   nothing to do with the day - and he saves again.  The refusal of the
+    //   day stays: an edit of another field never clears the flag of a day.
+    await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer Repeated');
+
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save erased the day of the truck',
+    ).toEqual([]);
+
+    // THE REFUSAL IS STILL THE SAME ONE AND THE FORM IS STILL OPEN.
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and the insurer that he changed, and nothing else.
+    expect(body).toEqual({ git_insurer: 'E2E UI5 Insurer Repeated', git_expiry: '2026-12-20' });
+  });
+
+  test('U5-PARTIAL-DATE: the SECOND Save of a truck that is EDITED does not erase the day (the CONTINGENT expiry)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="git_contingent_expiry"]'), '2026-12-20');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back and NOTHING goes out.  A second Save that sent the empty
+    //   day would ERASE the day that the truck of the fake still holds.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save erased the day of the truck',
+    ).toEqual([]);
+
+    // THE REFUSAL IS STILL THE SAME ONE AND THE FORM IS STILL OPEN.
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_contingent_expiry).toBe('2027-01-09');
+
+    // THE CONTROL OF THE CONTINUATION - THE READER CLEARS THE DAY ON PURPOSE
+    //   The empty control with NO bad input is the deliberate clear of the
+    //   reader - and a deliberate clear is a NULL that the reader ASKED for.
+    await form.locator('input[name="git_contingent_expiry"]').fill('');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE CLEAR THAT THE READER ASKED FOR - and nothing else.
+    expect(body).toEqual({ git_contingent_expiry: null });
+  });
+
+  test('U5-PARTIAL-DATE: the SECOND Save of a driver that is EDITED does not erase the day', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="licence_expiry"]'), '2027-06-01');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    expect(patchCallsOf(state, 'transporter_drivers')).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back and NOTHING goes out.  A second Save that sent the empty
+    //   day would ERASE the day of the licence that the row still holds.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_drivers'),
+      'the SECOND Save erased the day of the licence of the driver',
+    ).toEqual([]);
+
+    // THE REFUSAL IS STILL THE SAME ONE AND THE FORM IS STILL OPEN.
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
+
+    // THE CONTROL OF THE CONTINUATION - THE READER CLEARS THE DAY ON PURPOSE
+    await form.locator('input[name="licence_expiry"]').fill('');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE CLEAR THAT THE READER ASKED FOR - and nothing else.
+    expect(body).toEqual({ licence_expiry: null });
+  });
+
+  // -------------------------------------------------------------------------
+  // U5-PARTIAL-DATE: A REOPENED FORM DOES NOT INHERIT THE DAY OF AN EARLIER
+  // FORM.
+  //
+  // WHAT IS PROVED HERE
+  //   The flag of the bad input belongs to the FORM that was open: a form that
+  //   is closed throws it away and a form that is opened again starts with a
+  //   day that nobody typed in half.  A reader who opens the form of a truck,
+  //   types half of a day, is refused and closes the form must be able to
+  //   open the form again and to save it - the day of the form that is gone
+  //   may not refuse the form that comes.
+  //
+  // WHY IT IS RED WITH THE CLEANUP OMITTED
+  //   The flag of the day survives the Cancel and the flag of the day
+  //   survives the open of the next form: the Save of the second form is
+  //   refused with the words of a day that the reader typed in half in a form
+  //   that is NOT there any more.
+  // -------------------------------------------------------------------------
+  test('U5-PARTIAL-DATE: a REOPENED form does not inherit the day of an earlier form', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    // THE FIRST FORM - a day that is typed in half and a Save that is refused.
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK FIRST FORM');
+
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE FORM IS CLOSED - the reader cancels it and NOTHING is written.
+    await form.getByRole('button', { name: /^cancel$/i }).click();
+
+    await expect(page.locator(FORM.truckCreate)).toHaveCount(0);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE SECOND FORM - the same form, opened again.
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const reopened = page.locator(FORM.truckCreate);
+
+    await expect(reopened).toHaveCount(1);
+
+    // THE DAY OF THE SECOND FORM IS A DAY THAT NOBODY TYPED IN HALF - the
+    // reader writes the registration and nothing else.
+    await reopened.locator('input[name="registration"]').fill('E2E UI5 TRUCK SECOND FORM');
+
+    await reopened.getByRole('button', { name: /^save$/i }).click();
+
+    // THE SECOND FORM GOES OUT - the day of the first form did NOT refuse it.
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(0);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as {
+      registration: unknown;
+      git_expiry: unknown;
+    };
+
+    expect(body.registration).toBe('E2E UI5 TRUCK SECOND FORM');
+    expect(body.git_expiry).toBeNull();
   });
 });
 
@@ -5352,5 +5881,811 @@ test.describe('U5-GIT-ROLLBACK: the check of the GIT of the database', () => {
 
     await expect(onScreen).toHaveCount(1);
     await expect(onScreen).toContainText(THE_DAY_THAT_IS_ALLOWED);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U5-EMPTY-DAY: A DAY THAT WAS TYPED INTO AN EMPTY CONTROL (PR21, MF-1)
+//
+// WHAT IS PROVED HERE
+//   * a day that is typed into an EMPTY control of the browser is refused with
+//     the words of the interface;
+//   * the SECOND Save of the SAME form is refused with the SAME words;
+//   * NO write goes out while the refusal stands - no POST and no PATCH;
+//   * the row of the truck and the row of the driver keep the day that they
+//     held: a refusal never erases a day and never writes a NULL that the
+//     reader never asked for.
+//
+// THE DAY OF AN EMPTY CONTROL
+//   The digit of the day is typed into a control that is EMPTY: the value of
+//   the control stays '' and the control alone says that it has the bad input.
+//   Chromium fires NO input event for that digit - and the flag of the bad
+//   input of the day is therefore never heard.
+//
+// THE VARIANTS
+//   * the control that was EMPTY - the CREATE of a truck and of a driver;
+//   * the control that was CLEARED FIRST - the EDIT of a truck and of a
+//     driver: the reader cleared the day on purpose and typed one segment of
+//     a day into the empty control.
+//
+// THE CONTROLS OF THE CONTINUATION
+//   Every test of this block ends with the reader who writes the day IN FULL
+//   and saves: a fix that refuses FOREVER would fail here.
+// ---------------------------------------------------------------------------
+
+test.describe('U5-EMPTY-DAY: a day that was typed into an EMPTY control of the browser', () => {
+  test.use({ locale: 'en-US' });
+
+  test('U5-EMPTY-DAY: the truck that is EDITED keeps its GIT expiry (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back and NOTHING goes out.  A second Save that only asks the
+    //   painted control - a control that is empty and that has NO bad input
+    //   any more - would send the EMPTY day as a NULL and the truck would be
+    //   written with NO expiry at all.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save erased the day of the truck',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and nothing else.
+    expect(body).toEqual({ git_expiry: '2026-12-20' });
+  });
+
+  test('U5-EMPTY-DAY: the truck that is EDITED keeps its CONTINGENT expiry (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="git_contingent_expiry"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save erased the contingent day of the truck',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_contingent_expiry).toBe('2027-01-09');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_contingent_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and nothing else.
+    expect(body).toEqual({ git_contingent_expiry: '2026-12-20' });
+  });
+
+  test('U5-EMPTY-DAY: the driver that is EDITED keeps the expiry of his licence (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_drivers'),
+      'the SECOND Save erased the day of the licence of the driver',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and nothing else.
+    expect(body).toEqual({ licence_expiry: '2027-07-01' });
+  });
+
+  test('U5-EMPTY-DAY: the truck that is CREATED is not written with an empty day (the control was EMPTY)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK EMPTY DAY');
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control was empty.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), false);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not a NULL that clears the day of
+    // a row that the reader never asked to clear.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save sent the truck with the empty day',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT.
+    expect(body.git_expiry).toBe('2026-12-20');
+  });
+
+  test('U5-EMPTY-DAY: the truck that is CREATED is not written with an empty day (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK CLEARED DAY');
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_vehicles'),
+      'the SECOND Save sent the truck with the empty day',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT.
+    expect(body.git_expiry).toBe('2026-12-20');
+  });
+
+  test('U5-EMPTY-DAY: the driver that is CREATED is not written with an empty day (the control was EMPTY)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Empty Day');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-EMPTY-DAY');
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control was empty.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), false);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_drivers'),
+      'the SECOND Save sent the driver with the empty day',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT.
+    expect(body.licence_expiry).toBe('2027-07-01');
+  });
+
+  test('U5-EMPTY-DAY: the driver that is CREATED is not written with an empty day (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Cleared Day');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-CLEARED-DAY');
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      insertCallsOf(state, 'transporter_drivers'),
+      'the SECOND Save sent the driver with the empty day',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT.
+    expect(body.licence_expiry).toBe('2027-07-01');
+  });
+
+  // -------------------------------------------------------------------------
+  // U5-EMPTY-DAY: THE INPUT EVENT THAT DID NOTHING (SF-A)
+  //
+  // WHAT IS PROVED HERE
+  //   A day that was typed in half keeps its refusal when the browser sends an
+  //   event that says NOTHING: the event of a script is NOT the typing of the
+  //   reader and it may never throw the refusal of the day away.
+  //
+  // WHY THE DAY IS TYPED IN HALF FROM A WHOLE DAY
+  //   The flag of the bad input is heard only when the browser sends an
+  //   input event - and the digit of a day in an empty control sends none.
+  //   This test types the day in half from a WHOLE day, so that the flag is
+  //   there at the head of the branch - and the refusal is the one that the
+  //   reader earned.
+  // -------------------------------------------------------------------------
+  test('U5-EMPTY-DAY: an input event that did NOTHING does not clear the refusal of the day', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE EVENT OF A SCRIPT - an input event that says NOTHING and that the
+    // browser never sent: the control is blank and the event carries no day.
+    await form.locator('input[name="git_expiry"]').evaluate((node) => {
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      patchCallsOf(state, 'transporter_vehicles'),
+      'the event that did NOTHING erased the day of the truck',
+    ).toEqual([]);
+    expect(businessWrites(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR.
+    expect(body).toEqual({ git_expiry: '2026-12-20' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SF-B: THE REPAINT MAY NOT COMMIT A DAY OVER THE REFUSAL THAT IS STORED.
+//
+// THE WHAT IS PROVED HERE
+//   The app puts a page on the screen with `clear(app)`: the page that is on
+//   the screen is removed and the BROWSER commits the controls that go away -
+//   it writes a whole day back into a control of the browser and the control
+//   says that it has NO bad input any more.  That commit is NOT the typing of
+//   the reader and it may never throw the flag of the bad input away.
+//
+//   The guards of the app (`if (painting) return;` in the handler of the
+//   typing) are the defence against it - and they are proved HERE with an
+//   event that is sent SYNCHRONOUSLY, while the page goes away: the wrapper
+//   of the prototype of the DOM does exactly what the browser does.
+//
+// THESE TESTS ARE CHARACTERIZATION TESTS
+//   They are GREEN on the head of the branch - the product is right - and
+//   they are RED with the guard removed (N5 and N15 of the plan of the round
+//   two).  They are NOT the proof of a failure of the product.
+//
+// THE WRAPPER OF THE TEST
+//   The wrapper changes NOTHING of the app: there is no hook in it and there
+//   will never be one.  The prototype of the DOM is put back in the `finally`
+//   of the test, whatever the test does.
+// ---------------------------------------------------------------------------
+
+/**
+ * Makes the browser COMMIT the control of the day that goes away - the way it
+ * commits it when the page is replaced.
+ *
+ * THE COMMIT OF THE BROWSER
+ *   The app removes the page that is on the screen with `removeChild`: the
+ *   wrapper of the test sends the event of the browser SYNCHRONOUSLY, while
+ *   the page goes away - the control of the day is given a WHOLE day and an
+ *   input event that bubbles is sent to it.
+ *
+ *   THE WHOLE DAY AND NOT A BLANK ONE
+ *     A blank event would already be pinned by the rule of the clear and it
+ *     could not tell the guard of the paint from the rule of the clear: only
+ *     a whole day clears the flag of the bad input - and only the guard of
+ *     the paint keeps it when the commit of the browser comes.
+ *
+ * @param page the page of the browser
+ * @param name the name of the control of the day
+ * @param day  the whole day that the browser commits
+ */
+async function commitTheControlThatGoesAway(page: Page, name: string, day: string): Promise<void> {
+  await page.evaluate(
+    ({ name: field, day: whole }) => {
+      const original = Node.prototype.removeChild;
+      const counter = { commits: 0 };
+
+      const state = window as unknown as {
+        __commitOfTheBrowser?: { commits: number };
+        __restoreOfTheBrowser?: () => void;
+      };
+
+      state.__commitOfTheBrowser = counter;
+
+      Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
+        const element = child as unknown as Element;
+
+        const control =
+          typeof element.querySelector === 'function'
+            ? (element.querySelector(`input[name="${field}"]`) as HTMLInputElement | null)
+            : null;
+
+        if (control !== null) {
+          counter.commits += 1;
+
+          control.value = whole;
+          control.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        return original.call(this, child) as T;
+      };
+
+      state.__restoreOfTheBrowser = () => {
+        Node.prototype.removeChild = original;
+      };
+    },
+    { name, day },
+  );
+}
+
+/**
+ * The number of the commits of the browser that the wrapper of the test did.
+ *
+ * @param page the page of the browser
+ * @returns the number of the commits - -1 when the wrapper was never installed
+ */
+async function theCommitsOfTheBrowser(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const state = window as unknown as { __commitOfTheBrowser?: { commits: number } };
+
+    return state.__commitOfTheBrowser?.commits ?? -1;
+  });
+}
+
+/**
+ * Puts the prototype of the DOM back - the wrapper of the test goes away.
+ *
+ * @param page the page of the browser
+ */
+async function restoreThePrototypes(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const state = window as unknown as { __restoreOfTheBrowser?: () => void };
+
+    if (typeof state.__restoreOfTheBrowser === 'function') state.__restoreOfTheBrowser();
+  });
+}
+
+test.describe('SF-B: the repaint of the page may not commit a day over the refusal', () => {
+  test('SF-B: the repaint of the page may not commit a day over the refusal of a truck', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the flag of the
+    // bad input is in the draft of the form.
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE BROWSER COMMITS THE CONTROL THAT GOES AWAY - the wrapper of the
+    // prototype of the DOM, in the page of the browser.
+    await commitTheControlThatGoesAway(page, 'git_expiry', '2027-01-15');
+
+    try {
+      // THE SAVE IS REFUSED - and the refusal paints the page again.
+      await saveAgainAndWait(page, state, form);
+
+      await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE COMMIT REALLY RAN - the paint of the refusal committed the control
+      // that went away.
+      expect(
+        await theCommitsOfTheBrowser(page),
+        'the paint of the refusal did NOT commit the control that went away',
+      ).toBeGreaterThan(0);
+
+      // AND NOTHING WENT OUT.
+      expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+      // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+      //   The commit of the browser may NOT have thrown the flag of the bad
+      //   input away: the day that was typed in half is still refused and the
+      //   day of the row is still the day that it was.
+      await saveAgainAndWait(page, state, form);
+
+      expect(
+        patchCallsOf(state, 'transporter_vehicles'),
+        'the SECOND Save wrote the truck over the refusal that is stored',
+      ).toEqual([]);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+      expect(businessWrites(state)).toEqual([]);
+
+      await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+      expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+    } finally {
+      await restoreThePrototypes(page);
+    }
+  });
+
+  test('SF-B: the repaint of the page may not commit a day over the refusal of a driver', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the flag of the
+    // bad input is in the draft of the form.
+    await partialDay(page, form.locator('input[name="licence_expiry"]'), '2027-07-01');
+
+    // THE BROWSER COMMITS THE CONTROL THAT GOES AWAY - the wrapper of the
+    // prototype of the DOM, in the page of the browser.
+    await commitTheControlThatGoesAway(page, 'licence_expiry', '2028-03-03');
+
+    try {
+      // THE SAVE IS REFUSED - and the refusal paints the page again.
+      await saveAgainAndWait(page, state, form);
+
+      await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE COMMIT REALLY RAN - the paint of the refusal committed the control
+      // that went away.
+      expect(
+        await theCommitsOfTheBrowser(page),
+        'the paint of the refusal did NOT commit the control that went away',
+      ).toBeGreaterThan(0);
+
+      // AND NOTHING WENT OUT.
+      expect(patchCallsOf(state, 'transporter_drivers')).toEqual([]);
+      expect(insertCallsOf(state, 'transporter_drivers')).toEqual([]);
+
+      // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+      //   The commit of the browser may NOT have thrown the flag of the bad
+      //   input away: the day that was typed in half is still refused and the
+      //   day of the row is still the day that it was.
+      await saveAgainAndWait(page, state, form);
+
+      expect(
+        patchCallsOf(state, 'transporter_drivers'),
+        'the SECOND Save wrote the driver over the refusal that is stored',
+      ).toEqual([]);
+      expect(insertCallsOf(state, 'transporter_drivers')).toEqual([]);
+      expect(businessWrites(state)).toEqual([]);
+
+      await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+      expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
+    } finally {
+      await restoreThePrototypes(page);
+    }
   });
 });

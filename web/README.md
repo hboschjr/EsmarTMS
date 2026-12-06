@@ -219,6 +219,17 @@ The seed must be **idempotent**: it has to top up and not double.
   the seed adds a NEW load for the scenario instead of touching the closed
   one - so the tests find their rows by the notes and take the open one.
 
+**THE ROWS THAT THE BROWSER TESTS READ ARE KEYED BY THE DAY.**  A row that
+the tests of UI-3 and of UI-5 read is found by a key that carries the day of
+Johannesburg of the run: the dedicated low-cover truck of UI-3 is
+`E2E-UI3-01-<the day>` and the driver of UI-5 is `E2E UI5 Driver <the day>`
+with the licence `E2E-LIC-UI5-<the day>` and the expiry of the day plus 200
+days.  A row without a day in its key would be found by a test of every day
+that ever ran - the count of the rows would grow and the tests would read a
+row of another day.  The key of the day is the day of Johannesburg and not
+the day of UTC (MD1).  The seed never updates and never deletes a row that is
+already there: every seeded day keeps its own row.
+
 There are **three seed-test scenarios**: the seed of a **fresh** database (the
 rows are inserted), the seed of a **legacy** database (the rows are already
 there - the seed tops them up and changes nothing) and the seed of a
@@ -228,7 +239,7 @@ the repository) applies the seed of the browser tests three times to a
 scratch database and says so:
 
 ```
-scripts/test-seed.sh      # the summary is "SUMMARY: planned=207 passed=207 failed=0"
+scripts/test-seed.sh      # the summary is "SUMMARY: planned=211 passed=211 failed=0"
 ```
 
 ---

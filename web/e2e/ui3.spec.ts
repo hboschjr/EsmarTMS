@@ -37,10 +37,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 //     carries the snapshot of the GIT of its truck, carries the two ADDRESSES
 //     of the leg and a DEDICATED truck and a DEDICATED driver of a DEDICATED
 //     transporter - the row that MANAGEMENT edits with a reason.
-//   * the truck 'E2E-UI3-01' of the transporter of the seed - the DEDICATED
+//   * the truck 'E2E-UI3-01-<the day of Johannesburg>' of the transporter of
+//     the seed - the DEDICATED
 //     LOW-COVER truck whose cover (1000.00) is BELOW the value of the loads
 //     (50000.00), so the invariant of the GIT refuses the load of it without
-//     a grant of MANAGEMENT.
+//     a grant of MANAGEMENT.  Its registration carries the day of
+//     Johannesburg: a truck without a day in its key would be found by a
+//     test of every day that ever ran.
 //
 // THE OVER-COVER SCENARIO IS OWNED BY THE TESTS NOW
 //   The seed does NOT make an ACTIVE ML of the over-cover any more: the
@@ -133,8 +136,39 @@ const STATUS = {
   closedLeg: 'cancelled',
 } as const;
 
+/**
+ * THE KEY OF THE DAY OF THE SEED
+ *   The seed writes the dedicated low-cover truck of UI-3 with the DAY of
+ *   Johannesburg in its registration: the seed of today writes
+ *   'E2E-UI3-01-2026-12-06' and the seed of tomorrow writes
+ *   'E2E-UI3-01-2026-12-07'.  The seed NEVER updates and NEVER deletes: the
+ *   rows of the days that pass stay on the build project and they are NOT the
+ *   rows of the current set.
+ *
+ *   The key is computed in the BROWSER and with the zone of Johannesburg and
+ *   NOT with toISOString(): that one is the day of UTC and the seed writes
+ *   the day of Johannesburg.  The two are the same day for most of the day
+ *   and they are NOT the same day in the two hours around midnight.
+ *
+ * @returns the key of the day - 'YYYY-MM-DD'
+ */
+function theKeyOfTheDay(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Johannesburg',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === 'year')?.value ?? '';
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const day = parts.find((part) => part.type === 'day')?.value ?? '';
+
+  return `${year}-${month}-${day}`;
+}
+
 /** The registration of the dedicated low-cover truck of the seed. */
-const LOW_COVER_TRUCK = 'E2E-UI3-01';
+const LOW_COVER_TRUCK = `E2E-UI3-01-${theKeyOfTheDay()}`;
 
 /** The name of the transporter of the seed. */
 const SEED_TRANSPORTER = 'E2E Test Transporter';

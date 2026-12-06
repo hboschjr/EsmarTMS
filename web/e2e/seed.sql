@@ -1197,11 +1197,18 @@ $$;
 --   The day of the legs is today + 10 and the expiry of the truck is
 --   today + 365.
 --
+--   The expiry of the DEDICATED truck of UI-3 is an exception: it holds on the
+--   DAY OF JOHANNESBURG (the day of the key of its registration) and not on
+--   the day of the session of the database - the two days differ when the
+--   session runs in another zone.
+--
 -- THE DEDICATED LOW-COVER TRUCK
---   The truck 'E2E-UI3-01' of the transporter of the seed stays: its cover
---   (1000.00) is BELOW the value of the loads (50000.00), so the invariant
---   of the GIT refuses it without a grant of MANAGEMENT.  The seed only
---   makes sure that the truck is there.
+--   The truck 'E2E-UI3-01-<the day of Johannesburg>' of the transporter of the
+--   seed stays: its cover (1000.00) is BELOW the value of the loads (50000.00),
+--   so the invariant of the GIT refuses it without a grant of MANAGEMENT.  The
+--   seed only makes sure that the truck is there - and the registration of the
+--   truck carries the day of Johannesburg, so that the truck of today is not
+--   the truck of yesterday.
 --
 -- WHAT IS NOT SEEDED ANY MORE
 --   The ACTIVE ML of UI-3 with TWO legs is GONE: its load, its legs, its
@@ -1222,6 +1229,9 @@ declare
   v_truck_good      uuid;
   v_load            uuid;
   v_leg1            uuid;
+  -- THE KEY OF THE DAY - the day of Johannesburg.  It is the key of the
+  -- registration of the dedicated truck and it is the base of its expiry.
+  v_today           date := (now() at time zone 'Africa/Johannesburg')::date;
 begin
   -- the shared rows: they are looked up again by their own names
   select c.id into v_customer
@@ -1250,17 +1260,33 @@ begin
   -- refuses it without a grant of MANAGEMENT.  The seed only makes sure
   -- that the truck is there - it makes NO load for it.  It is the truck of
   -- the transporter of the seed - like every other truck of the seed.
+  --
+  -- THE KEY OF THE DAY IS IN THE REGISTRATION
+  --   The registration of the dedicated truck carries the day of
+  --   Johannesburg: the seed of today writes 'E2E-UI3-01-2026-12-06' and the
+  --   seed of tomorrow writes 'E2E-UI3-01-2026-12-07'.  A truck whose key has
+  --   NO day in it would be found by a test of every day that ever ran - and
+  --   the seed NEVER updates and NEVER deletes a row: the trucks of the days
+  --   that pass stay where they are.
+  --
+  -- THE SEED IS INSERT ONLY
+  --   The truck of the day is written once and the unique index of the
+  --   registration inside the transporter is the whole guard of the top-up:
+  --   a top-up of the same day writes NOTHING and a top-up of a later day
+  --   writes one new truck and touches NOTHING that is already there.
   if not exists (
     select 1
       from public.transporter_vehicles v
-     where v.registration = 'E2E-UI3-01'
+     where v.registration = 'E2E-UI3-01-' || v_today::text
        and v.transporter_id = v_transporter
   ) then
     insert into public.transporter_vehicles
       (id, transporter_id, registration, git_policy_number, git_insurer,
        git_cover_limit_zar, git_expiry, driver_licence_expiry)
-    values (gen_random_uuid(), v_transporter, 'E2E-UI3-01', 'E2E-GIT-UI3-001',
-            'E2E Test Insurer', 1000.00, current_date + 365, current_date + 900);
+    values (gen_random_uuid(), v_transporter, 'E2E-UI3-01-' || v_today::text,
+            'E2E-GIT-UI3-001', 'E2E Test Insurer', 1000.00,
+            v_today + 365, current_date + 900)
+    on conflict (transporter_id, registration) do nothing;
   end if;
 
   -- -------------------------------------------------------------------------
@@ -1508,7 +1534,10 @@ $$;
 --
 --   The five trucks of a relative day carry the KEY of the day in their
 --   registration, so every day of the seed adds FIVE NEW trucks of their
---   own and the six trucks of the day before stay where they are.
+--   own and the six trucks of the day before stay where they are.  The DRIVER
+--   of the scenario carries the KEY of the day in his name and in his licence
+--   number in the same way: the seed of today writes the driver of today and
+--   the driver of the day before stays where he is.
 --
 -- THE DAYS OF THE TRUCKS HOLD RELATIVE TO THE DAY OF JOHANNESBURG
 --   The window of the list of the GIT of the next thirty days is the day of
@@ -1525,15 +1554,18 @@ $$;
 --   The five trucks of a day are INSERTED ONLY: every one of them goes in
 --   with
 --     on conflict (transporter_id, registration) do nothing
+--   and the driver of the day goes in with
+--     on conflict do nothing
 --   and there is NO branch that updates a row.  A top-up of the same day
---   therefore finds the five trucks of that day and writes NOTHING, and a
---   top-up of a later day adds five new trucks and touches NOTHING that is
---   already there.
+--   therefore finds the five trucks and the driver of that day and writes
+--   NOTHING, and a top-up of a later day adds five new trucks and one new
+--   driver and touches NOTHING that is already there.
 --
 -- IT TOPS UP AND IT DOES NOT DOUBLE
 --   The transporter is looked up by its Sage code, the truck without an
---   expiry by its registration and the driver by his full name: a row that
---   is already there stays as it is and NOTHING is written.
+--   expiry by his registration and the driver by his name AND BY HIS LICENCE
+--   - the two of them carry the day of Johannesburg: a row that is already
+--   there stays as it is and NOTHING is written.
 --
 -- IT NEVER DELETES AND IT NEVER UPDATES ANOTHER ROW
 --   The block only inserts the rows of its own scenario and it never writes
@@ -1622,18 +1654,35 @@ begin
   end if;
 
   -- THE DRIVER OF THE SCENARIO - with the expiry of his licence.
+  --
+  -- THE KEY OF THE DAY IS IN HIS NAME AND IN HIS LICENCE
+  --   The driver of the scenario carries the day of Johannesburg in his name
+  --   and in his licence number: the seed of today writes the driver of today
+  --   ('E2E UI5 Driver 2026-12-06' with the licence 'E2E-LIC-UI5-2026-12-06')
+  --   and the seed of tomorrow writes the driver of tomorrow.  A driver whose
+  --   key has NO day in it would be found by a test of every day that ever
+  --   ran - and the seed NEVER updates and NEVER deletes a row: the drivers
+  --   of the days that pass stay where they are.
+  --
+  -- THE SEED IS INSERT ONLY
+  --   The driver of the day is written once and the unique index of the
+  --   licence inside the transporter is the whole guard of the top-up: a
+  --   top-up of the same day writes NOTHING and a top-up of a later day
+  --   writes one new driver and touches NOTHING that is already there.
   select d.id into v_driver
     from public.transporter_drivers d
    where d.transporter_id = v_transporter
-     and d.full_name = 'E2E UI5 Driver'
+     and d.full_name = 'E2E UI5 Driver ' || v_today::text
+     and d.licence_number = 'E2E-LIC-UI5-' || v_today::text
    order by d.created_at, d.id
    limit 1;
 
   if v_driver is null then
     insert into public.transporter_drivers
       (id, transporter_id, full_name, licence_number, licence_expiry, phone)
-    values (gen_random_uuid(), v_transporter, 'E2E UI5 Driver',
-            'E2E-LIC-UI5-001', v_today + 200, '0800000005');
+    values (gen_random_uuid(), v_transporter, 'E2E UI5 Driver ' || v_today::text,
+            'E2E-LIC-UI5-' || v_today::text, v_today + 200, '0800000005')
+    on conflict do nothing;
   end if;
 end
 $$;

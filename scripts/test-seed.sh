@@ -36,11 +36,15 @@
 #
 #   PHASE 3 - the fixtures that AGE
 #    11. drops and creates the database again, stubs and migrations again
-#    12. applies web/e2e/seed.sql and then AGES the fixtures of the two GIT
-#        scenarios the way the server leaves them when the days pass
-#    13. applies web/e2e/seed.sql a SECOND time and checks that the dates of
-#        the scenarios hold relative to TODAY, that the refusals of the GIT
-#        are the ones that the scenarios promise and that no row went away
+#    12. chooses a zone whose day is guaranteed to be ANOTHER day than the day
+#        of Johannesburg, asserts that precondition and applies
+#        web/e2e/seed.sql in a session of that zone, then AGES the fixtures of
+#        the two GIT scenarios the way the server leaves them when the days
+#        pass
+#    13. applies web/e2e/seed.sql a SECOND time in the SAME zone and checks
+#        that the dates of the scenarios hold relative to TODAY, that the
+#        refusals of the GIT are the ones that the scenarios promise and that
+#        no row went away
 #
 # WHY THE SECOND PHASE
 #   The seed of the browser tests runs on the build database, and that
@@ -88,7 +92,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=207
+planned=211
 passed=0
 failed=0
 number=0
@@ -190,19 +194,32 @@ build_database() {
   done
 }
 
-# apply_seed <label> - the seed of the browser tests; the ERROR of a seed that
-# does not apply is printed as it is: the reason belongs in the report
+# apply_seed <label> [the zone of the session] - the seed of the browser
+# tests; the ERROR of a seed that does not apply is printed as it is: the
+# reason belongs in the report
 #
 # A SEED THAT DOES NOT APPLY IS A FAILURE OF THE PLAN - the exit status of the
 # apply is checked here and the plan grows with the failure, so that the
 # summary tells the truth about what was checked.  A scenario whose seed does
 # not apply may never be reported as a success.
+#
+# THE ZONE OF THE SESSION
+#   The seed reads current_date - the day of the SESSION of the database - and
+#   a phase may apply it in a session whose zone is NOT the zone of the
+#   server.  The zone is given to the psql client as a SESSION option
+#   (PGOPTIONS) and it is never a parameter of the seed: the seed of the
+#   browser tests stays the seed of the browser tests.
 apply_seed() {
   local label="$1"
+  local zone="${2:-}"
   local err
   err="$(mktemp)"
   local status=0
-  "${PSQL[@]}" -d "$PGDATABASE" -f web/e2e/seed.sql >/dev/null 2>"$err" || status=$?
+  if [ -n "$zone" ]; then
+    PGOPTIONS="-c timezone=$zone" "${PSQL[@]}" -d "$PGDATABASE" -f web/e2e/seed.sql >/dev/null 2>"$err" || status=$?
+  else
+    "${PSQL[@]}" -d "$PGDATABASE" -f web/e2e/seed.sql >/dev/null 2>"$err" || status=$?
+  fi
   if [ "$status" -ne 0 ]; then
     echo
     echo "!! the seed did NOT apply ($label):"
@@ -215,6 +232,42 @@ apply_seed() {
   fi
   rm -f "$err"
   return $status
+}
+
+# THE ZONE OF THE SESSION OF THE SEED
+#
+# WHY A ZONE AT ALL
+#   The seed writes the expiry of the low-cover truck of UI-3 with
+#   current_date - the day of the SESSION of the database - while the key of
+#   the truck is the day of Johannesburg.  The two days are the same for the
+#   whole of the day, except for the two hours around the midnight of
+#   Johannesburg, and a suite that only ever runs in the afternoon would
+#   never see the difference.
+#
+# THE ZONE THAT IS CHOSEN
+#   The zone is chosen so that the day of the session is guaranteed to be
+#   ANOTHER day than the day of Johannesburg:
+#
+#     - before noon in Johannesburg: the zone of UTC-12 ('Etc/GMT+12'), whose
+#       day is the day BEFORE the day of Johannesburg;
+#     - from noon in Johannesburg: the zone of UTC+14
+#       ('Pacific/Kiritimati'), whose day is the day AFTER the day of
+#       Johannesburg.
+#
+#   The choice is made from the CURRENT timestamp of the database - the hour
+#   of Johannesburg - and the precondition is ASSERTED before the seed runs:
+#   a zone whose day is the day of Johannesburg would prove nothing.
+SEED_TZ=""
+choose_seed_zone() {
+  local hour
+  hour="$("${PSQL[@]}" -At -d "$PGDATABASE" \
+    -c "select extract(hour from now() at time zone 'Africa/Johannesburg')::int" \
+    | tr -d '[:space:]')"
+  if [ "$hour" -lt 12 ]; then
+    SEED_TZ="Etc/GMT+12"
+  else
+    SEED_TZ="Pacific/Kiritimati"
+  fi
 }
 
 # --- the fixtures of UI-5 ----------------------------------------------------
@@ -268,6 +321,14 @@ UI5_REG_PLUS31_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::da
 # the truck WITHOUT an expiry, which is the same on every day
 UI5_CURRENT_SET_SQL="$UI5_REG_YESTERDAY_SQL, $UI5_REG_TODAY_SQL, $UI5_REG_PLUS10_SQL, $UI5_REG_PLUS30_SQL, $UI5_REG_PLUS31_SQL, 'E2E UI5 GIT WITHOUT'"
 
+# THE KEY OF THE DRIVER OF THE CURRENT SET
+#   The driver of the scenario carries the day of Johannesburg in its name
+#   and in its licence: the seed of today writes the driver of today and the
+#   seed of tomorrow writes the driver of tomorrow.  A driver whose key has
+#   NO day in it would be found by a test of every day that ever ran.
+UI5_DRIVER_NAME_SQL="'E2E UI5 Driver ' || (now() at time zone 'Africa/Johannesburg')::date::text"
+UI5_DRIVER_LICENCE_SQL="'E2E-LIC-UI5-' || (now() at time zone 'Africa/Johannesburg')::date::text"
+
 # the ids of the rows of the scenario 'E2E ui5 transporter' - the transporter,
 # its trucks and its driver
 UI5_IDS_SQL="select t.id::text from public.transporters t where t.sage_code = 'E2EUI5'
@@ -303,8 +364,8 @@ check_ui5_fixtures() {
   check_number "the truck 'E2E UI5 GIT WITHOUT' of 'E2E UI5 Transporter' holds no expiry $where" "1" \
     "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT WITHOUT' and v.git_expiry is null")"
 
-  check_number "there is exactly one driver 'E2E UI5 Driver' with the licence 'E2E-LIC-UI5-001' $where" "1" \
-    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = 'E2E UI5 Driver' and d.licence_number = 'E2E-LIC-UI5-001' and d.licence_expiry = $UI5_TODAY_SQL + 200")"
+  check_number "there is exactly one driver 'E2E UI5 Driver <today>' with the licence 'E2E-LIC-UI5-<today>' and the expiry of today plus 200 $where" "1" \
+    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = ($UI5_DRIVER_NAME_SQL) and d.licence_number = ($UI5_DRIVER_LICENCE_SQL) and d.licence_expiry = $UI5_TODAY_SQL + 200")"
 
   check_number "the rows of 'E2E ui5 transporter' were not updated $where" "0" \
     "$(count_of "select count(*) from public.audit_log a where a.action = 'UPDATE' and a.record_id in ($UI5_IDS_SQL)")"
@@ -1026,6 +1087,26 @@ check_ui7_repeat "after the second apply on the database of the old seed" "$ui7_
 
 build_database
 
+# --- the zone of the session of the seed ---------------------------------------
+#
+# THE DAY OF THE SESSION AND THE DAY OF JOHANNESBURG
+#   The seed writes some of its dates with current_date - the day of the
+#   SESSION of the database - and the keys of its scenarios with the day of
+#   Johannesburg.  The two are the same day for the whole of the day, except
+#   for the two hours around the midnight of Johannesburg.
+#
+#   The phase therefore applies the seed in a session whose zone is chosen so
+#   that the day of the session is ANOTHER day than the day of Johannesburg -
+#   and the precondition is asserted HERE, before the seed runs, so that the
+#   checks of the phase cannot pass by accident.
+echo
+echo "-- choosing the zone of the session of the seed"
+choose_seed_zone
+echo "   zone: $SEED_TZ"
+
+check_number "the day of the zone of the session differs from the day of Johannesburg" "t" \
+  "$(is_of "(now() at time zone '$SEED_TZ')::date <> (now() at time zone 'Africa/Johannesburg')::date")"
+
 # --- the fixtures of YESTERDAY ------------------------------------------------
 #
 # THE ROWS THAT ARE ALREADY THERE
@@ -1080,12 +1161,58 @@ select gen_random_uuid(), t.id,
         ) as p(key, suffix, day_offset)
   join public.transporters t on t.sage_code = 'E2EUI5';
 
+-- THE DRIVER OF YESTERDAY - the driver of the scenario carries the day of
+-- Johannesburg in its name and in its licence: a database that has been
+-- alive for a day holds the driver of yesterday as well - and the seed of
+-- today may neither touch it nor count it.
+insert into public.transporter_drivers
+  (id, transporter_id, full_name, licence_number, licence_expiry)
+select gen_random_uuid(), t.id,
+       'E2E UI5 Driver ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text,
+       'E2E-LIC-UI5-' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text,
+       ((now() at time zone 'Africa/Johannesburg')::date - 1) + 200
+  from public.transporters t
+ where t.sage_code = 'E2EUI5';
+
 commit;
 PRIOR_DAY_FIXTURES
 
 echo
-echo "-- applying web/e2e/seed.sql (the first time)"
-apply_seed "the first apply on a fresh database"
+echo "-- applying web/e2e/seed.sql (the first time - in the zone of the session)"
+apply_seed "the first apply on a fresh database" "$SEED_TZ"
+
+# --- the truck of UI-3 of YESTERDAY -------------------------------------------
+#
+# THE FIXTURE OF THE DAY BEFORE
+#   The dedicated low-cover truck of UI-3 carries the day of Johannesburg in
+#   its registration: a database that has been alive for a day holds the
+#   truck of yesterday as well - and the seed of today may neither touch it
+#   nor count it.
+#
+# THE TRANSPORTER IS ALREADY THERE
+#   The truck of UI-3 belongs to the transporter of the seed and the first
+#   apply has just written it - the fixture is written after the apply for
+#   that reason.
+echo
+echo "-- inserting the truck of UI-3 of YESTERDAY (the fixture of the day before)"
+"${PSQL[@]}" -d "$PGDATABASE" <<'PRIOR_DAY_TRUCK_OF_UI3'
+begin;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+select gen_random_uuid(), t.id,
+       'E2E-UI3-01-' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text,
+       'E2E-GIT-UI3-001', 'E2E Test Insurer', 1000.00,
+       ((now() at time zone 'Africa/Johannesburg')::date - 1) + 365,
+       ((now() at time zone 'Africa/Johannesburg')::date - 1) + 900
+  from public.transporters t
+ where t.sage_code = 'E2E-TR-001'
+ order by t.id
+ limit 1;
+
+commit;
+PRIOR_DAY_TRUCK_OF_UI3
 
 echo
 echo "-- ageing the fixtures of the GIT scenarios (the way the days pass)"
@@ -1212,7 +1339,7 @@ ui7_others_before="$(other_scenario_counts)"
 echo
 echo "-- applying web/e2e/seed.sql (the second time - the seed must top up and REFRESH the dates)"
 seed_status=0
-apply_seed "the second apply after the days have passed" || seed_status=$?
+apply_seed "the second apply after the days have passed" "$SEED_TZ" || seed_status=$?
 
 echo
 echo "-- the checks after the second apply"
@@ -1280,6 +1407,28 @@ echo "-- the checks of the fixtures of UI-3 after the days have passed"
 check_number "the seed wrote no 'E2E ui3 over-cover' load" "0" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover'")"
 
+# THE DEDICATED LOW-COVER TRUCK OF THE CURRENT SET
+#   The truck carries the day of Johannesburg in its registration: the seed
+#   of today writes the truck of today and the seed of tomorrow writes the
+#   truck of tomorrow.  A truck whose key has NO day in it would be found by
+#   a test of every day that ever ran.
+#
+# THE EXPIRY FOLLOWS THE KEY OF THE DAY
+#   The expiry of the truck is the day of Johannesburg of the key plus 365 -
+#   the SAME day that the registration carries.  A seed that writes the expiry
+#   with the day of the SESSION of the database (current_date) writes another
+#   day whenever the session runs in another zone - and the session of this
+#   phase DOES run in another zone (see the zone of the session above).
+check_number "the low-cover truck of UI-3 of TODAY carries the key of the day and holds the day plus 365" "1" \
+  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2E-TR-001' and v.registration = ('E2E-UI3-01-' || (now() at time zone 'Africa/Johannesburg')::date::text) and v.git_expiry = (now() at time zone 'Africa/Johannesburg')::date + 365")"
+
+# THE TRUCK OF YESTERDAY IS STILL THE TRUCK OF YESTERDAY
+#   The top-up of the seed refreshes the days of the CURRENT SET and it may
+#   not touch the truck that carries the key of yesterday: it belongs to a
+#   day that is gone and it keeps the day that it held yesterday.
+check_number "the low-cover truck of UI-3 of YESTERDAY kept its own key and its own day" "1" \
+  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2E-TR-001' and v.registration = ('E2E-UI3-01-' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text) and v.git_expiry = ((now() at time zone 'Africa/Johannesburg')::date - 1) + 365")"
+
 # --- the fixtures of UI-5 ----------------------------------------------------
 echo
 echo "-- the checks of the fixtures of UI-5 after the days have passed"
@@ -1292,6 +1441,13 @@ check_ui5_fixtures "after the days have passed"
 #   that is gone and they keep the day that they held yesterday.
 check_number "the trucks of UI-5 of YESTERDAY kept their own days" "5" \
   "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and ( (v.registration = ($UI5_PREV_REG_YESTERDAY_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL - 1) or (v.registration = ($UI5_PREV_REG_TODAY_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL) or (v.registration = ($UI5_PREV_REG_PLUS10_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 10) or (v.registration = ($UI5_PREV_REG_PLUS30_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 30) or (v.registration = ($UI5_PREV_REG_PLUS31_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 31) )")"
+
+# THE DRIVER OF YESTERDAY IS STILL THE DRIVER OF YESTERDAY
+#   The driver of the scenario carries the day of Johannesburg in its name
+#   and in its licence: the driver of yesterday belongs to a day that is gone
+#   and it keeps the key and the day that it held yesterday.
+check_number "the driver of UI-5 of YESTERDAY kept its own key and its own day" "1" \
+  "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = ('E2E UI5 Driver ' || ($UI5_YESTERDAY_KEY_SQL)::text) and d.licence_number = ('E2E-LIC-UI5-' || ($UI5_YESTERDAY_KEY_SQL)::text) and d.licence_expiry = $UI5_YESTERDAY_KEY_SQL + 200")"
 
 # --- the fixtures of UI-6 ----------------------------------------------------
 #

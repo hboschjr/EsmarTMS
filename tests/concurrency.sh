@@ -81,7 +81,140 @@ RUN_TAG="$(date +%s%N | cut -c1-12)"
 LOADCON_CUSTOMER_ID="c0000000-0000-4000-8000-${RUN_TAG}"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+
+# ---------------------------------------------------------------------------
+# THE RESULTS OF THE RACE ARE COUNTED
+#
+# THE RETURN CODE CARRIES THE FAILURE
+#   The script of the race prints its sixteen results and it ends with the
+#   status of its last command - and the last command said nothing about the
+#   results: a race that FAILED and a race that PASSED ended the same way and
+#   the runner could not tell them apart.  The count of the results is what
+#   the exit code of this script is made of.
+#
+# THE PLAN OF THE SCRIPT IS THE CONTRACT
+#   The number of the results is the '# plan: 16' of the head of this file -
+#   the plan of the script itself and not a number that is written twice.
+# ---------------------------------------------------------------------------
+PLANNED_RESULTS="$(sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\)$/\1/p' "${BASH_SOURCE[0]}" | head -n 1)"
+[ -n "$PLANNED_RESULTS" ] || PLANNED_RESULTS=16
+
+# the results that were reported - 'ok', 'not ok' and the total
+results_reported=0
+results_ok=0
+results_not_ok=0
+
+# THE MARKER OF THE NORMAL END
+#   The marker says that the script reached its end NORMALLY - the end of the
+#   file, after its LAST result.  It is FALSE from the beginning and it is set
+#   to true at that one place only.  A script that stopped before that point
+#   - a crash in the middle of the race - leaves the marker FALSE: a race that
+#   did not finish is not a race that passed.
+race_completed=false
+
+# result <the line of the result>
+#
+#   THE ONE HELPER OF EVERY RESULT
+#     Every result of this script goes through this helper: it prints the
+#     line EXACTLY as it was printed before and it COUNTS it.  The count is
+#     what the summary and the exit code are made of.
+result() {
+  results_reported=$((results_reported + 1))
+
+  case "$1" in
+    'ok - '*) results_ok=$((results_ok + 1)) ;;
+    *) results_not_ok=$((results_not_ok + 1)) ;;
+  esac
+
+  echo "$1"
+}
+
+# ---------------------------------------------------------------------------
+# THE END OF THE SCRIPT - the summary and the exit code
+#
+# THE TRAP, NOT THE LAST LINE
+#   The summary is computed when the script ENDS and not at the end of the
+#   file: a script whose LAST result is missing ends before its summary would
+#   have been written and the missing result is a failure too.  The trap runs
+#   in every case - when the script ends with its last result and when it
+#   ends without it.
+#
+# HOW THE SCRIPT ENDED IS PART OF THE VERDICT
+#   The counts of the results are not the whole contract: the status the
+#   script ended with and the marker of its normal end are part of it too.  A
+#   script that CRASHED after its last result printed sixteen 'ok' results and
+#   it did NOT pass - the exit code of such a script is 1.
+# ---------------------------------------------------------------------------
+finish_the_race() {
+  # THE STATUS OF THE SCRIPT IS READ FIRST
+  #   The handler is the end of the script and it has to know HOW the script
+  #   ended.  The status that the script was about to exit with is read here,
+  #   in the FIRST statement of the handler and before any other command -
+  #   every command would change it and the status of the crash would be lost.
+  local incoming_status=$?
+  local missing unexpected failed
+
+  # THE TRAP DISABLES ITSELF
+  #   The handler ends the script with its own exit code and the trap of the
+  #   EXIT may not run a second time on that exit.
+  trap - EXIT
+
+  rm -rf "$work"
+
+  missing=0
+  unexpected=0
+
+  if [ "$results_reported" -lt "$PLANNED_RESULTS" ]; then
+    missing=$((PLANNED_RESULTS - results_reported))
+  fi
+
+  if [ "$results_reported" -gt "$PLANNED_RESULTS" ]; then
+    unexpected=$((results_reported - PLANNED_RESULTS))
+  fi
+
+  failed=$((results_not_ok + missing + unexpected))
+
+  # A SCRIPT THAT CRASHED DID NOT PASS
+  #   A nonzero status means that the script did not end normally: it CRASHED
+  #   on an unbound variable, on a failed command or on a signal.  The sixteen
+  #   results may all say 'ok' and the race is still a failure - the results
+  #   that were printed before the crash do not prove that the race passed.
+  if [ "$incoming_status" -ne 0 ]; then
+    failed=$((failed + 1))
+    echo "NOTE: the script ended with the status ${incoming_status} - it did not end normally"
+  fi
+
+  # A RACE THAT DID NOT FINISH DID NOT PASS
+  #   The marker of the normal end is set at the end of the file, after the
+  #   LAST result.  A script that stopped before that point leaves the marker
+  #   FALSE and that is a failure too: the plan of the results may have been
+  #   met and the race still did not run to its end.
+  if [ "$race_completed" != "true" ]; then
+    failed=$((failed + 1))
+    echo "NOTE: the race did not reach the end of the file - it did not end normally"
+  fi
+
+  echo "SUMMARY: planned=$PLANNED_RESULTS passed=$results_ok failed=$failed"
+
+  # THE VERDICT IS THE COUNT OF THE FAILURES
+  #   The count of the failures is the ONLY source of the verdict: a result
+  #   that says 'not ok', a result that is MISSING and a result that is
+  #   UNEXPECTED are failures of the same kind, and the summary and the
+  #   verdict can therefore never disagree with each other.
+  #
+  #   The plan was met when there is no failure at all: the sixteen results
+  #   were reported, every one of them says 'ok' and nothing was missing and
+  #   nothing was unexpected.
+  if [ "$failed" -eq 0 ]; then
+    echo "RESULT: PASS"
+    exit 0
+  fi
+
+  echo "RESULT: FAIL"
+  exit 1
+}
+
+trap finish_the_race EXIT
 
 # ---------------------------------------------------------------------------
 # fixture_clash <label> <sql> - THE PRECONDITION OF A RACE
@@ -146,9 +279,9 @@ distinct="$("${PSQL[@]}" -c "select count(distinct loadcon) from public.loads wh
 
 expected=$((SESSIONS * LOADS_PER_SESSION))
 if [ "$total" = "$expected" ] && [ "$distinct" = "$expected" ]; then
-  echo "ok - concurrent creation issues 100 unique loadcons"
+  result "ok - concurrent creation issues 100 unique loadcons"
 else
-  echo "not ok - concurrent creation issues 100 unique loadcons (created=${total:-0} distinct=${distinct:-0} expected=${expected})"
+  result "not ok - concurrent creation issues 100 unique loadcons (created=${total:-0} distinct=${distinct:-0} expected=${expected})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -227,9 +360,9 @@ violations="$("${PSQL[@]}" -c "
      and lo.status not in ('cancelled', 'delivered');" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
 
 if [ "${violations:-1}" = "0" ]; then
-  echo "ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT"
+  result "ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT"
 else
-  echo "not ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT (${violations:-0} legs above the cover of their vehicle)"
+  result "not ok - R1-8: concurrent leg insert and load value raise cannot bypass GIT (${violations:-0} legs above the cover of their vehicle)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -251,9 +384,9 @@ a_err="${a_err:-0}"; b_err="${b_err:-0}"; a_git="${a_git:-0}"; b_git="${b_git:-0
 
 if { [ "$a_git" -ge 1 ] && [ "$b_git" -eq 0 ] && [ "$b_err" -eq 0 ]; } ||
    { [ "$b_git" -ge 1 ] && [ "$a_git" -eq 0 ] && [ "$a_err" -eq 0 ]; }; then
-  echo "ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds"
+  result "ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds"
 else
-  echo "not ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds (A: errors=${a_err} git=${a_git}, B: errors=${b_err} git=${b_git})"
+  result "not ok - R1-8: exactly one race statement is refused with a GIT error and the other one succeeds (A: errors=${a_err} git=${a_git}, B: errors=${b_err} git=${b_git})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -384,25 +517,25 @@ consistent="$("${PSQL[@]}" -c "
 # state that is read would be the state of an EARLIER run and the assertion
 # would prove nothing.  The case FAILS LOUDLY and the clash is named.
 if [ -n "${C_P3C02_CLASH:-}" ]; then
-  echo "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (${C_P3C02_CLASH})"
-  echo "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (${C_P3C02_CLASH})"
+  result "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (${C_P3C02_CLASH})"
+  result "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (${C_P3C02_CLASH})"
 else
   case "$race_state" in
     'rejected|unconsumed|draft'|'rejected|unconsumed|pending_approval')
-      echo "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)"
+      result "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is rejected and not consumed)"
       ;;
     'approved|consumed|approved')
-      echo "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is approved and consumed)"
+      result "ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the request is approved and consumed)"
       ;;
     *)
-      echo "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the state is ${race_state:-unknown})"
+      result "not ok - P3-C02: the race of the reject and the final step ends with ONE consistent decision (the state is ${race_state:-unknown})"
       ;;
   esac
 
   if [ "${consistent:-no}" = "yes" ]; then
-    echo "ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed"
+    result "ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed"
   else
-    echo "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (the state is ${race_state:-unknown})"
+    result "not ok - P3-C02: the transporter is never approved on a rejected or on a pending request, and a rejected request is never consumed (the state is ${race_state:-unknown})"
   fi
 fi
 
@@ -686,22 +819,22 @@ if [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
    && { [ "$b_kind" = "deadlock" ] || [ "$b_kind" = "refused" ]; }; then
   # outcome 1: the close of the load won the race
   if [ "$b_kind" = "deadlock" ]; then
-    echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)"
+    result "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was aborted by the deadlock - it is retryable)"
   else
-    echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was refused by the delivered lock)"
+    result "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 1: the close won, the leg is delivered with its original delivery date and the edit of operations was refused by the delivered lock)"
   fi
 elif [ "$load_status" = "active" ] && [ "$leg_status" = "planned" ] \
      && [ "$leg_date" = "new" ] && [ "$a_kind" = "deadlock" ]; then
   # outcome 2: the edit of the leg won the race and the close was aborted
-  echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)"
+  result "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 2: the close was aborted by the deadlock and is retryable, the load is still active and the leg is still open with the new delivery date of operations)"
 elif [ "$load_status" = "delivered" ] && [ "$leg_status" = "delivered" ] \
      && [ "$leg_date" = "new" ] && [ "$a_kind" = "none" ] \
      && [ "$b_kind" = "none" ]; then
   # outcome 3: the edit of operations was committed FIRST and the close of the
   # load ran after it - a legitimate serial order and not a bug
-  echo "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 3: the edit of operations was committed BEFORE the close of the load started - the load is delivered, the leg is delivered with the new delivery date of operations and both sessions committed)"
+  result "ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (outcome 3: the edit of operations was committed BEFORE the close of the load started - the load is delivered, the leg is delivered with the new delivery date of operations and both sessions committed)"
 else
-  echo "not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (state=${race_state:-unknown} A=[${a_errors:-no error}] B=[${b_errors:-no error}] order=[A_PRE=${a_pre:-none} B_TS=${b_ts:-none} A_TS=${a_ts:-none}])"
+  result "not ok - P3R1-C1: the close of a load and an operations leg edit end in one consistent state (state=${race_state:-unknown} A=[${a_errors:-no error}] B=[${b_errors:-no error}] order=[A_PRE=${a_pre:-none} B_TS=${b_ts:-none} A_TS=${a_ts:-none}])"
 fi
 
 # ---------------------------------------------------------------------------
@@ -792,12 +925,12 @@ consistent="$("${PSQL[@]}" -c "
 # state that is read would be the state of an EARLIER run and the assertion
 # would prove nothing.  The case FAILS LOUDLY and the clash is named.
 if [ -n "${C_P3R1C2_CLASH:-}" ]; then
-  echo "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (${C_P3R1C2_CLASH})"
+  result "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (${C_P3R1C2_CLASH})"
 else
   if [ "${consistent:-no}" = "yes" ]; then
-    echo "ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state"
+    result "ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state"
   else
-    echo "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (status=${load_status:-unknown} value=${load_value:-unknown})"
+    result "not ok - P3R1-C2: the close of a load and a cargo value change end in one consistent state (status=${load_status:-unknown} value=${load_value:-unknown})"
   fi
 fi
 
@@ -947,23 +1080,23 @@ consistent="$("${PSQL[@]}" -c "
 # state that is read would be the state of an EARLIER run and the assertion
 # would prove nothing.  The case FAILS LOUDLY and the clash is named.
 if [ -n "${C_P3R1C3_CLASH:-}" ]; then
-  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (${C_P3R1C3_CLASH})"
+  result "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (${C_P3R1C3_CLASH})"
 elif [ "${b_effect:-none}" != "changed" ] && [ "${b_effect:-none}" != "refused" ] \
    && [ "${b_effect:-none}" != "deadlock" ]; then
-  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed NO row and raised NO error - the RLS no-op of the review round 1: rows=[${b_rows:-none}] errors=[${b3_errors:-no error}])"
+  result "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed NO row and raised NO error - the RLS no-op of the review round 1: rows=[${b_rows:-none}] errors=[${b3_errors:-no error}])"
 elif [ "${consistent:-no}" = "yes" ]; then
   case "${b_effect:-none}" in
     changed)
-      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed a row - administration may update a truck)" ;;
+      result "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B changed a row - administration may update a truck)" ;;
     refused)
-      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)" ;;
+      result "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B was refused by the GIT or by the lock - and not by the RLS)" ;;
     deadlock)
-      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B lost the deadlock of the race - it changed nothing and it is retryable)" ;;
+      result "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (the cut of session B lost the deadlock of the race - it changed nothing and it is retryable)" ;;
     *)
-      echo "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state" ;;
+      result "ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state" ;;
   esac
 else
-  echo "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (status=${load_status:-unknown} cover=${cover:-unknown} snapshot=${snapshot:-unknown} B=[${b3_errors:-no error}])"
+  result "not ok - P3R1-C3: a cover cut on the truck and the close of the load end in one consistent state (status=${load_status:-unknown} cover=${cover:-unknown} snapshot=${snapshot:-unknown} B=[${b3_errors:-no error}])"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1262,9 +1395,9 @@ RACE_USER_B="${RACE_ADMIN2_ID}"
 compliance_move_race
 
 if [ -z "${RACE_FAILURE:-}" ]; then
-  echo "ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state"
+  result "ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state"
 else
-  echo "not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
+  result "not ok - P3R2-C4: a compliance document and the move of its truck to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1283,9 +1416,9 @@ RACE_USER_B="${RACE_ADMIN2_ID}"
 compliance_move_race
 
 if [ -z "${RACE_FAILURE:-}" ]; then
-  echo "ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state"
+  result "ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state"
 else
-  echo "not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
+  result "not ok - P3R2-C5: a compliance document and the move of its driver to another transporter end in one consistent state (${RACE_FAILURE} ${RACE_DETAIL})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1543,9 +1676,9 @@ SQL
 be1_driver_race 'assign'
 
 if [ -z "${BE1_FAILURE:-}" ]; then
-  echo "ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state"
+  result "ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state"
 else
-  echo "not ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state (${BE1_FAILURE} ${BE1_DETAIL})"
+  result "not ok - BE1-C1: the race of the assignment of the driver and of the move of the driver ends in one consistent state (${BE1_FAILURE} ${BE1_DETAIL})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1554,9 +1687,9 @@ fi
 be1_driver_race 'move'
 
 if [ -z "${BE1_FAILURE:-}" ]; then
-  echo "ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state"
+  result "ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state"
 else
-  echo "not ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state (${BE1_FAILURE} ${BE1_DETAIL})"
+  result "not ok - BE1-C2: the race of the move of the driver and of the assignment of the driver ends in one consistent state (${BE1_FAILURE} ${BE1_DETAIL})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1866,9 +1999,9 @@ if [ -z "${BE1_C3_FAILURE:-}" ]; then
 fi
 
 if [ -z "${BE1_C3_FAILURE:-}" ]; then
-  echo "ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state"
+  result "ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state"
 else
-  echo "not ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state (${BE1_C3_FAILURE} ${BE1_C3_DETAIL})"
+  result "not ok - BE1-C3: the race of a milestone and of the close of its parent ends in one consistent state (${BE1_C3_FAILURE} ${BE1_C3_DETAIL})"
 fi
 
 # ---------------------------------------------------------------------------
@@ -2010,47 +2143,59 @@ cl3_s1_load="$("${PSQL[@]}" -c "
 # 1 - the milestone session gets the RAW error of the lock (the SQLSTATE 55P03)
 #     and NOT the refusal of a close (the SQLSTATE P0001)
 if [ -n "${C_CL3S1_CLASH:-}" ]; then
-  echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (${C_CL3S1_CLASH})"
+  result "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (${C_CL3S1_CLASH})"
 elif [ "$cl3_s1_proven" != 'yes' ]; then
-  echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the order of the race was NOT proven - the edit of the load never held the row lock of the load)"
+  result "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the order of the race was NOT proven - the edit of the load never held the row lock of the load)"
 elif [ -z "${cl3_s1_b_out:-}" ]; then
-  echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the milestone was written - the lock of the load did NOT stop it)"
+  result "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the milestone was written - the lock of the load did NOT stop it)"
 else
   case "$cl3_s1_b_out" in
     *55P03*)
       case "$cl3_s1_b_out" in
         *refused*)
-          echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the error of the lock was TRANSLATED into a refusal: ${cl3_s1_b_out})"
+          result "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the error of the lock was TRANSLATED into a refusal: ${cl3_s1_b_out})"
           ;;
         *)
-          echo "ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (${cl3_s1_b_out})"
+          result "ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (${cl3_s1_b_out})"
           ;;
       esac
       ;;
     *)
-      echo "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the expected SQLSTATE is 55P03 (lock_not_available) and the received error is: ${cl3_s1_b_out})"
+      result "not ok - CL3-S1: the milestone session gets the SQLSTATE 55P03 of the lock and NOT the refusal of a close (the expected SQLSTATE is 55P03 (lock_not_available) and the received error is: ${cl3_s1_b_out})"
       ;;
   esac
 fi
 
 # 2 - the load stays draft: an ordinary edit closed nothing
 if [ -n "${C_CL3S1_CLASH:-}" ]; then
-  echo "not ok - CL3-S1: the load that an ordinary edit locked stays draft (${C_CL3S1_CLASH})"
+  result "not ok - CL3-S1: the load that an ordinary edit locked stays draft (${C_CL3S1_CLASH})"
 elif [ "$cl3_s1_proven" != 'yes' ]; then
-  echo "not ok - CL3-S1: the load that an ordinary edit locked stays draft (the order of the race was NOT proven - the race never happened, so the state of the load proves nothing)"
+  result "not ok - CL3-S1: the load that an ordinary edit locked stays draft (the order of the race was NOT proven - the race never happened, so the state of the load proves nothing)"
 elif [ "$cl3_s1_load" = "draft" ]; then
-  echo "ok - CL3-S1: the load that an ordinary edit locked stays draft"
+  result "ok - CL3-S1: the load that an ordinary edit locked stays draft"
 else
-  echo "not ok - CL3-S1: the load that an ordinary edit locked stays draft (the load is [${cl3_s1_load:-unknown}] and it has to be [draft])"
+  result "not ok - CL3-S1: the load that an ordinary edit locked stays draft (the load is [${cl3_s1_load:-unknown}] and it has to be [draft])"
 fi
 
 # 3 - no milestone is stored under the load that was locked
 if [ -n "${C_CL3S1_CLASH:-}" ]; then
-  echo "not ok - CL3-S1: no milestone was stored under the load that was locked (${C_CL3S1_CLASH})"
+  result "not ok - CL3-S1: no milestone was stored under the load that was locked (${C_CL3S1_CLASH})"
 elif [ "$cl3_s1_proven" != 'yes' ]; then
-  echo "not ok - CL3-S1: no milestone was stored under the load that was locked (the order of the race was NOT proven - the race never happened, so the state of the milestones proves nothing)"
+  result "not ok - CL3-S1: no milestone was stored under the load that was locked (the order of the race was NOT proven - the race never happened, so the state of the milestones proves nothing)"
 elif [ "${cl3_s1_mile:-1}" = "0" ]; then
-  echo "ok - CL3-S1: no milestone was stored under the load that was locked"
+  result "ok - CL3-S1: no milestone was stored under the load that was locked"
 else
-  echo "not ok - CL3-S1: no milestone was stored under the load that was locked (there are ${cl3_s1_mile:-unknown} milestones and there has to be none)"
+  result "not ok - CL3-S1: no milestone was stored under the load that was locked (there are ${cl3_s1_mile:-unknown} milestones and there has to be none)"
 fi
+
+# ---------------------------------------------------------------------------
+# THE NORMAL END OF THE RACE
+#
+#   The marker of the normal end is set HERE and nowhere else: after the LAST
+#   result of the script and at the end of the file.  A script that reaches
+#   this line ended normally and its sixteen results are the whole truth; a
+#   script that stops before this line - a crash, a missing result, a signal -
+#   leaves the marker FALSE and the summary of the race counts that as a
+#   failure.
+# ---------------------------------------------------------------------------
+race_completed=true

@@ -134,6 +134,7 @@ import {
   validatePodItem,
 } from './customers';
 import type { ContactValues, CustomerValues, PodItemValues } from './customers';
+import { captureTheBadInput, isFullDay, rememberTheBadInput } from './date-input';
 import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
@@ -4164,6 +4165,45 @@ let driverValues: DriverValues | null = null;
 /** The fields of the form of a driver that the reader TYPED in. */
 let driverTouched = new Set<string>();
 
+/**
+ * The days of the form of a truck that were TYPED IN HALF.
+ *
+ * THE FLAG OF THE BAD INPUT SURVIVES THE PAINT
+ *   A native date control whose value was typed in half has an EMPTY value and
+ *   a RAISED flag of badInput - and the PAINT of the form builds the control
+ *   again: the control that comes has no bad input any more and the flag of
+ *   the browser is gone.  The day that was typed in half is therefore KEPT HERE,
+ *   in the draft of the form, and the Save of the form looks at it: a second
+ *   Save of a day that was typed in half is refused AGAIN.
+ *
+ *   The flag belongs to THAT day: the typing of another field and the typing
+ *   of the other day of the truck never clear it, and only the day itself -
+ *   typed in whole or cleared on purpose - throws it away.
+ */
+let truckBadInput = new Set<string>();
+
+/**
+ * The day of the form of a driver that was TYPED IN HALF - the flag of the bad
+ * input of the browser, kept in the draft of the form for the same reason.
+ */
+let driverBadInput = new Set<string>();
+
+/** The days of the form of a truck - the controls of the browser that are days. */
+const TRUCK_DAYS: readonly string[] = ['git_expiry', 'git_contingent_expiry'];
+
+/** The day of the form of a driver - the control of the browser that is a day. */
+const DRIVER_DAYS: readonly string[] = ['licence_expiry'];
+
+/** The day of the form of a document - the control of the browser that is a day. */
+const COMPLIANCE_DAYS: readonly string[] = ['expiry_date'];
+
+/**
+ * The rule of the flag of the bad input of ONE day of a form - and the day of
+ * the calendar - live in web/src/date-input.ts: the rule is the same rule for
+ * a truck, for a driver and for a document and the tests of it need no
+ * browser.
+ */
+
 /** The transporter that is on the screen - the id of it is the id of the writes. */
 let transporterOfTheScreen: TransporterDetailRow | null = null;
 
@@ -4318,30 +4358,6 @@ function holdTheControlsOfTheForm(button: HTMLButtonElement): () => void {
   };
 }
 
-/** The days of the calendar - a day of the office is 'YYYY-MM-DD'. */
-const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/**
- * Whether a day of the form is a day of the calendar.
- *
- * THE DAY THAT WAS TYPED IN HALF
- *   A day that is not a day is refused in front of the reader: a day that was
- *   CLEARED ON PURPOSE is a NULL that the contract of the database allows and
- *   a day that was typed in half is a day that nobody may read.
- *
- * @param value the value of the control of the day
- * @returns true when the value is a day of the calendar
- */
-function isFullDay(value: string): boolean {
-  if (FULL_DAY.test(value) !== true) return false;
-
-  const moment = Date.parse(`${value}T00:00:00Z`);
-
-  if (Number.isFinite(moment) !== true) return false;
-
-  return new Date(moment).toISOString().slice(0, 10) === value;
-}
-
 /**
  * Whether one of the controls of the form of the button is in the state of
  * the browser that says that its value is not a day.
@@ -4367,6 +4383,46 @@ function aControlIsInBadInput(button: HTMLButtonElement, names: readonly string[
   }
 
   return false;
+}
+
+/**
+ * Reads every control of a day of the form of the button and remembers what
+ * the browser says about it - BEFORE any paint of a refusal.
+ *
+ * THE READING OF THE SAVE
+ *   Chromium fires NO input event when one segment of a day is typed into an
+ *   EMPTY control: the value of the control stays '' and the flag of the
+ *   browser is the only evidence of the day that was typed in half.  The Save
+ *   reads that evidence itself - and it reads it BEFORE the first branch that
+ *   may paint, because the paint builds the control again and the control
+ *   that comes has NO bad input any more.
+ *
+ * THE READING IS NOT A CLEAR
+ *   A Save never throws the flag of a day away: the value of a control is NOT
+ *   the writing of the reader - the browser commits a whole day into a
+ *   control that goes away - and the guard of the paint may not be defeated by
+ *   the reading of the Save.
+ *
+ * @param button the button that saved the form
+ * @param days   the days of the form
+ * @param flags  the flags of the form
+ */
+function captureTheBadInputOfTheDays(
+  button: HTMLButtonElement,
+  days: readonly string[],
+  flags: Set<string>,
+): void {
+  const form = button.closest('form');
+
+  if (form === null) return;
+
+  for (const name of days) {
+    const control = form.elements.namedItem(name);
+
+    if (!(control instanceof HTMLInputElement)) continue;
+
+    captureTheBadInput(flags, days, name, control.validity.badInput);
+  }
 }
 
 /**
@@ -4412,10 +4468,12 @@ function clearUi5Forms(): void {
   truckForm = null;
   truckValues = null;
   truckTouched = new Set<string>();
+  truckBadInput.clear();
 
   driverForm = null;
   driverValues = null;
   driverTouched = new Set<string>();
+  driverBadInput.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -4450,6 +4508,17 @@ let complianceDraft: ComplianceValues | null = null;
 
 /** The fields of the form of a document that the reader touched. */
 let complianceTouched = new Set<string>();
+
+/**
+ * The day of the form of a document that was TYPED IN HALF.
+ *
+ * THE FLAG OF THE BAD INPUT SURVIVES THE PAINT
+ *   The paint of the section builds the control of the day again: the control
+ *   that comes has no bad input any more.  The day that was typed in half is
+ *   KEPT HERE and every Save of the form looks at it: a second Save of a day
+ *   that was typed in half is refused AGAIN.
+ */
+let complianceBadInput = new Set<string>();
 
 /** The file that was chosen - it lives here and not in the DOM of the form. */
 let complianceFile: File | null = null;
@@ -4742,6 +4811,10 @@ function throwAwayTheFormOfCompliance(): void {
   complianceTouched = new Set<string>();
   complianceFile = null;
   complianceFormMessage = null;
+
+  // THE FLAG OF THE DAY GOES WITH THE FORM - a form that is not open has no
+  // day that was typed in half.
+  complianceBadInput.clear();
 }
 
 /**
@@ -4761,6 +4834,7 @@ function clearUi6Forms(): void {
   complianceFile = null;
   complianceFormMessage = null;
   complianceSectionMessage = null;
+  complianceBadInput.clear();
   complianceListFailure = null;
   complianceDocuments = [];
   complianceObjects = null;
@@ -4817,6 +4891,10 @@ function openComplianceForm(kind: ComplianceFormKind, documentId: string | null)
   complianceFormMessage = null;
   complianceSectionMessage = null;
 
+  // THE FLAG OF THE DAY GOES WITH THE FORM - a form that is not open has no
+  // day that was typed in half.
+  complianceBadInput.clear();
+
   void render();
 }
 
@@ -4837,10 +4915,29 @@ function handleComplianceCancel(): void {
  *
  * @param values  the values of the form
  * @param touched the fields that the reader touched
+ * @param field   the field that was typed in
+ * @param badInput the flag of the browser of that control
+ * @param value   the value of the control of that field
+ * @param trusted whether the event carries the evidence of a deliberate clear
  */
-function handleComplianceTyped(values: ComplianceValues, touched: Set<string>): void {
+function handleComplianceTyped(
+  values: ComplianceValues,
+  touched: Set<string>,
+  field: string,
+  badInput = false,
+  value = '',
+  trusted = false,
+): void {
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
+  // whole day back into the control that went away.  That is NOT the typing of
+  // the reader and it may never throw the flag of the bad input away.
+  if (painting) return;
+
   complianceDraft = values;
   complianceTouched = touched;
+
+  // THE FLAG OF THE DAY - it belongs to THAT day.
+  rememberTheBadInput(complianceBadInput, COMPLIANCE_DAYS, field, value, badInput, trusted);
 
   // THE FORM IS ARMED AGAIN - the reader changed something in it.
   armTheFormOfComplianceAgain();
@@ -4920,10 +5017,17 @@ async function saveComplianceRow(
     // THE NATIVE DAY CONTROL - the flag of the browser is asked for: the
     // control of the day of the expiry is a native date control and the
     // BROWSER itself knows that its value is a day that is not a day.
+    //
+    // THE FLAG OF THE DRAFT - the paint of the form builds the control again
+    // and the control that comes has NO bad input any more: the day that was
+    // typed in half is kept in the draft of the form and every Save looks at
+    // it.  A second Save of a day that was typed in half is refused AGAIN and
+    // NOTHING goes out.
     const refusal = validateComplianceDocument({
       values,
       file,
-      badInput: aControlIsInBadInput(button, ['expiry_date']),
+      badInput:
+        complianceBadInput.has('expiry_date') || aControlIsInBadInput(button, ['expiry_date']),
     });
 
     if (refusal !== null) {
@@ -5046,7 +5150,13 @@ async function saveComplianceMetadata(
     const body = complianceUpdate(values, touched);
 
     // NO CHANGE - NO WRITE: an untouched form sends nothing at all.
-    if (Object.keys(body).length === 0) {
+    //
+    // THE DAY THAT WAS TYPED IN HALF IS A CHANGE
+    //   A form in which the reader typed half of a day did NOT stay untouched:
+    //   the day is the change that he must NOT have, and the branch of the
+    //   no change may never hide the refusal of the day.  Only a form that is
+    //   clean and untouched says that nothing changed.
+    if (Object.keys(body).length === 0 && complianceBadInput.has('expiry_date') !== true) {
       complianceFormMessage = { scope, text: NO_CHANGE };
 
       await render();
@@ -5071,12 +5181,19 @@ async function saveComplianceMetadata(
     // native date control and the BROWSER itself knows that its value is a
     // day that is not a day: the value of such a control is empty and its
     // flag of badInput is raised.
+    //
+    // THE FLAG OF THE DRAFT - the day that was typed in half is kept in the
+    // draft of the form: the paint builds the control again and the control
+    // that comes has no bad input any more.  A second Save of a day that was
+    // typed in half is refused AGAIN and NOTHING goes out.
     const expiryIsInBadInput =
-      touched.has('expiry_date') && aControlIsInBadInput(button, ['expiry_date']);
+      complianceBadInput.has('expiry_date') ||
+      (touched.has('expiry_date') && aControlIsInBadInput(button, ['expiry_date']));
 
-    const refusalOfTheDay = touched.has('expiry_date')
-      ? validateExpiryDate(values.expiry_date, expiryIsInBadInput)
-      : null;
+    const refusalOfTheDay =
+      touched.has('expiry_date') || complianceBadInput.has('expiry_date')
+        ? validateExpiryDate(values.expiry_date, expiryIsInBadInput)
+        : null;
 
     if (refusalOfTheDay !== null) {
       complianceFormMessage = { scope, text: refusalOfTheDay };
@@ -5290,6 +5407,12 @@ async function handleComplianceSave(
 
   if (writing) return;
 
+  // THE READING OF THE DAY - the reader may type half of a day into an EMPTY
+  // control and the browser fires NO input event for it: the evidence of the
+  // day is read HERE, once, before the dispatch to the path of the form - so
+  // that EVERY path of UI-6 captures before its own helper may paint.
+  captureTheBadInputOfTheDays(button, COMPLIANCE_DAYS, complianceBadInput);
+
   const scope = form.getAttribute('data-form') ?? '';
   const values = complianceValuesOf(form);
   const file = complianceFile ?? complianceFileOf(form);
@@ -5471,7 +5594,16 @@ function paintTheSectionOfTheDocuments(
   // E12 - the forms of the section carry the token of the open of NOW.
   stampTheUi6OpenToken(section);
 
-  holder.replaceChildren(section);
+  // THE COMMIT OF THE BROWSER - the section is replaced and the browser
+  // commits the controls that go away: that commit is NOT the typing of the
+  // reader and it may never throw the flag of the bad input away.
+  painting = true;
+
+  try {
+    holder.replaceChildren(section);
+  } finally {
+    painting = false;
+  }
 }
 
 /**
@@ -6529,6 +6661,10 @@ function handleTruckAdd(): void {
   truckForm = { scope: TRUCK_CREATE_SCOPE, id: null };
   truckValues = null;
   truckTouched = new Set<string>();
+
+  // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
+  // day that was typed in half.
+  truckBadInput.clear();
   ui5Message = null;
 
   void render();
@@ -6549,6 +6685,10 @@ function handleTruckEdit(truckId: string): void {
   truckForm = { scope: truckEditScope(truckId), id: truckId };
   truckValues = null;
   truckTouched = new Set<string>();
+
+  // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
+  // day that was typed in half.
+  truckBadInput.clear();
   ui5Message = null;
 
   void render();
@@ -6567,6 +6707,10 @@ function handleTruckCancel(): void {
   truckForm = null;
   truckValues = null;
   truckTouched = new Set<string>();
+
+  // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is closed has no day
+  // that was typed in half.
+  truckBadInput.clear();
   ui5Message = null;
 
   void render();
@@ -6577,10 +6721,29 @@ function handleTruckCancel(): void {
  *
  * @param values  the values of the form
  * @param touched the fields that the reader typed in
+ * @param field   the field that was typed in
+ * @param badInput the flag of the browser of that control
+ * @param value   the value of the control of that field
+ * @param trusted whether the event carries the evidence of a deliberate clear
  */
-function handleTruckTyped(values: TruckValues, touched: Set<string>): void {
+function handleTruckTyped(
+  values: TruckValues,
+  touched: Set<string>,
+  field: string,
+  badInput = false,
+  value = '',
+  trusted = false,
+): void {
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
+  // whole day back into the control that went away.  That is NOT the typing of
+  // the reader and it may never throw the flag of the bad input away.
+  if (painting) return;
+
   truckValues = values;
   truckTouched = touched;
+
+  // THE FLAG OF THE DAY - it belongs to THAT day.
+  rememberTheBadInput(truckBadInput, TRUCK_DAYS, field, value, badInput, trusted);
 
   // THE FORM IS ARMED AGAIN - the reader changed something in it.
   submittedFormsOfUi5.delete(truckForm?.scope ?? TRUCK_CREATE_SCOPE);
@@ -6630,6 +6793,11 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
   const truckId = truckForm?.id ?? null;
 
   try {
+    // THE READING OF THE DAYS - the reader may type half of a day into an
+    // EMPTY control and the browser fires NO input event for it: the evidence
+    // of the day is read HERE, before the first branch that may paint.
+    captureTheBadInputOfTheDays(button, TRUCK_DAYS, truckBadInput);
+
     // THE REGISTRATION AND THE POLICY NUMBER - the rules of the client,
     // refused here in front of the reader: NOTHING is written.
     const refusal = validateTruck(values);
@@ -6650,7 +6818,14 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     //   not a day: the value of such a control is empty and its flag of
     //   badInput is raised.  The reader may not type half of a day and the
     //   interface says so in front of him.
+    //
+    //   THE FLAG OF THE DRAFT - the paint of the form builds the control again
+    //   and the control that comes has NO bad input any more: the day that was
+    //   typed in half is therefore kept in the draft of the form and the Save
+    //   looks at it.  A second Save of a day that was typed in half is refused
+    //   AGAIN and NOTHING goes out.
     if (
+      truckBadInput.size > 0 ||
       aControlIsInBadInput(button, ['git_expiry', 'git_contingent_expiry']) ||
       aDayIsNotADay([values.git_expiry, values.git_contingent_expiry])
     ) {
@@ -6714,6 +6889,7 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     truckForm = null;
     truckValues = null;
     truckTouched = new Set<string>();
+    truckBadInput.clear();
 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
@@ -6736,6 +6912,10 @@ function handleDriverAdd(): void {
   driverForm = { scope: DRIVER_CREATE_SCOPE, id: null };
   driverValues = null;
   driverTouched = new Set<string>();
+
+  // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
+  // day that was typed in half.
+  driverBadInput.clear();
   ui5Message = null;
 
   void render();
@@ -6756,6 +6936,10 @@ function handleDriverEdit(driverId: string): void {
   driverForm = { scope: driverEditScope(driverId), id: driverId };
   driverValues = null;
   driverTouched = new Set<string>();
+
+  // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
+  // day that was typed in half.
+  driverBadInput.clear();
   ui5Message = null;
 
   void render();
@@ -6774,6 +6958,10 @@ function handleDriverCancel(): void {
   driverForm = null;
   driverValues = null;
   driverTouched = new Set<string>();
+
+  // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is closed has no day
+  // that was typed in half.
+  driverBadInput.clear();
   ui5Message = null;
 
   void render();
@@ -6784,10 +6972,29 @@ function handleDriverCancel(): void {
  *
  * @param values  the values of the form
  * @param touched the fields that the reader typed in
+ * @param field   the field that was typed in
+ * @param badInput the flag of the browser of that control
+ * @param value   the value of the control of that field
+ * @param trusted whether the event carries the evidence of a deliberate clear
  */
-function handleDriverTyped(values: DriverValues, touched: Set<string>): void {
+function handleDriverTyped(
+  values: DriverValues,
+  touched: Set<string>,
+  field: string,
+  badInput = false,
+  value = '',
+  trusted = false,
+): void {
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
+  // whole day back into the control that went away.  That is NOT the typing of
+  // the reader and it may never throw the flag of the bad input away.
+  if (painting) return;
+
   driverValues = values;
   driverTouched = touched;
+
+  // THE FLAG OF THE DAY - it belongs to THAT day.
+  rememberTheBadInput(driverBadInput, DRIVER_DAYS, field, value, badInput, trusted);
 
   // THE FORM IS ARMED AGAIN - the reader changed something in it.
   submittedFormsOfUi5.delete(driverForm?.scope ?? DRIVER_CREATE_SCOPE);
@@ -6837,6 +7044,11 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
   const driverId = driverForm?.id ?? null;
 
   try {
+    // THE READING OF THE DAYS - the reader may type half of a day into an
+    // EMPTY control and the browser fires NO input event for it: the evidence
+    // of the day is read HERE, before the first branch that may paint.
+    captureTheBadInputOfTheDays(button, DRIVER_DAYS, driverBadInput);
+
     // THE FULL NAME - the rule of the client, refused here in front of the
     // reader: NOTHING is written.
     const refusal = validateDriver(values);
@@ -6853,7 +7065,10 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     // NULL and a day that was typed in half is refused here.
     //
     //   THE NATIVE DAY CONTROL - the flag of the browser comes first.
+    //   THE FLAG OF THE DRAFT - the day that was typed in half is kept in the
+    //   draft of the form: a second Save of it is refused AGAIN.
     if (
+      driverBadInput.size > 0 ||
       aControlIsInBadInput(button, ['licence_expiry']) ||
       aDayIsNotADay([values.licence_expiry])
     ) {
@@ -6917,6 +7132,7 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     driverForm = null;
     driverValues = null;
     driverTouched = new Set<string>();
+    driverBadInput.clear();
 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();

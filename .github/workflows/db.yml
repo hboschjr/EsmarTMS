@@ -19,12 +19,14 @@ name: db
 # of /tmp:54329.  The port is the literal 5432, because the service publishes
 # 5432:5432 and the job context is NOT available in the env of a job.
 #
-# THE THREE SUITES
+# THE FOUR SUITES
 #   * scripts/test.sh     - the plain-SQL suite (the files of tests/, the
 #     concurrency test and the upgrade test);
 #   * tests/race_r7.sh   - the races of the review round 7 (33 assertions),
 #     which scripts/test.sh does NOT run;
-#   * scripts/test-seed.sh - the seed of the suite (207 assertions), which
+#   * tests/concurrency_rc.sh - the RETURN CODE of the race script (25
+#     assertions), which scripts/test.sh does NOT run either;
+#   * scripts/test-seed.sh - the seed of the suite (211 assertions), which
 #     scripts/test.sh does NOT run either.
 #
 # THE PINS (the workflow is immutable)
@@ -88,12 +90,29 @@ jobs:
         run: bash scripts/test.sh
 
       # -------------------------------------------------------------------------
+      # The RETURN CODE of the race script.
+      #
+      #   tests/concurrency_rc.sh - the contract of the exit code of
+      #   tests/concurrency.sh, proved with FIVE NEGATIVE cases: a race that
+      #   FAILS, a result that is MISSING, a result that was NOT asked for,
+      #   a race that CRASHED and a race that LOST one result all have to
+      #   fail the runner.
+      #
+      #   The wrapper works on COPIES of the race script in a temporary
+      #   directory and it needs the database that scripts/test.sh has just
+      #   prepared (tms_test) - it comes right after the suite of the database
+      #   for that reason.
+      # -------------------------------------------------------------------------
+      - name: The return code of the race script
+        run: bash tests/concurrency_rc.sh
+
+      # -------------------------------------------------------------------------
       # The two suites that scripts/test.sh does NOT run.
       #
       #   * tests/race_r7.sh    - the races of the review round 7 (33
       #     assertions): the raise of the value of a load against the cut of
       #     the cover and against the swap of the truck;
-      #   * scripts/test-seed.sh - the seed of the suite (207 assertions).
+      #   * scripts/test-seed.sh - the seed of the suite (211 assertions).
       #
       # Both of them use the database of the runner and the env of the job
       # (PGHOST, PGPORT and PGUSER), and neither of them joins the total of

@@ -1197,6 +1197,11 @@ $$;
 --   The day of the legs is today + 10 and the expiry of the truck is
 --   today + 365.
 --
+--   The expiry of the DEDICATED truck of UI-3 is an exception: it holds on the
+--   DAY OF JOHANNESBURG (the day of the key of its registration) and not on
+--   the day of the session of the database - the two days differ when the
+--   session runs in another zone.
+--
 -- THE DEDICATED LOW-COVER TRUCK
 --   The truck 'E2E-UI3-01-<the day of Johannesburg>' of the transporter of the
 --   seed stays: its cover (1000.00) is BELOW the value of the loads (50000.00),
@@ -1280,7 +1285,7 @@ begin
        git_cover_limit_zar, git_expiry, driver_licence_expiry)
     values (gen_random_uuid(), v_transporter, 'E2E-UI3-01-' || v_today::text,
             'E2E-GIT-UI3-001', 'E2E Test Insurer', 1000.00,
-            current_date + 365, current_date + 900)
+            v_today + 365, current_date + 900)
     on conflict (transporter_id, registration) do nothing;
   end if;
 

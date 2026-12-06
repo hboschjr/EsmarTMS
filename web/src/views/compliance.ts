@@ -261,7 +261,12 @@ export interface ComplianceContext {
   onRetry: (id: string) => void;
   onOpen: (id: string) => void;
   onCancel: () => void;
-  onTyped: (values: ComplianceValues, touched: Set<string>) => void;
+  onTyped: (
+    values: ComplianceValues,
+    touched: Set<string>,
+    field: string,
+    badInput: boolean,
+  ) => void;
   onFile: (file: File | null, values: ComplianceValues, touched: Set<string>) => void;
   onSave: (form: HTMLFormElement, button: HTMLButtonElement) => void;
 }
@@ -418,7 +423,12 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
     if (!context.isTheFormOfTheOpen(form)) return;
 
     touched.add(target.name);
-    context.onTyped(complianceValuesOf(form), touched);
+
+    // THE FLAG OF THE BROWSER - the control of the day says itself: a native
+    // date control whose value was typed in half has an EMPTY value and a
+    // RAISED flag of badInput.  The form says WHICH field it was and what the
+    // flag of the browser was - the form NEVER guesses.
+    context.onTyped(complianceValuesOf(form), touched, target.name, target.validity.badInput);
   });
 
   form.addEventListener('change', (event) => {
@@ -446,7 +456,17 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
 
     if (target instanceof HTMLSelectElement) {
       touched.add(target.name);
-      context.onTyped(complianceValuesOf(form), touched);
+      context.onTyped(complianceValuesOf(form), touched, target.name, false);
+
+      return;
+    }
+
+    // THE CHANGE OF A DAY - the browser says the day again when it commits it:
+    // the control of the day is a native date control and the flag of the
+    // browser comes with the change.
+    if (target instanceof HTMLInputElement) {
+      touched.add(target.name);
+      context.onTyped(complianceValuesOf(form), touched, target.name, target.validity.badInput);
     }
   });
 

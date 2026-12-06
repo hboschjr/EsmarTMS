@@ -197,6 +197,9 @@ export interface Ui5FormContext {
  * @param values  the values of the form
  * @param touched the fields that the reader typed in
  * @param context what the form needs
+ * @param read    what the form says when a field was typed in - it says WHICH
+ *                field was typed in and whether the control of the browser
+ *                carries a bad input
  * @returns the form
  */
 function buildForm(
@@ -205,7 +208,7 @@ function buildForm(
   values: Record<string, string>,
   touched: Set<string>,
   context: Ui5FormContext,
-  read: (form: HTMLFormElement) => void,
+  read: (form: HTMLFormElement, field: string, badInput: boolean) => void,
 ): HTMLFormElement {
   // THE BROWSER MAY NOT REFUSE THE FORM - the control of a day is a native
   // date control and the browser blocks the sending of a form that carries a
@@ -243,7 +246,12 @@ function buildForm(
     if (!context.isTheFormOfTheOpen(form)) return;
 
     touched.add(target.name);
-    read(form);
+
+    // THE FLAG OF THE BROWSER - the control of a day says itself: a native date
+    // control whose value was typed in half has an EMPTY value and a RAISED
+    // flag of badInput.  The form says WHICH field it was and what the flag of
+    // the browser was - the form NEVER guesses.
+    read(form, target.name, target.validity.badInput);
   });
 
   form.addEventListener('submit', (event) => {
@@ -415,12 +423,22 @@ export interface TransporterDetailContext {
   onAddTruck: () => void;
   onEditTruck: (id: string) => void;
   onCancelTruck: () => void;
-  onTruckTyped: (values: TruckValues, touched: Set<string>) => void;
+  onTruckTyped: (
+    values: TruckValues,
+    touched: Set<string>,
+    field: string,
+    badInput: boolean,
+  ) => void;
   onSaveTruck: (values: TruckValues, button: HTMLButtonElement) => void;
   onAddDriver: () => void;
   onEditDriver: (id: string) => void;
   onCancelDriver: () => void;
-  onDriverTyped: (values: DriverValues, touched: Set<string>) => void;
+  onDriverTyped: (
+    values: DriverValues,
+    touched: Set<string>,
+    field: string,
+    badInput: boolean,
+  ) => void;
   onSaveDriver: (values: DriverValues, button: HTMLButtonElement) => void;
   onBack: () => void;
   onNavigate: (path: string) => void;
@@ -629,7 +647,8 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
               context.onSaveTruck(truckValuesOf(form), button);
             },
           },
-          (form) => context.onTruckTyped(truckValuesOf(form), context.truckTouched),
+          (form, field, badInput) =>
+            context.onTruckTyped(truckValuesOf(form), context.truckTouched, field, badInput),
         );
 
   const driverRows = context.drivers.map((driver) => {
@@ -721,7 +740,8 @@ export function renderTransporterDetail(context: TransporterDetailContext): HTML
               context.onSaveDriver(driverValuesOf(form), button);
             },
           },
-          (form) => context.onDriverTyped(driverValuesOf(form), context.driverTouched),
+          (form, field, badInput) =>
+            context.onDriverTyped(driverValuesOf(form), context.driverTouched, field, badInput),
         );
 
   return el(

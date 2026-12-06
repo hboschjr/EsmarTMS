@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 11
+# plan: 20
 # ---------------------------------------------------------------------------
 # tests/concurrency_rc.sh - THE RETURN CODE OF tests/concurrency.sh
 #
@@ -10,7 +10,7 @@
 #   to carry the failure and it does not.
 #
 # WHAT THIS WRAPPER PROVES
-#   The CONTRACT of the exit code of the race script, with TWO NEGATIVE
+#   The CONTRACT of the exit code of the race script, with FOUR NEGATIVE
 #   cases.  A negative case is a race script that is BROKEN ON PURPOSE and
 #   the wrapper demands that the broken script says so with its exit code.
 #
@@ -18,10 +18,10 @@
 #   Every case works on a COPY of the race script in a temporary directory
 #   and the copy is the ONLY thing that is changed.  The real race script has
 #   NO environment switch and NO weakened assertion - the checksum of the
-#   real script is read before and after the two cases and the two reads
+#   real script is read before and after the four cases and the two reads
 #   have to be the same.
 #
-# THE TWO NEGATIVE CASES
+# THE FOUR NEGATIVE CASES
 #   1. NOT OK - the expectation of the concurrent creation is ONE MORE than
 #      the product of the sessions and the loads.  The copy prints ONE "not
 #      ok" and the contract demands: 16 results, 15 ok, 1 not ok and the
@@ -30,6 +30,15 @@
 #      under the load that was locked") is not printed at all - every branch
 #      of it is gone.  The contract demands: 15 results and the exit code 1
 #      - a result that is MISSING is a failure too.
+#   3. DUPLICATE - the LAST result of the script is printed a SECOND time,
+#      after the script has finished its work normally.  Every one of the
+#      seventeen results says "ok" and the contract still demands: 17
+#      results, 17 ok, 0 not ok, the exit code 1 and a summary that counts
+#      one failure - a result that was NOT asked for is a failure too.
+#   4. CRASH AFTER THE SIXTEEN RESULTS - the script crashes on a variable
+#      that was never set, after its last result.  The contract demands: 16
+#      results, 16 ok, 0 not ok, the evidence of the crash, the exit code 1
+#      and a verdict of FAIL - a race that CRASHED is a failure too.
 #
 # THE DATABASE
 #   The copies run against the database of the runner (tms_test by default)
@@ -38,7 +47,7 @@
 #   calls the race script of the repository - it calls its OWN copies.
 #
 # THE EXIT CODE OF THIS WRAPPER
-#   0 only when BOTH negative contracts hold.  Every other outcome exits 1.
+#   0 only when ALL FOUR negative contracts hold.  Every other outcome exits 1.
 # ---------------------------------------------------------------------------
 set -u
 
@@ -55,12 +64,12 @@ export PGHOST PGPORT PGUSER PGDATABASE
 RACE="tests/concurrency.sh"
 
 # The number of result lines that the race script prints - it is the plan of
-# the script itself and the two cases are judged against it.
+# the script itself and the four cases are judged against it.
 PLANNED_RESULTS="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$RACE" \
   | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\)$/\1/p')"
 [ -n "$PLANNED_RESULTS" ] || PLANNED_RESULTS=16
 
-plan_count=11
+plan_count=20
 ok_count=0
 
 work="$(mktemp -d)"
@@ -124,12 +133,33 @@ the_tail_of_the_output() {
   tail -n "$lines" "$file" 2>/dev/null | tr '\n' ' ' | cut -c1-600
 }
 
+# the_summary_of_the_output <the file of the output>
+#   the summary that the race script prints when it ends - it counts the
+#   results and the failures of the run.
+the_summary_of_the_output() {
+  grep '^SUMMARY: ' "$1" 2>/dev/null | tail -n 1
+}
+
+# the_verdict_of_the_output <the file of the output>
+#   the verdict that the race script prints when it ends - "RESULT: PASS" or
+#   "RESULT: FAIL".
+the_verdict_of_the_output() {
+  grep '^RESULT: ' "$1" 2>/dev/null | tail -n 1
+}
+
+# the_failed_of_the_summary <the summary of the output>
+#   the number of the failures that the summary counts - the count is the
+#   ONLY source of the verdict of the race script.
+the_failed_of_the_summary() {
+  printf '%s\n' "$1" | sed -n 's/.*failed=\([0-9][0-9]*\).*/\1/p'
+}
+
 echo "== the return code of the race script =="
 echo "repo:      $REPO_ROOT"
 echo "database:  $PGDATABASE @ $PGHOST:$PGPORT (user $PGUSER)"
 echo "race:      $RACE (planned $PLANNED_RESULTS)"
 
-# THE CHECKSUM OF THE REAL RACE SCRIPT - the two cases may not touch it.
+# THE CHECKSUM OF THE REAL RACE SCRIPT - the four cases may not touch it.
 checksum_before="$(cksum "$RACE" | awk '{print $1 "-" $2}')"
 
 # ---------------------------------------------------------------------------
@@ -248,14 +278,150 @@ check "$( [ "$rc_missing" = "1" ] && echo yes || echo no )" \
   "the copy exited with $rc_missing and it has to exit with 1 - a result that is MISSING is a failure too - the output was: $(the_tail_of_the_output "$out_missing")"
 
 # ---------------------------------------------------------------------------
+# CASE 3 - DUPLICATE
+#
+#   The script finishes its work normally and it prints its LAST result a
+#   SECOND time.  Every one of the seventeen results says "ok" - and the
+#   contract is broken all the same: a result that was NOT asked for is a
+#   failure too, exactly like a result that is MISSING.
+#
+#   The copy only gets ONE extra line at its end - the duplicate of the
+#   last result - and the injection is proved by an EXACT match: the line
+#   is there exactly once and it is the last line of the copy.
+# ---------------------------------------------------------------------------
+copy_duplicate="$work/concurrency_duplicate.sh"
+cp "$RACE" "$copy_duplicate"
+
+duplicate_line='result "ok - CL3-S1: no milestone was stored under the load that was locked (the duplicate of the last result - the case DUPLICATE)"'
+
+lines_before_duplicate="$(wc -l <"$copy_duplicate" | tr -d '[:space:]')"
+
+printf '%s\n' "$duplicate_line" >>"$copy_duplicate"
+
+lines_after_duplicate="$(wc -l <"$copy_duplicate" | tr -d '[:space:]')"
+
+matched_duplicate="$(grep -Fxc "$duplicate_line" "$copy_duplicate" || true)"
+last_line_duplicate="$(tail -n 1 "$copy_duplicate")"
+
+if [ "$matched_duplicate" = "1" ] && [ "$last_line_duplicate" = "$duplicate_line" ] \
+   && [ "$((lines_after_duplicate - lines_before_duplicate))" = "1" ]; then
+  check yes "the case DUPLICATE appended the duplicate of the last result and nothing else"
+else
+  check no "the case DUPLICATE appended the duplicate of the last result and nothing else" \
+    "the injected line was found $matched_duplicate time(s) as a WHOLE line, it is the last line [$last_line_duplicate] and the copy grew by $((lines_after_duplicate - lines_before_duplicate)) line(s) - the injection has to match EXACTLY one line and it has to be the last line of the copy"
+fi
+
+out_duplicate="$work/duplicate.out"
+( bash "$copy_duplicate" >"$out_duplicate" 2>&1 )
+rc_duplicate=$?
+
+results_duplicate="$(the_number_of_results "$out_duplicate")"
+oks_duplicate="$(the_number_of_ok "$out_duplicate")"
+not_oks_duplicate="$(the_number_of_not_ok "$out_duplicate")"
+
+check "$( [ "$results_duplicate" = "$((PLANNED_RESULTS + 1))" ] \
+        && [ "$oks_duplicate" = "$((PLANNED_RESULTS + 1))" ] \
+        && [ "$not_oks_duplicate" = "0" ] && echo yes || echo no )" \
+  "the case DUPLICATE printed $((PLANNED_RESULTS + 1)) results, $((PLANNED_RESULTS + 1)) ok and 0 not ok" \
+  "the copy printed $results_duplicate results, $oks_duplicate ok and $not_oks_duplicate not ok and it has to print $((PLANNED_RESULTS + 1)) results, $((PLANNED_RESULTS + 1)) ok and 0 not ok - the output was: $(the_tail_of_the_output "$out_duplicate")"
+
+check "$( [ "$rc_duplicate" = "1" ] && echo yes || echo no )" \
+  "the case DUPLICATE exited with 1" \
+  "the copy exited with $rc_duplicate and it has to exit with 1 - a result that was NOT asked for is a failure too - the output was: $(the_tail_of_the_output "$out_duplicate")"
+
+summary_duplicate="$(the_summary_of_the_output "$out_duplicate")"
+verdict_duplicate="$(the_verdict_of_the_output "$out_duplicate")"
+failed_duplicate="$(the_failed_of_the_summary "$summary_duplicate")"
+
+check "$( [ "$failed_duplicate" = "1" ] && [ "$verdict_duplicate" = "RESULT: FAIL" ] \
+        && echo yes || echo no )" \
+  "the case DUPLICATE counts ONE failure in its summary and ends with RESULT: FAIL" \
+  "the summary of the copy is [$summary_duplicate] and its verdict is [$verdict_duplicate] and it has to count ONE failure and to end with RESULT: FAIL - the output was: $(the_tail_of_the_output "$out_duplicate")"
+
+# ---------------------------------------------------------------------------
+# CASE 4 - CRASH AFTER THE SIXTEEN RESULTS
+#
+#   The script prints its sixteen results and it then CRASHES: it reads a
+#   variable that was never set and the shell aborts it.  The sixteen results
+#   are all "ok" and yet the contract is broken: a race that CRASHED did not
+#   pass - and the exit code has to say so.
+#
+#   The copy only gets ONE extra line at its end - the reference to the
+#   variable that is never set - and the injection is proved by an EXACT
+#   match: the line is there exactly once, it is the last line of the copy
+#   and the variable it names is never assigned in the copy at all.
+# ---------------------------------------------------------------------------
+copy_crash="$work/concurrency_crash.sh"
+cp "$RACE" "$copy_crash"
+
+crash_variable='PR21_RC_CRASH_UNSET_VARIABLE'
+crash_line="echo \"the crash of the case CRASH: \${$crash_variable}\""
+
+lines_before_crash="$(wc -l <"$copy_crash" | tr -d '[:space:]')"
+
+printf '%s\n' "$crash_line" >>"$copy_crash"
+
+lines_after_crash="$(wc -l <"$copy_crash" | tr -d '[:space:]')"
+
+matched_crash="$(grep -Fxc "$crash_line" "$copy_crash" || true)"
+last_line_crash="$(tail -n 1 "$copy_crash")"
+assigned_crash="$(grep -Ec "^[[:space:]]*${crash_variable}=" "$copy_crash" || true)"
+exported_crash="${PR21_RC_CRASH_UNSET_VARIABLE+set}"
+
+if [ "$matched_crash" = "1" ] && [ "$last_line_crash" = "$crash_line" ] \
+   && [ "$assigned_crash" = "0" ] && [ -z "$exported_crash" ] \
+   && [ "$((lines_after_crash - lines_before_crash))" = "1" ]; then
+  check yes "the case CRASH appended the reference to the unset variable and nothing else"
+else
+  check no "the case CRASH appended the reference to the unset variable and nothing else" \
+    "the injected line was found $matched_crash time(s) as a WHOLE line, it is the last line [$last_line_crash], the variable is assigned $assigned_crash time(s) in the copy, it is [$exported_crash] in the environment and the copy grew by $((lines_after_crash - lines_before_crash)) line(s) - the injection has to match EXACTLY one line, it has to be the last line of the copy and the variable may not be set anywhere"
+fi
+
+out_crash="$work/crash.out"
+( bash "$copy_crash" >"$out_crash" 2>&1 )
+rc_crash=$?
+
+results_crash="$(the_number_of_results "$out_crash")"
+oks_crash="$(the_number_of_ok "$out_crash")"
+not_oks_crash="$(the_number_of_not_ok "$out_crash")"
+
+check "$( [ "$results_crash" = "$PLANNED_RESULTS" ] \
+        && [ "$oks_crash" = "$PLANNED_RESULTS" ] \
+        && [ "$not_oks_crash" = "0" ] && echo yes || echo no )" \
+  "the case CRASH printed $PLANNED_RESULTS results, $PLANNED_RESULTS ok and 0 not ok" \
+  "the copy printed $results_crash results, $oks_crash ok and $not_oks_crash not ok and it has to print $PLANNED_RESULTS results, $PLANNED_RESULTS ok and 0 not ok - the output was: $(the_tail_of_the_output "$out_crash")"
+
+unbound_crash="$(grep -c 'unbound variable' "$out_crash" || true)"
+named_crash="$(grep -c "$crash_variable" "$out_crash" || true)"
+
+check "$( [ "${unbound_crash:-0}" -ge 1 ] && [ "${named_crash:-0}" -ge 1 ] \
+        && echo yes || echo no )" \
+  "the case CRASH crashed on the unset variable after its sixteen results" \
+  "the output of the copy has $unbound_crash line(s) with the words 'unbound variable' and $named_crash line(s) with the name of the variable - the crash has to be in the output - the output was: $(the_tail_of_the_output "$out_crash")"
+
+check "$( [ "$rc_crash" != "0" ] && echo yes || echo no )" \
+  "the case CRASH exited with a NONZERO code" \
+  "the copy exited with $rc_crash and it has to exit with a NONZERO code - a race that CRASHED has to FAIL the runner - the output was: $(the_tail_of_the_output "$out_crash")"
+
+summary_crash="$(the_summary_of_the_output "$out_crash")"
+verdict_crash="$(the_verdict_of_the_output "$out_crash")"
+failed_crash="$(the_failed_of_the_summary "$summary_crash")"
+passed_crash="$(grep -c '^RESULT: PASS$' "$out_crash" || true)"
+
+check "$( [ "${failed_crash:-0}" -ge 1 ] && [ "$verdict_crash" = "RESULT: FAIL" ] \
+        && [ "${passed_crash:-0}" -eq 0 ] && echo yes || echo no )" \
+  "the case CRASH counts a failure in its summary and ends with RESULT: FAIL" \
+  "the summary of the copy is [$summary_crash], its verdict is [$verdict_crash] and it has $passed_crash line(s) with RESULT: PASS - the summary has to count a failure and the verdict has to be RESULT: FAIL - the output was: $(the_tail_of_the_output "$out_crash")"
+
+# ---------------------------------------------------------------------------
 # the real race script was not touched and the temporary directory is gone
 # ---------------------------------------------------------------------------
 checksum_after="$(cksum "$RACE" | awk '{print $1 "-" $2}')"
 
 if [ "$checksum_before" = "$checksum_after" ]; then
-  check yes "the real race script was not changed by the two cases"
+  check yes "the real race script was not changed by the four cases"
 else
-  check no "the real race script was not changed by the two cases" \
+  check no "the real race script was not changed by the four cases" \
     "the checksum of $RACE was [$checksum_before] before the cases and it is [$checksum_after] after them"
 fi
 

@@ -24,7 +24,7 @@ name: db
 #     concurrency test and the upgrade test);
 #   * tests/race_r7.sh   - the races of the review round 7 (33 assertions),
 #     which scripts/test.sh does NOT run;
-#   * tests/concurrency_rc.sh - the RETURN CODE of the race script (11
+#   * tests/concurrency_rc.sh - the RETURN CODE of the race script (20
 #     assertions), which scripts/test.sh does NOT run either;
 #   * scripts/test-seed.sh - the seed of the suite (210 assertions), which
 #     scripts/test.sh does NOT run either.
@@ -93,8 +93,9 @@ jobs:
       # The RETURN CODE of the race script.
       #
       #   tests/concurrency_rc.sh - the contract of the exit code of
-      #   tests/concurrency.sh, proved with TWO NEGATIVE cases: a race that
-      #   FAILS and a result that is MISSING both have to fail the runner.
+      #   tests/concurrency.sh, proved with FOUR NEGATIVE cases: a race that
+      #   FAILS, a result that is MISSING, a result that was NOT asked for
+      #   and a race that CRASHED all have to fail the runner.
       #
       #   The wrapper works on COPIES of the race script in a temporary
       #   directory and it needs the database that scripts/test.sh has just

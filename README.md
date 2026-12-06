@@ -303,24 +303,28 @@ unless every assertion passed.
 
 `tests/concurrency_rc.sh` is NOT part of the fixed plan harness either -
 `scripts/test.sh` does not run it.  It proves the CONTRACT of the exit code
-of `tests/concurrency.sh` with two NEGATIVE cases: a race that FAILS and a
-result that is MISSING both have to fail the runner.
+of `tests/concurrency.sh` with four NEGATIVE cases: a race that FAILS, a
+result that is MISSING, a result that was NOT asked for and a race that
+CRASHED all have to fail the runner.
 
 Every case works on a COPY of the race script in a temporary directory: the
 copy of the "not ok" case expects one loadcon more than the product of the
-sessions and the loads, and the copy of the "missing" case has no last
-result at all.  The real race script has NO environment switch and NO
+sessions and the loads, the copy of the "missing" case has no last result at
+all, the copy of the "duplicate" case prints its last result a second time
+and the copy of the "crash" case dies on a variable that was never set after
+its sixteen results.  The real race script has NO environment switch and NO
 weakened assertion - the checksum of the real script is read before and after
-the two cases and the two reads have to be the same.
+the four cases and the two reads have to be the same.
 
 ```bash
 scripts/test.sh          # the suite (the database tms_test has to exist)
 bash tests/concurrency_rc.sh
 ```
 
-It prints 11 `ok - ` / `not ok - ` lines and exits non-zero unless every
-assertion passed.  On the unfixed script it is RED: the copy that fails
-exits with 0 and the runner passes a race that failed.
+It prints 20 `ok - ` / `not ok - ` lines and exits non-zero unless every
+assertion passed.  On the unfixed script it is RED: the copy that CRASHED
+after its sixteen results exits with 0 and the runner passes a race that
+crashed.
 
 **THE TWO RACES (the script of today, not the note of before):**
 

@@ -7217,3 +7217,405 @@ test.describe('PR22-D7: a day that was typed in half survives the repaint of the
     expect(body).toEqual({ full_name: 'E2E UI5 Driver Alpha PAINTED', licence_expiry: '2027-07-01' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR22-D8 (SF-1): A DAY THAT WAS TYPED IN HALF SURVIVES THE REPAINT OF THE
+// TAB - THE FORMS OF THE CREATE OF UI-5.
+//
+// WHAT IS PROVED HERE
+//   * a day that was typed in half into an EMPTY control of the browser is
+//     STILL REFUSED after the tab went away and came back;
+//   * the repaint of the tab really happened and it really built the control
+//     of the day again - the control that comes knows NOTHING of the day that
+//     the reader typed in half;
+//   * the FIRST Save after that repaint is refused and NOT ONE row is written;
+//   * the SECOND Save after that repaint is refused as well - the refusal is
+//     not a moment of the screen;
+//   * a day that is written IN FULL after the refusal is written - the refusal
+//     is never stuck - and the row that goes out carries THAT day.
+//
+// THE DAY OF THE TAB
+//   The SDK of Supabase listens for "visibilitychange" and paints the screen
+//   again when the tab comes back: the reader did NOTHING and the screen was
+//   painted without him.  The paint builds the control of the day again and
+//   the control that comes has NO bad input any more - the evidence of the
+//   day that was typed in half was in the control that went away.
+//
+// THE VARIANTS
+//   * no other field was typed - the reader typed the fields that the form
+//     needs and NOTHING else;
+//   * another field was typed - the reader typed one field more and the row
+//     that must not go out would carry that field too.
+//
+// THE RED OF THIS BLOCK
+//   The FIRST Save after the repaint is NOT refused and it writes a row with
+//   a NULL day: the day that the reader typed in half is forgotten when the
+//   screen is painted again.
+// ---------------------------------------------------------------------------
+
+test.describe('PR22-D8: a day that was typed in half survives the repaint of the tab (the forms of the CREATE)', () => {
+  test.use({ locale: 'en-US' });
+
+  test('PR22-D8: the GIT expiry of the truck that is CREATED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE REGISTRATION - the field that the form needs to be good.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK REPAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with a NULL day.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_expiry',
+      () => insertCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE ROW THAT WENT OUT - the day that the reader wrote is IN the row.
+    expect(body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      registration: 'E2E UI5 TRUCK REPAINTED',
+      git_policy_number: null,
+      git_insurer: null,
+      git_expiry: '2026-12-20',
+      git_contingent_expiry: null,
+    });
+  });
+
+  test('PR22-D8: the GIT expiry of the truck that is CREATED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE REGISTRATION - the field that the form needs to be good.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK REPAINTED');
+
+    // ANOTHER FIELD OF THE BUSINESS - the reader typed it as well.
+    await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer PAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with a NULL day.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_expiry',
+      () => insertCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE ROW THAT WENT OUT - the day that the reader wrote is IN the row.
+    expect(body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      registration: 'E2E UI5 TRUCK REPAINTED',
+      git_policy_number: null,
+      git_insurer: 'E2E UI5 Insurer PAINTED',
+      git_expiry: '2026-12-20',
+      git_contingent_expiry: null,
+    });
+  });
+
+  test('PR22-D8: the CONTINGENT expiry of the truck that is CREATED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE REGISTRATION - the field that the form needs to be good.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK REPAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_contingent_expiry"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with a NULL day.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_contingent_expiry',
+      () => insertCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_contingent_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE ROW THAT WENT OUT - the day that the reader wrote is IN the row.
+    expect(body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      registration: 'E2E UI5 TRUCK REPAINTED',
+      git_policy_number: null,
+      git_insurer: null,
+      git_expiry: null,
+      git_contingent_expiry: '2026-12-20',
+    });
+  });
+
+  test('PR22-D8: the CONTINGENT expiry of the truck that is CREATED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE REGISTRATION - the field that the form needs to be good.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK REPAINTED');
+
+    // ANOTHER FIELD OF THE BUSINESS - the reader typed it as well.
+    await form.locator('input[name="git_insurer"]').fill('E2E UI5 Insurer PAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_contingent_expiry"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with a NULL day.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_contingent_expiry',
+      () => insertCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_contingent_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE ROW THAT WENT OUT - the day that the reader wrote is IN the row.
+    expect(body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      registration: 'E2E UI5 TRUCK REPAINTED',
+      git_policy_number: null,
+      git_insurer: 'E2E UI5 Insurer PAINTED',
+      git_expiry: null,
+      git_contingent_expiry: '2026-12-20',
+    });
+  });
+
+  test('PR22-D8: the expiry of the licence of the driver that is CREATED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver REPAINTED');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-REPAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with a NULL day.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'licence_expiry',
+      () => insertCallsOf(state, 'transporter_drivers'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE ROW THAT WENT OUT - the day that the reader wrote is IN the row.
+    expect(body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      full_name: 'E2E UI5 Driver REPAINTED',
+      licence_number: 'E2E-LIC-UI5-REPAINTED',
+      licence_expiry: '2027-07-01',
+      phone: null,
+    });
+  });
+
+  test('PR22-D8: the expiry of the licence of the driver that is CREATED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver REPAINTED');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-REPAINTED');
+
+    // ANOTHER FIELD OF THE BUSINESS - the reader typed it as well.
+    await form.locator('input[name="phone"]').fill('0800000099');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with a NULL day.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'licence_expiry',
+      () => insertCallsOf(state, 'transporter_drivers'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => insertCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = insertCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE ROW THAT WENT OUT - the day that the reader wrote is IN the row.
+    expect(body).toEqual({
+      transporter_id: TRANSPORTER_UI5_ONE.id,
+      full_name: 'E2E UI5 Driver REPAINTED',
+      licence_number: 'E2E-LIC-UI5-REPAINTED',
+      licence_expiry: '2027-07-01',
+      phone: '0800000099',
+    });
+  });
+});

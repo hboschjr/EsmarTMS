@@ -24,6 +24,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import {
   freshState,
+  holdTable,
   holdWrites,
   installMock,
   insertCallsOf,
@@ -405,5 +406,170 @@ test.describe('the grant of the GIT', () => {
     // THE SCREEN BELIEVES THE ROW OF THE SERVER - the grant that was made is
     // on the screen with its reason.
     await expect(page.getByText(REASON)).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR22-D6: THE CANCELLED FORM OF THE GRANT OF THE GIT WRITES NOTHING.
+//
+// WHAT IS PROVED HERE
+//   The Cancel of the form of the grant of the GIT throws the form away -
+//   NOTHING is written.  The paint of the Cancel asks the server for the load
+//   and for its legs again and THOSE answers are HELD in this test: the paint
+//   cannot land and the cancelled form is STILL on the screen, with its
+//   values and with its Save.
+//
+//   The Save of that form must write NOTHING: the form was thrown away, so
+//   there is no grant to give, and the reader must be told exactly "No change
+//   was saved.".
+//
+//   THE RED OF THIS TEST ON THE PRODUCT CODE OF MAIN
+//     The Save of the cancelled form POSTs the grant: a grant of the GIT is
+//     stored even though the reader threw the form away, and the test fails
+//     on the assertion about the write.
+//
+//   THE GUARD OF THE FIX
+//     The guard of the fix asks whether the form of the grant is still open
+//     before the write goes out.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+/**
+ * The number of the requests of one method to one table of the fake - the
+ * requests are in the log BEFORE the answer is held, so a held read is counted
+ * here and not in the counters of the answers.
+ *
+ * @param state  the state of the fake
+ * @param table  the table
+ * @param method the method of the request
+ * @returns the number of the requests
+ */
+function requestsToTheTable(state: MockState, table: string, method: string): number {
+  return state.requests.filter(
+    (request) => request.table === table && request.method === method,
+  ).length;
+}
+
+/**
+ * Waits for a write of the browser to a table of the fake and tells whether it
+ * came.  A red run fails fast: the write of the defect arrives at once and the
+ * answer of the fake is the barrier of the log that is read afterwards.
+ *
+ * @param page    the page of the browser
+ * @param table   the table of the write
+ * @param timeout how long the barrier waits for a write that must never come
+ * @returns true when a POST or a PATCH of the table came
+ */
+function aWriteCameTo(page: Page, table: string, timeout = 4000): Promise<boolean> {
+  return page
+    .waitForResponse(
+      (answer) =>
+        answer.url().includes(`/rest/v1/${table}`) &&
+        ['POST', 'PATCH'].includes(answer.request().method()),
+      { timeout },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+test.describe('PR22-D6: the CANCELLED form of the grant of the GIT writes NOTHING', () => {
+  test('PR22-D6: the CANCELLED form of the grant sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_UI3.id}`);
+
+    // THE REFUSAL OF THE GIT IS WHAT OPENS THE WAY TO THE GRANT.
+    await refuseDelivery(page, state);
+
+    await grantButton(page).first().click();
+
+    const form = page.locator(FORM.override);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of the leg, of the
+    // truck, of the value, of the day or of the reason may never hide the
+    // defect that is proved here.
+    await form.locator('select[name="leg_id"]').selectOption(LEG_UI3_ONE.id);
+    await form.locator('[name="reason"]').fill(REASON);
+    await form.locator('select[name="granted_vehicle_id"]').selectOption(VEHICLE_UI3_ONE.id);
+    await form.locator('input[name="granted_value_zar"]').fill('750000.00');
+    await form.locator('input[name="granted_delivery_date"]').fill('2030-01-01');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the Cancel cannot land
+    // and the cancelled form stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE CANCEL OF THAT FORM.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of the grant is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE FORM CARRIES THE REFUSAL THAT BROUGHT THE READER HERE - the
+      // refusal of the GIT is shown in the form of the grant and it is not a
+      // message of the grant itself.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText(GIT_COVER);
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'git_overrides');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the CANCELLED form of the grant sent a write of the grants',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the grants.
+      expect(
+        insertCallsOf(state, 'git_overrides'),
+        'the CANCELLED form of the grant wrote to the database',
+      ).toEqual([]);
+      expect(
+        patchCallsOf(state, 'git_overrides'),
+        'the CANCELLED form of the grant wrote to the database',
+      ).toEqual([]);
+
+      // NO GRANT IS STORED - the history of the fake carries the grant of the
+      // fixture and nothing else.
+      expect(state.overrides).toHaveLength(1);
+      expect(state.overrides[0].id).toBe(OVERRIDE_UI3.id);
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText(NO_CHANGE);
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
   });
 });

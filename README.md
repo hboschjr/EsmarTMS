@@ -262,7 +262,7 @@ tests.
 plain-SQL suite), then the three suites that `scripts/test.sh` does NOT run:
 `tests/race_r7.sh` (the races of the review round 7),
 `tests/concurrency_rc.sh` (the return code of the race script) and
-`scripts/test-seed.sh` (the seed of the suite - 207 assertions).  All of them use the
+`scripts/test-seed.sh` (the seed of the suite - 210 assertions).  All of them use the
 database of the runner and the env of the job, and none of them joins the
 total of the suite: the runner counts its own assertions only.
 

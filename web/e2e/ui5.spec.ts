@@ -123,6 +123,18 @@ function theKeyOfTheDay(): string {
 /** The registration of the truck of today - the row of the window of the GIT. */
 const SEED_REGISTRATION_TODAY = `E2E UI5 ${theKeyOfTheDay()} GIT TODAY`;
 
+/**
+ * The name of the driver of today - the row of the licence of the current
+ * set.
+ *
+ *   The seed writes the driver with the DAY of Johannesburg in its name and
+ *   in its licence: the seed of today writes 'E2E UI5 Driver 2026-12-06' and
+ *   the seed of tomorrow writes 'E2E UI5 Driver 2026-12-07'.  A test that
+ *   looked for every driver whose name begins with 'E2E UI5 Driver' would
+ *   read the rows of every day that ever ran.
+ */
+const SEED_DRIVER_NAME_TODAY = `E2E UI5 Driver ${theKeyOfTheDay()}`;
+
 /** The registration of the truck of the thirtieth day. */
 const SEED_REGISTRATION_PLUS30 = `E2E UI5 ${theKeyOfTheDay()} GIT PLUS30`;
 
@@ -576,7 +588,7 @@ test.describe('the detail of a transporter', () => {
     await openTheTransporterOfTheSeed(page);
 
     await expect(page.getByRole('row').filter({ hasText: SEED_REGISTRATION_TODAY })).toHaveCount(1);
-    await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 Driver' })).toHaveCount(1);
+    await expect(page.getByRole('row').filter({ hasText: SEED_DRIVER_NAME_TODAY })).toHaveCount(1);
   });
 
   test('shows the metadata of the workflow and it does NOT move after a business edit', async ({

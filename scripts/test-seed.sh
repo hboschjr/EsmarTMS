@@ -88,7 +88,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=207
+planned=210
 passed=0
 failed=0
 number=0
@@ -268,6 +268,14 @@ UI5_REG_PLUS31_SQL="'E2E UI5 ' || (now() at time zone 'Africa/Johannesburg')::da
 # the truck WITHOUT an expiry, which is the same on every day
 UI5_CURRENT_SET_SQL="$UI5_REG_YESTERDAY_SQL, $UI5_REG_TODAY_SQL, $UI5_REG_PLUS10_SQL, $UI5_REG_PLUS30_SQL, $UI5_REG_PLUS31_SQL, 'E2E UI5 GIT WITHOUT'"
 
+# THE KEY OF THE DRIVER OF THE CURRENT SET
+#   The driver of the scenario carries the day of Johannesburg in its name
+#   and in its licence: the seed of today writes the driver of today and the
+#   seed of tomorrow writes the driver of tomorrow.  A driver whose key has
+#   NO day in it would be found by a test of every day that ever ran.
+UI5_DRIVER_NAME_SQL="'E2E UI5 Driver ' || (now() at time zone 'Africa/Johannesburg')::date::text"
+UI5_DRIVER_LICENCE_SQL="'E2E-LIC-UI5-' || (now() at time zone 'Africa/Johannesburg')::date::text"
+
 # the ids of the rows of the scenario 'E2E ui5 transporter' - the transporter,
 # its trucks and its driver
 UI5_IDS_SQL="select t.id::text from public.transporters t where t.sage_code = 'E2EUI5'
@@ -303,8 +311,8 @@ check_ui5_fixtures() {
   check_number "the truck 'E2E UI5 GIT WITHOUT' of 'E2E UI5 Transporter' holds no expiry $where" "1" \
     "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and v.registration = 'E2E UI5 GIT WITHOUT' and v.git_expiry is null")"
 
-  check_number "there is exactly one driver 'E2E UI5 Driver' with the licence 'E2E-LIC-UI5-001' $where" "1" \
-    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = 'E2E UI5 Driver' and d.licence_number = 'E2E-LIC-UI5-001' and d.licence_expiry = $UI5_TODAY_SQL + 200")"
+  check_number "there is exactly one driver 'E2E UI5 Driver <today>' with the licence 'E2E-LIC-UI5-<today>' and the expiry of today plus 200 $where" "1" \
+    "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = ($UI5_DRIVER_NAME_SQL) and d.licence_number = ($UI5_DRIVER_LICENCE_SQL) and d.licence_expiry = $UI5_TODAY_SQL + 200")"
 
   check_number "the rows of 'E2E ui5 transporter' were not updated $where" "0" \
     "$(count_of "select count(*) from public.audit_log a where a.action = 'UPDATE' and a.record_id in ($UI5_IDS_SQL)")"
@@ -1080,12 +1088,58 @@ select gen_random_uuid(), t.id,
         ) as p(key, suffix, day_offset)
   join public.transporters t on t.sage_code = 'E2EUI5';
 
+-- THE DRIVER OF YESTERDAY - the driver of the scenario carries the day of
+-- Johannesburg in its name and in its licence: a database that has been
+-- alive for a day holds the driver of yesterday as well - and the seed of
+-- today may neither touch it nor count it.
+insert into public.transporter_drivers
+  (id, transporter_id, full_name, licence_number, licence_expiry)
+select gen_random_uuid(), t.id,
+       'E2E UI5 Driver ' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text,
+       'E2E-LIC-UI5-' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text,
+       ((now() at time zone 'Africa/Johannesburg')::date - 1) + 200
+  from public.transporters t
+ where t.sage_code = 'E2EUI5';
+
 commit;
 PRIOR_DAY_FIXTURES
 
 echo
 echo "-- applying web/e2e/seed.sql (the first time)"
 apply_seed "the first apply on a fresh database"
+
+# --- the truck of UI-3 of YESTERDAY -------------------------------------------
+#
+# THE FIXTURE OF THE DAY BEFORE
+#   The dedicated low-cover truck of UI-3 carries the day of Johannesburg in
+#   its registration: a database that has been alive for a day holds the
+#   truck of yesterday as well - and the seed of today may neither touch it
+#   nor count it.
+#
+# THE TRANSPORTER IS ALREADY THERE
+#   The truck of UI-3 belongs to the transporter of the seed and the first
+#   apply has just written it - the fixture is written after the apply for
+#   that reason.
+echo
+echo "-- inserting the truck of UI-3 of YESTERDAY (the fixture of the day before)"
+"${PSQL[@]}" -d "$PGDATABASE" <<'PRIOR_DAY_TRUCK_OF_UI3'
+begin;
+
+insert into public.transporter_vehicles
+  (id, transporter_id, registration, git_policy_number, git_insurer,
+   git_cover_limit_zar, git_expiry, driver_licence_expiry)
+select gen_random_uuid(), t.id,
+       'E2E-UI3-01-' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text,
+       'E2E-GIT-UI3-001', 'E2E Test Insurer', 1000.00,
+       ((now() at time zone 'Africa/Johannesburg')::date - 1) + 365,
+       ((now() at time zone 'Africa/Johannesburg')::date - 1) + 900
+  from public.transporters t
+ where t.sage_code = 'E2E-TR-001'
+ order by t.id
+ limit 1;
+
+commit;
+PRIOR_DAY_TRUCK_OF_UI3
 
 echo
 echo "-- ageing the fixtures of the GIT scenarios (the way the days pass)"
@@ -1280,6 +1334,21 @@ echo "-- the checks of the fixtures of UI-3 after the days have passed"
 check_number "the seed wrote no 'E2E ui3 over-cover' load" "0" \
   "$(count_of "select count(*) from public.loads where notes = 'E2E ui3 over-cover'")"
 
+# THE DEDICATED LOW-COVER TRUCK OF THE CURRENT SET
+#   The truck carries the day of Johannesburg in its registration: the seed
+#   of today writes the truck of today and the seed of tomorrow writes the
+#   truck of tomorrow.  A truck whose key has NO day in it would be found by
+#   a test of every day that ever ran.
+check_number "the low-cover truck of UI-3 of TODAY carries the key of the day and holds the day plus 365" "1" \
+  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2E-TR-001' and v.registration = ('E2E-UI3-01-' || (now() at time zone 'Africa/Johannesburg')::date::text) and v.git_expiry = current_date + 365")"
+
+# THE TRUCK OF YESTERDAY IS STILL THE TRUCK OF YESTERDAY
+#   The top-up of the seed refreshes the days of the CURRENT SET and it may
+#   not touch the truck that carries the key of yesterday: it belongs to a
+#   day that is gone and it keeps the day that it held yesterday.
+check_number "the low-cover truck of UI-3 of YESTERDAY kept its own key and its own day" "1" \
+  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2E-TR-001' and v.registration = ('E2E-UI3-01-' || ((now() at time zone 'Africa/Johannesburg')::date - 1)::text) and v.git_expiry = ((now() at time zone 'Africa/Johannesburg')::date - 1) + 365")"
+
 # --- the fixtures of UI-5 ----------------------------------------------------
 echo
 echo "-- the checks of the fixtures of UI-5 after the days have passed"
@@ -1292,6 +1361,13 @@ check_ui5_fixtures "after the days have passed"
 #   that is gone and they keep the day that they held yesterday.
 check_number "the trucks of UI-5 of YESTERDAY kept their own days" "5" \
   "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2EUI5' and ( (v.registration = ($UI5_PREV_REG_YESTERDAY_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL - 1) or (v.registration = ($UI5_PREV_REG_TODAY_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL) or (v.registration = ($UI5_PREV_REG_PLUS10_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 10) or (v.registration = ($UI5_PREV_REG_PLUS30_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 30) or (v.registration = ($UI5_PREV_REG_PLUS31_SQL) and v.git_expiry = $UI5_YESTERDAY_KEY_SQL + 31) )")"
+
+# THE DRIVER OF YESTERDAY IS STILL THE DRIVER OF YESTERDAY
+#   The driver of the scenario carries the day of Johannesburg in its name
+#   and in its licence: the driver of yesterday belongs to a day that is gone
+#   and it keeps the key and the day that it held yesterday.
+check_number "the driver of UI-5 of YESTERDAY kept its own key and its own day" "1" \
+  "$(count_of "select count(*) from public.transporter_drivers d join public.transporters t on t.id = d.transporter_id where t.sage_code = 'E2EUI5' and d.full_name = ('E2E UI5 Driver ' || ($UI5_YESTERDAY_KEY_SQL)::text) and d.licence_number = ('E2E-LIC-UI5-' || ($UI5_YESTERDAY_KEY_SQL)::text) and d.licence_expiry = $UI5_YESTERDAY_KEY_SQL + 200")"
 
 # --- the fixtures of UI-6 ----------------------------------------------------
 #

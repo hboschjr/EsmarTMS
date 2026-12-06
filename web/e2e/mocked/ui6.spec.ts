@@ -2841,6 +2841,94 @@ async function partialDay(page: Page, control: Locator, day: string): Promise<vo
 }
 
 /**
+ * Types ONE segment of a day into an EMPTY control of the browser - the way a
+ * READER makes it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is typed into an EMPTY control of the browser fires NO input
+ *   event at all: the value of the control stays '' and the control ALONE says
+ *   that it has the bad input.  An interface that listens for the input events
+ *   never hears of the day that was typed in half.
+ *
+ *   THIS IS NOT THE WORD OF THE partialDay
+ *     The partialDay starts with a WHOLE day that was written into the
+ *     control and it takes one segment of it away with the keyboard: the
+ *     writing of the whole day fired an input event and the flag of the bad
+ *     input was heard.  Here the control is EMPTY and the only thing that
+ *     happens is the ONE digit of the day.
+ *
+ * THE SEGMENT OF THE DAY
+ *   The control of the browser has the segments of the locale of the browser:
+ *   in en-US the order is the month, the day and the year.  The focus of an
+ *   empty control is the MONTH and ArrowRight moves it to the DAY.
+ *
+ * @param page         the page of the browser
+ * @param control      the control of the day
+ * @param clearedFirst whether the control was cleared before the digit
+ */
+async function partialDayFromEmpty(
+  page: Page,
+  control: Locator,
+  clearedFirst: boolean,
+): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // THE CONTROL IS EMPTY - the control that the reader cleared on purpose is
+  // the very same empty control and it says NOTHING that is wrong.
+  if (clearedFirst) {
+    await control.fill('');
+  }
+
+  await expect(control).toHaveValue('');
+
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(false);
+
+  // THE COUNTER OF THE INPUT EVENTS - an ordinary listener on the control: it
+  // changes NOTHING of the control and NOTHING of the interface.
+  await control.evaluate((node) => {
+    const counted = { events: 0 };
+
+    (node as HTMLInputElement & { __countedEvents?: { events: number } }).__countedEvents = counted;
+
+    node.addEventListener('input', () => {
+      counted.events += 1;
+    });
+  });
+
+  // THE SEGMENT OF THE DAY - the focus of the control is the month and
+  // ArrowRight moves it to the day.
+  await control.focus();
+  await page.keyboard.press('ArrowRight');
+
+  // AND THE READER TYPES THE DAY - one digit and NOTHING else.
+  await page.keyboard.press('1');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+
+  // AND THE DIGIT FIRED NO INPUT EVENT AT ALL.
+  expect(
+    await control.evaluate(
+      (node) =>
+        (node as HTMLInputElement & { __countedEvents?: { events: number } }).__countedEvents
+          ?.events ?? -1,
+    ),
+    'the digit of the day fired an input event',
+  ).toBe(0);
+}
+
+/**
  * Saves a form a SECOND time - with nothing changed - and waits for the app
  * to settle.
  *
@@ -3130,5 +3218,393 @@ test.describe('U6-DATE-CONTROL and U6-PARTIAL-DATE: the day of the expiry of a d
     // that is written is a NEW row with a NEW id.
     expect(body.expiry_date).toBe('2028-02-02');
     expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U6-EMPTY-DAY: A DAY THAT WAS TYPED INTO AN EMPTY CONTROL (PR21, MF-1)
+//
+// WHAT IS PROVED HERE
+//   * a day that is typed into an EMPTY control of the browser is refused with
+//     the words of the interface;
+//   * the SECOND Save of the SAME form is refused with the SAME words;
+//   * NO write goes out while the refusal stands - no INSERT, no PATCH and no
+//     object in the bucket;
+//   * the row of the document keeps the day that it held: a refusal never
+//     erases a day and never writes a NULL that the reader never asked for.
+//
+// THE DAY OF AN EMPTY CONTROL
+//   The digit of the day is typed into a control that is EMPTY: the value of
+//   the control stays '' and the control alone says that it has the bad input.
+//   Chromium fires NO input event for that digit - and the flag of the bad
+//   input of the day is therefore never heard.
+//
+// THE VARIANTS
+//   * the control that was EMPTY - the ADD of a document;
+//   * the control that was CLEARED FIRST - the EDIT of the metadata and the
+//     REPLACEMENT of a document: the reader cleared the day on purpose and
+//     typed one segment of a day into the empty control.
+//
+// THE CONTROLS OF THE CONTINUATION
+//   Every test of this block ends with the reader who writes the day IN FULL
+//   and saves: a fix that refuses FOREVER would fail here.
+// ---------------------------------------------------------------------------
+
+test.describe('U6-EMPTY-DAY: a day that was typed into an EMPTY control of the browser', () => {
+  test.use({ locale: 'en-US' });
+
+  test('U6-EMPTY-DAY: the metadata of the document keeps its day (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back and NOTHING goes out.  A second Save that only asks the
+    //   painted control - a control that is empty and that has NO bad input
+    //   any more - would send the EMPTY day as a NULL and the row would lose
+    //   the day that it holds.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      theUpdatesOfTheDocuments(state),
+      'the SECOND Save erased the day of the document',
+    ).toEqual([]);
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theUpdatesOfTheDocuments(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theUpdatesOfTheDocuments(state)[0]);
+
+    // THE UPDATE IS THE DAY THAT THE READER WROTE.
+    expect(body.expiry_date).toBe('2028-02-02');
+  });
+
+  test('U6-EMPTY-DAY: the document that is ADDED is not written with an empty day (the control was EMPTY)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('[name="document_type"]').fill('E2E UI6 Empty Expiry');
+    await form.locator('[name="association"]').selectOption({ label: 'Transporter' });
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control was empty.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), false);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      theInsertsOfTheDocuments(state),
+      'the SECOND Save inserted the document with the empty day',
+    ).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the row
+    // that is written is a NEW row with a NEW id.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+
+  test('U6-EMPTY-DAY: the document that is ADDED is not written with an empty day (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('[name="document_type"]').fill('E2E UI6 Cleared Expiry');
+    await form.locator('[name="association"]').selectOption({ label: 'Transporter' });
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      theInsertsOfTheDocuments(state),
+      'the SECOND Save inserted the document with the empty day',
+    ).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+
+  test('U6-EMPTY-DAY: the REPLACEMENT of a document is not written with an empty day (the control was cleared first)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const rowsBefore = state.complianceDocuments.length;
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^replace document$/i }).click();
+
+    const form = theFormOfTheReplace(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    await fillTheDocument(form, 'E2E UI6 Roadworthy certificate Replaced', 'Transporter', '');
+    await chooseTheFile(form, PDF_OF_UI6_TWO);
+
+    // THE DAY IS TYPED INTO THE EMPTY CONTROL - the control is cleared first.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      theInsertsOfTheDocuments(state),
+      'the SECOND Save inserted the replacement with the empty day',
+    ).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE OLD ROW IS STILL THE ROW THAT IT WAS - with its own day.
+    expect(state.complianceDocuments.length).toBe(rowsBefore);
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the row
+    // that is written is a NEW row with a NEW id.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+
+  // -------------------------------------------------------------------------
+  // U6-EMPTY-DAY: THE INPUT EVENT THAT DID NOTHING (SF-A)
+  //
+  // WHAT IS PROVED HERE
+  //   A day that was typed in half keeps its refusal when the browser sends an
+  //   event that says NOTHING: the event of a script is NOT the typing of the
+  //   reader and it may never throw the refusal of the day away.
+  //
+  // WHY THE DAY IS TYPED IN HALF FROM A WHOLE DAY
+  //   The flag of the bad input is heard only when the browser sends an
+  //   input event - and the digit of a day in an empty control sends none.
+  //   This test types the day in half from a WHOLE day, so that the flag is
+  //   there at the head of the branch - and the refusal is the one that the
+  //   reader earned.
+  // -------------------------------------------------------------------------
+  test('U6-EMPTY-DAY: an input event that did NOTHING does not clear the refusal of the day', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+
+    // THE EVENT OF A SCRIPT - an input event that says NOTHING and that the
+    // browser never sent: the control is blank and the event carries no day.
+    await form.locator('input[name="expiry_date"]').evaluate((node) => {
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+    await saveAgainAndWait(page, state, form);
+
+    expect(
+      theUpdatesOfTheDocuments(state),
+      'the event that did NOTHING erased the day of the document',
+    ).toEqual([]);
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theUpdatesOfTheDocuments(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theUpdatesOfTheDocuments(state)[0]);
+
+    // THE UPDATE IS THE DAY THAT THE READER WROTE.
+    expect(body.expiry_date).toBe('2028-02-02');
   });
 });

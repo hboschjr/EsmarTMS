@@ -2003,11 +2003,142 @@ async function partialDay(page: Page, control: Locator, day: string): Promise<vo
   await expect(control).toHaveValue('');
 }
 
+/**
+ * Types ONE segment of a day into an EMPTY control of the browser - the way a
+ * READER makes it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is typed into an EMPTY control of the browser fires NO input
+ *   event at all: the value of the control stays '' and the control ALONE says
+ *   that it has the bad input.  An interface that listens for the input events
+ *   never hears of the day that was typed in half.
+ *
+ *   THIS IS NOT THE WORD OF THE partialDay
+ *     The partialDay starts with a WHOLE day that was written into the
+ *     control and it takes one segment of it away with the keyboard: the
+ *     writing of the whole day fired an input event and the flag of the bad
+ *     input was heard.  Here the control is EMPTY and the only thing that
+ *     happens is the ONE digit of the day.
+ *
+ * THE SEGMENT OF THE DAY
+ *   The control of the browser has the segments of the locale of the browser:
+ *   in en-US the order is the month, the day and the year.  The focus of an
+ *   empty control is the MONTH and ArrowRight moves it to the DAY.
+ *
+ * @param page         the page of the browser
+ * @param control      the control of the day
+ * @param clearedFirst whether the control was cleared before the digit
+ */
+async function partialDayFromEmpty(
+  page: Page,
+  control: Locator,
+  clearedFirst: boolean,
+): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // THE CONTROL IS EMPTY - the control that the reader cleared on purpose is
+  // the very same empty control and it says NOTHING that is wrong.
+  if (clearedFirst) {
+    await control.fill('');
+  }
+
+  await expect(control).toHaveValue('');
+
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(false);
+
+  // THE COUNTER OF THE INPUT EVENTS - an ordinary listener on the control: it
+  // changes NOTHING of the control and NOTHING of the interface.
+  await control.evaluate((node) => {
+    const counted = { events: 0 };
+
+    (node as HTMLInputElement & { __countedEvents?: { events: number } }).__countedEvents = counted;
+
+    node.addEventListener('input', () => {
+      counted.events += 1;
+    });
+  });
+
+  // THE SEGMENT OF THE DAY - the focus of the control is the month and
+  // ArrowRight moves it to the day.
+  await control.focus();
+  await page.keyboard.press('ArrowRight');
+
+  // AND THE READER TYPES THE DAY - one digit and NOTHING else.
+  await page.keyboard.press('1');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+
+  // AND THE DIGIT FIRED NO INPUT EVENT AT ALL.
+  expect(
+    await control.evaluate(
+      (node) =>
+        (node as HTMLInputElement & { __countedEvents?: { events: number } }).__countedEvents
+          ?.events ?? -1,
+    ),
+    'the digit of the day fired an input event',
+  ).toBe(0);
+}
+
+/**
+ * Waits until the requests of the page stand still - the barrier of the
+ * NOTHING that went out.
+ *
+ *   A click of Save is a click and NOT the end of the write: the test waits
+ *   until the log of the requests stands still for two rounds and it reads
+ *   the log AFTER that.  A test that looked at the log right after the click
+ *   could look at a log that the write has not reached yet - and it would
+ *   prove nothing.
+ *
+ * @param page the page of the browser
+ * @param log  the log of the requests
+ */
+async function waitForTheQuiet(page: Page, log: WatchedRequest[]): Promise<void> {
+  let seen = log.length;
+  let quiet = 0;
+
+  await expect
+    .poll(
+      async () => {
+        await page.waitForTimeout(100);
+
+        const now = log.length;
+
+        if (now === seen) {
+          quiet += 1;
+        } else {
+          seen = now;
+          quiet = 0;
+        }
+
+        return quiet;
+      },
+      {
+        timeout: 10_000,
+        message: 'the requests of the page never settled',
+      },
+    )
+    .toBeGreaterThanOrEqual(2);
+}
+
 // ---------------------------------------------------------------------------
 // THE VALIDATION OF THE FORM - THE WORDS OF E8 AND NOTHING IS WRITTEN
 // ---------------------------------------------------------------------------
 
 test.describe('the validation of the form', () => {
+  test.use({ locale: 'en-US' });
+
   test('shows the refusals of the file and of the day and writes NOTHING', async ({ page }) => {
     skipWithoutPreview();
     skipWithoutProject();
@@ -2113,6 +2244,32 @@ test.describe('the validation of the form', () => {
     await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
     await expect(form).toBeVisible();
 
+    // THE DAY THAT WAS TYPED INTO AN EMPTY CONTROL (PR21, MF-1)
+    //   The refusal painted the form again and the control of the day came
+    //   back EMPTY.  The reader types ONE segment of a day into the empty
+    //   control: the digit fires no input event at all and the refusal of the
+    //   day must stand all the same.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE FIRST SAVE OF THE EMPTY CONTROL IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE SECOND SAVE OF THE EMPTY CONTROL IS REFUSED AGAIN - with the SAME
+    // words.  A second Save that only asks the painted control - a control
+    // that is empty and that has NO bad input any more - would write a row
+    // with NO expiry and it would upload the object of that row.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE BARRIER OF THE NOTHING THAT WENT OUT - the log of the requests
+    // stands still and it is read AFTER that.
+    await waitForTheQuiet(page, log);
+
     expect(theCallsOfTheTable(log, 'compliance_documents', 'POST')).toEqual([]);
     expect(theCallsOfTheTable(log, 'compliance_documents', 'PATCH')).toEqual([]);
     expect(theUploadsOfTheBucket(log)).toEqual([]);
@@ -2141,6 +2298,8 @@ test.describe('the validation of the form', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('the day that was typed in half - the metadata of a document', () => {
+  test.use({ locale: 'en-US' });
+
   test('refuses the SECOND Save of the metadata and does not erase the day of the row', async ({
     page,
   }) => {
@@ -2206,6 +2365,32 @@ test.describe('the day that was typed in half - the metadata of a document', () 
 
     await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
     await expect(form).toBeVisible();
+
+    // THE DAY THAT WAS TYPED INTO AN EMPTY CONTROL (PR21, MF-1)
+    //   The refusal painted the form again and the control of the day came
+    //   back EMPTY.  The reader clears the day on purpose and types ONE
+    //   segment of a day into the empty control: the digit fires no input
+    //   event at all and the refusal of the day must stand all the same.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE FIRST SAVE OF THE EMPTY CONTROL IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE SECOND SAVE OF THE EMPTY CONTROL IS REFUSED AGAIN - with the SAME
+    // words.  A second Save that only asks the painted control - a control
+    // that is empty and that has NO bad input any more - would send the EMPTY
+    // day as a NULL and the row would lose the day that it holds.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE BARRIER OF THE NOTHING THAT WENT OUT - the log of the requests
+    // stands still and it is read AFTER that.
+    await waitForTheQuiet(page, log);
 
     // NO NEW WRITE - the ONE POST of the setup and NO PATCH at all.
     expect(theCallsOfTheTable(log, 'compliance_documents', 'POST')).toHaveLength(postsOfTheSetup);

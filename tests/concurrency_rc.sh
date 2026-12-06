@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# plan: 12
+# ---------------------------------------------------------------------------
+# tests/concurrency_rc.sh - THE RETURN CODE OF tests/concurrency.sh
+#
+# WHAT IS BROKEN
+#   The runner of the race script (scripts/test.sh) counts the result lines
+#   of the script and it EXITS 0 when a result line says "not ok".  A race
+#   that FAILS therefore PASSES the runner: the exit code of the script has
+#   to carry the failure and it does not.
+#
+# WHAT THIS WRAPPER PROVES
+#   The CONTRACT of the exit code of the race script, with TWO NEGATIVE
+#   cases.  A negative case is a race script that is BROKEN ON PURPOSE and
+#   the wrapper demands that the broken script says so with its exit code.
+#
+# THE COPIES AND NOTHING ELSE
+#   Every case works on a COPY of the race script in a temporary directory
+#   and the copy is the ONLY thing that is changed.  The real race script has
+#   NO environment switch and NO weakened assertion - the checksum of the
+#   real script is read before and after the two cases and the two reads
+#   have to be the same.
+#
+# THE TWO NEGATIVE CASES
+#   1. NOT OK - the expectation of the concurrent creation is ONE MORE than
+#      the product of the sessions and the loads.  The copy prints ONE "not
+#      ok" and the contract demands: 16 results, 15 ok, 1 not ok and the
+#      exit code 1.
+#   2. MISSING - the LAST result of the script (the "no milestone was stored
+#      under the load that was locked") is not printed at all - every branch
+#      of it is gone.  The contract demands: 15 results and the exit code 1
+#      - a result that is MISSING is a failure too.
+#
+# THE DATABASE
+#   The copies run against the database of the runner (tms_test by default)
+#   - the one that scripts/test.sh has prepared.  This wrapper calls NO other
+#   script of the repository: it never calls scripts/test.sh and it never
+#   calls the race script of the repository - it calls its OWN copies.
+#
+# THE EXIT CODE OF THIS WRAPPER
+#   0 only when BOTH negative contracts hold.  Every other outcome exits 1.
+# ---------------------------------------------------------------------------
+set -u
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+PGHOST="${PGHOST:-/tmp}"
+PGPORT="${PGPORT:-54329}"
+PGUSER="${PGUSER:-postgres}"
+PGDATABASE="${PGDATABASE:-tms_test}"
+
+export PGHOST PGPORT PGUSER PGDATABASE
+
+RACE="tests/concurrency.sh"
+
+# The number of result lines that the race script prints - it is the plan of
+# the script itself and the two cases are judged against it.
+PLANNED_RESULTS="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$RACE" \
+  | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\)$/\1/p')"
+[ -n "$PLANNED_RESULTS" ] || PLANNED_RESULTS=16
+
+plan_count=12
+ok_count=0
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# ---------------------------------------------------------------------------
+# the helpers of the output
+# ---------------------------------------------------------------------------
+result_ok() {
+  ok_count=$((ok_count + 1))
+  echo "ok - $1"
+}
+
+result_not_ok() {
+  echo "not ok - $1 ($2)"
+}
+
+# check <yes|no> <name> <the reason of a failure>
+check() {
+  if [ "$1" = "yes" ]; then
+    result_ok "$2"
+  else
+    result_not_ok "$2" "$3"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# the helpers of the cases
+# ---------------------------------------------------------------------------
+
+# the_number_of_results <the file of the output>
+#   the number of the result lines of an output - a line that starts with
+#   "ok " or with "not ok ".
+the_number_of_results() {
+  local file="$1"
+  local ok not_ok
+
+  ok="$(grep -c '^ok ' "$file" || true)"
+  not_ok="$(grep -c '^not ok ' "$file" || true)"
+
+  echo $((ok + not_ok))
+}
+
+# the_number_of_ok <the file of the output>
+the_number_of_ok() {
+  grep -c '^ok ' "$1" || true
+}
+
+# the_number_of_not_ok <the file of the output>
+the_number_of_not_ok() {
+  grep -c '^not ok ' "$1" || true
+}
+
+# the_tail_of_the_output <the file of the output> <the number of the lines>
+#   the last lines of an output - the reason of a failure has to show what
+#   the broken script said.
+the_tail_of_the_output() {
+  local file="$1"
+  local lines="${2:-20}"
+
+  tail -n "$lines" "$file" 2>/dev/null | tr '\n' ' ' | cut -c1-600
+}
+
+echo "== the return code of the race script =="
+echo "repo:      $REPO_ROOT"
+echo "database:  $PGDATABASE @ $PGHOST:$PGPORT (user $PGUSER)"
+echo "race:      $RACE (planned $PLANNED_RESULTS)"
+
+# THE CHECKSUM OF THE REAL RACE SCRIPT - the two cases may not touch it.
+checksum_before="$(cksum "$RACE" | awk '{print $1 "-" $2}')"
+
+# ---------------------------------------------------------------------------
+# the database of the runner is there
+# ---------------------------------------------------------------------------
+if psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" \
+  -At -c 'select 1;' >/dev/null 2>&1; then
+  check yes "the database of the runner is there ($PGDATABASE)"
+else
+  check no "the database of the runner is there ($PGDATABASE)" \
+    "the database $PGDATABASE could not be read at $PGHOST:$PGPORT - the race script needs the database that scripts/test.sh has prepared"
+fi
+
+# ---------------------------------------------------------------------------
+# CASE 1 - NOT OK
+#
+#   The expectation of the concurrent creation is one MORE than the product
+#   of the sessions and the loads: the copy finds 100 and expects 101 and it
+#   prints ONE "not ok".
+# ---------------------------------------------------------------------------
+copy_not_ok="$work/concurrency_not_ok.sh"
+cp "$RACE" "$copy_not_ok"
+
+needle='expected=$((SESSIONS * LOADS_PER_SESSION))'
+replacement='expected=$((SESSIONS * LOADS_PER_SESSION + 1))'
+
+matched_not_ok="$(grep -Fxc "$needle" "$copy_not_ok" || true)"
+
+if [ "$matched_not_ok" = "1" ]; then
+  awk -v needle="$needle" -v replacement="$replacement" '
+    $0 == needle { print replacement; next }
+    { print }
+  ' "$copy_not_ok" > "$copy_not_ok.new" && mv "$copy_not_ok.new" "$copy_not_ok"
+fi
+
+injected_not_ok="$(grep -Fxc "$replacement" "$copy_not_ok" || true)"
+
+if [ "$matched_not_ok" = "1" ] && [ "$injected_not_ok" = "1" ]; then
+  check yes "the case NOT OK changed the expectation of the copy and nothing else"
+else
+  check no "the case NOT OK changed the expectation of the copy and nothing else" \
+    "the expectation [$needle] was found $matched_not_ok time(s) and the injection [$replacement] is there $injected_not_ok time(s) - the injection has to match EXACTLY one line"
+fi
+
+out_not_ok="$work/not_ok.out"
+( bash "$copy_not_ok" >"$out_not_ok" 2>&1 )
+rc_not_ok=$?
+
+results_not_ok="$(the_number_of_results "$out_not_ok")"
+oks_not_ok="$(the_number_of_ok "$out_not_ok")"
+not_oks_not_ok="$(the_number_of_not_ok "$out_not_ok")"
+
+check "$( [ "$results_not_ok" = "$PLANNED_RESULTS" ] && echo yes || echo no )" \
+  "the case NOT OK printed $PLANNED_RESULTS results" \
+  "the copy printed $results_not_ok results and it has to print $PLANNED_RESULTS - the output was: $(the_tail_of_the_output "$out_not_ok")"
+
+check "$( [ "$oks_not_ok" = "$((PLANNED_RESULTS - 1))" ] && echo yes || echo no )" \
+  "the case NOT OK printed $((PLANNED_RESULTS - 1)) ok" \
+  "the copy printed $oks_not_ok ok and it has to print $((PLANNED_RESULTS - 1)) - the output was: $(the_tail_of_the_output "$out_not_ok")"
+
+check "$( [ "$not_oks_not_ok" = "1" ] && echo yes || echo no )" \
+  "the case NOT OK printed ONE not ok" \
+  "the copy printed $not_oks_not_ok not ok and it has to print exactly ONE - the output was: $(the_tail_of_the_output "$out_not_ok")"
+
+check "$( [ "$rc_not_ok" = "1" ] && echo yes || echo no )" \
+  "the case NOT OK exited with 1" \
+  "the copy exited with $rc_not_ok and it has to exit with 1 - a race that FAILED has to FAIL the runner - the output was: $(the_tail_of_the_output "$out_not_ok")"
+
+# ---------------------------------------------------------------------------
+# CASE 2 - MISSING
+#
+#   The LAST result of the script is gone: every branch that prints it is
+#   gone and the script runs to its end.  The result that is MISSING is a
+#   failure too - and the exit code has to say so.
+# ---------------------------------------------------------------------------
+copy_missing="$work/concurrency_missing.sh"
+cp "$RACE" "$copy_missing"
+
+phrase='CL3-S1: no milestone was stored under the load that was locked'
+
+# THE LAST BLOCK OF THE SCRIPT - the block that prints the last result is the
+# last block that the script has and it is removed WHOLE: every branch of it
+# is gone and the script still runs to its end.
+last_if="$(grep -n '^if ' "$copy_missing" | tail -n 1 | cut -d: -f1)"
+
+matched_missing="$(grep -Fc "$phrase" "$copy_missing" || true)"
+
+removed=''
+if [ -n "$last_if" ]; then
+  removed="$(tail -n "+$last_if" "$copy_missing")"
+  head -n "$((last_if - 1))" "$copy_missing" > "$copy_missing.new" \
+    && mv "$copy_missing.new" "$copy_missing"
+fi
+
+branches_removed="$(printf '%s\n' "$removed" | grep -Fc "$phrase" || true)"
+
+if [ "$branches_removed" = "4" ] && [ "$matched_missing" = "6" ]; then
+  check yes "the case MISSING removed every branch of the last result and nothing else"
+else
+  check no "the case MISSING removed every branch of the last result and nothing else" \
+    "the last block of the script was removed with $branches_removed branch(es) of the result and the script has $matched_missing occurrence(s) of it - it has to be FOUR branches and SIX occurrences (four branches and the two words of the header)"
+fi
+
+out_missing="$work/missing.out"
+( bash "$copy_missing" >"$out_missing" 2>&1 )
+rc_missing=$?
+
+results_missing="$(the_number_of_results "$out_missing")"
+
+check "$( [ "$results_missing" = "$((PLANNED_RESULTS - 1))" ] && echo yes || echo no )" \
+  "the case MISSING printed $((PLANNED_RESULTS - 1)) results" \
+  "the copy printed $results_missing results and it has to print $((PLANNED_RESULTS - 1)) - the output was: $(the_tail_of_the_output "$out_missing")"
+
+check "$( [ "$rc_missing" = "1" ] && echo yes || echo no )" \
+  "the case MISSING exited with 1" \
+  "the copy exited with $rc_missing and it has to exit with 1 - a result that is MISSING is a failure too - the output was: $(the_tail_of_the_output "$out_missing")"
+
+# ---------------------------------------------------------------------------
+# the real race script was not touched and the temporary directory is gone
+# ---------------------------------------------------------------------------
+checksum_after="$(cksum "$RACE" | awk '{print $1 "-" $2}')"
+
+if [ "$checksum_before" = "$checksum_after" ]; then
+  check yes "the real race script was not changed by the two cases"
+else
+  check no "the real race script was not changed by the two cases" \
+    "the checksum of $RACE was [$checksum_before] before the cases and it is [$checksum_after] after them"
+fi
+
+rm -rf "$work"
+
+if [ -d "$work" ]; then
+  check no "the temporary directory of the cases is gone" \
+    "the directory $work is still there"
+else
+  check yes "the temporary directory of the cases is gone"
+fi
+
+# ---------------------------------------------------------------------------
+# the summary: the exit status is 0 only when every planned assertion passed
+# ---------------------------------------------------------------------------
+if [ "$ok_count" -eq "$plan_count" ]; then
+  echo "SUMMARY: planned=$plan_count passed=$ok_count failed=0"
+  exit 0
+fi
+echo "SUMMARY: planned=$plan_count passed=$ok_count failed=$((plan_count - ok_count))"
+exit 1

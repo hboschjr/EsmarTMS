@@ -237,7 +237,7 @@ assertions were RED against the head 911a9c3:
 | `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
 | `scripts/test.sh` | the runner. |
-| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/`, `scripts/`, `web/e2e/seed.sql` or `.github/workflows/db.yml`.  It runs the THREE suites: `scripts/test.sh`, `tests/race_r7.sh` (the races of the review round 7) and `scripts/test-seed.sh` (the seed of the suite).  There is NO secret in it and it never touches a Supabase project. |
+| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/`, `scripts/`, `web/e2e/seed.sql` or `.github/workflows/db.yml`.  It runs the FOUR suites: `scripts/test.sh`, `tests/race_r7.sh` (the races of the review round 7), `tests/concurrency_rc.sh` (the return code of the race script) and `scripts/test-seed.sh` (the seed of the suite).  There is NO secret in it and it never touches a Supabase project. |
 
 ## Running the tests
 
@@ -258,11 +258,12 @@ of `/tmp:54329`.  There is no secret in it: the database of the test is a
 throwaway container of the runner and it holds nothing but the fixtures of the
 tests.
 
-**THE THREE SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
-plain-SQL suite), then the two suites that `scripts/test.sh` does NOT run:
-`tests/race_r7.sh` (the races of the review round 7) and
-`scripts/test-seed.sh` (the seed of the suite - 207 assertions).  Both of them use the
-database of the runner and the env of the job, and neither of them joins the
+**THE FOUR SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
+plain-SQL suite), then the three suites that `scripts/test.sh` does NOT run:
+`tests/race_r7.sh` (the races of the review round 7),
+`tests/concurrency_rc.sh` (the return code of the race script) and
+`scripts/test-seed.sh` (the seed of the suite - 207 assertions).  All of them use the
+database of the runner and the env of the job, and none of them joins the
 total of the suite: the runner counts its own assertions only.
 
 The runner drops and recreates `tms_test`, applies the local Supabase stubs
@@ -297,6 +298,29 @@ bash tests/race_r7.sh    # the races
 
 It prints the same `ok - ` / `not ok - ` lines (33 of them) and exits non-zero
 unless every assertion passed.
+
+### The return code of the race script
+
+`tests/concurrency_rc.sh` is NOT part of the fixed plan harness either -
+`scripts/test.sh` does not run it.  It proves the CONTRACT of the exit code
+of `tests/concurrency.sh` with two NEGATIVE cases: a race that FAILS and a
+result that is MISSING both have to fail the runner.
+
+Every case works on a COPY of the race script in a temporary directory: the
+copy of the "not ok" case expects one loadcon more than the product of the
+sessions and the loads, and the copy of the "missing" case has no last
+result at all.  The real race script has NO environment switch and NO
+weakened assertion - the checksum of the real script is read before and after
+the two cases and the two reads have to be the same.
+
+```bash
+scripts/test.sh          # the suite (the database tms_test has to exist)
+bash tests/concurrency_rc.sh
+```
+
+It prints 12 `ok - ` / `not ok - ` lines and exits non-zero unless every
+assertion passed.  On the unfixed script it is RED: the copy that fails
+exits with 0 and the runner passes a race that failed.
 
 **THE TWO RACES (the script of today, not the note of before):**
 

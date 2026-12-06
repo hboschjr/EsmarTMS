@@ -11,8 +11,10 @@ import {
   holdStorage,
   holdTable,
   holdWrites,
+  insertCallsOf,
   installMock,
   orderOf,
+  patchCallsOf,
   restCallsOf,
   storageCallsOf,
   storageListCallsOf,
@@ -26,7 +28,7 @@ import { signIn, theAlerts } from './support/ui4b';
 import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
 import { waitForTheQuiet } from './support/paint';
 import { switchTab } from './support/redraw';
-import { openTransporter } from './support/ui5';
+import { openTransporter, truckEditForm } from './support/ui5';
 import {
   BUCKET,
   DOCUMENT_TYPE_REFUSAL,
@@ -3606,5 +3608,329 @@ test.describe('U6-EMPTY-DAY: a day that was typed into an EMPTY control of the b
 
     // THE UPDATE IS THE DAY THAT THE READER WROTE.
     expect(body.expiry_date).toBe('2028-02-02');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SF-B: THE REPAINT MAY NOT COMMIT A DAY OVER THE REFUSAL THAT IS STORED.
+//
+// THE WHAT IS PROVED HERE
+//   The app puts a page on the screen with `clear(app)` and it puts the
+//   section of the documents into its holder with `replaceChildren`: the page
+//   that is on the screen is removed and the BROWSER commits the controls that
+//   go away - it writes a whole day back into a control of the browser and the
+//   control says that it has NO bad input any more.  That commit is NOT the
+//   typing of the reader and it may never throw the flag of the bad input
+//   away.
+//
+//   The guards of the app (`if (painting) return;` in the handler of the
+//   typing and the `painting = true` around the paint of the section) are the
+//   defence against it - and they are proved HERE with an event that is sent
+//   SYNCHRONOUSLY, while the page or the section goes away: the wrapper of
+//   the prototype of the DOM does exactly what the browser does.
+//
+// THESE TESTS ARE CHARACTERIZATION TESTS
+//   They are GREEN on the head of the branch - the product is right - and
+//   they are RED with the guard removed (N6 and N7 of the plan of the round
+//   two).  They are NOT the proof of a failure of the product.
+//
+// THE WRAPPER OF THE TEST
+//   The wrapper changes NOTHING of the app: there is no hook in it and there
+//   will never be one.  The prototype of the DOM is put back in the `finally`
+//   of the test, whatever the test does.
+// ---------------------------------------------------------------------------
+
+/** The refusal of a day that was typed in half - the words of the interface. */
+const DAY_REFUSAL = 'Enter the date in full, or clear the field.';
+
+/**
+ * Makes the browser COMMIT the control of the day that goes away - the way it
+ * commits it when the page is replaced.
+ *
+ * THE COMMIT OF THE BROWSER
+ *   The app removes the page that is on the screen with `removeChild`: the
+ *   wrapper of the test sends the event of the browser SYNCHRONOUSLY, while
+ *   the page goes away - the control of the day is given a WHOLE day and an
+ *   input event that bubbles is sent to it.
+ *
+ *   THE WHOLE DAY AND NOT A BLANK ONE
+ *     A blank event would already be pinned by the rule of the clear and it
+ *     could not tell the guard of the paint from the rule of the clear: only
+ *     a whole day clears the flag of the bad input - and only the guard of
+ *     the paint keeps it when the commit of the browser comes.
+ *
+ * @param page the page of the browser
+ * @param name the name of the control of the day
+ * @param day  the whole day that the browser commits
+ */
+async function commitTheControlThatGoesAway(page: Page, name: string, day: string): Promise<void> {
+  await page.evaluate(
+    ({ name: field, day: whole }) => {
+      const original = Node.prototype.removeChild;
+      const counter = { commits: 0 };
+
+      const state = window as unknown as {
+        __commitOfTheBrowser?: { commits: number };
+        __restoreOfTheBrowser?: () => void;
+      };
+
+      state.__commitOfTheBrowser = counter;
+
+      Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
+        const element = child as unknown as Element;
+
+        const control =
+          typeof element.querySelector === 'function'
+            ? (element.querySelector(`input[name="${field}"]`) as HTMLInputElement | null)
+            : null;
+
+        if (control !== null) {
+          counter.commits += 1;
+
+          control.value = whole;
+          control.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        return original.call(this, child) as T;
+      };
+
+      state.__restoreOfTheBrowser = () => {
+        Node.prototype.removeChild = original;
+      };
+    },
+    { name, day },
+  );
+}
+
+/**
+ * Makes the browser COMMIT the control of the day while the SECTION of the
+ * documents is painted - the way it commits it when the section is replaced.
+ *
+ * THE PAINT OF THE SECTION
+ *   The app puts the section of the documents into its holder with
+ *   `replaceChildren` - and the paint of the section is a paint of the app:
+ *   the commit of the browser that comes with it is NOT the typing of the
+ *   reader.  The wrapper of the test sends the event of the browser
+ *   SYNCHRONOUSLY, before the section is put into its holder.
+ *
+ * @param page the page of the browser
+ * @param name the name of the control of the day
+ * @param day  the whole day that the browser commits
+ */
+async function commitTheControlWhenTheSectionIsPainted(
+  page: Page,
+  name: string,
+  day: string,
+): Promise<void> {
+  await page.evaluate(
+    ({ name: field, day: whole }) => {
+      const original = Element.prototype.replaceChildren;
+      const counter = { commits: 0 };
+
+      const state = window as unknown as {
+        __commitOfTheBrowser?: { commits: number };
+        __restoreOfTheBrowser?: () => void;
+      };
+
+      state.__commitOfTheBrowser = counter;
+
+      Element.prototype.replaceChildren = function (this: Element, ...nodes: (Node | string)[]): void {
+        // THE HOLDER OF THE SECTION OF THE DOCUMENTS - the paint of the section
+        // is the one that fills it.
+        if (this.hasAttribute('data-compliance-section')) {
+          const control = document.querySelector(`input[name="${field}"]`) as HTMLInputElement | null;
+
+          if (control !== null) {
+            counter.commits += 1;
+
+            control.value = whole;
+            control.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+
+        original.call(this, ...nodes);
+      };
+
+      state.__restoreOfTheBrowser = () => {
+        Element.prototype.replaceChildren = original;
+      };
+    },
+    { name, day },
+  );
+}
+
+/**
+ * The number of the commits of the browser that the wrapper of the test did.
+ *
+ * @param page the page of the browser
+ * @returns the number of the commits - -1 when the wrapper was never installed
+ */
+async function theCommitsOfTheBrowser(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const state = window as unknown as { __commitOfTheBrowser?: { commits: number } };
+
+    return state.__commitOfTheBrowser?.commits ?? -1;
+  });
+}
+
+/**
+ * Puts the prototype of the DOM back - the wrapper of the test goes away.
+ *
+ * @param page the page of the browser
+ */
+async function restoreThePrototypes(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const state = window as unknown as { __restoreOfTheBrowser?: () => void };
+
+    if (typeof state.__restoreOfTheBrowser === 'function') state.__restoreOfTheBrowser();
+  });
+}
+
+test.describe('SF-B: the repaint may not commit a day over the refusal', () => {
+  test('SF-B: the repaint of the page may not commit a day over the refusal of a document', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the flag of the
+    // bad input is in the draft of the form.
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
+    // THE BROWSER COMMITS THE CONTROL THAT GOES AWAY - the wrapper of the
+    // prototype of the DOM, in the page of the browser.
+    await commitTheControlThatGoesAway(page, 'expiry_date', '2028-05-05');
+
+    try {
+      // THE SAVE IS REFUSED - and the refusal paints the page again.
+      await saveAgainAndWait(page, state, form);
+
+      await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE COMMIT REALLY RAN - the paint of the refusal committed the control
+      // that went away.
+      expect(
+        await theCommitsOfTheBrowser(page),
+        'the paint of the refusal did NOT commit the control that went away',
+      ).toBeGreaterThan(0);
+
+      // AND NOTHING WENT OUT - not a row and not an object.
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+
+      // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+      //   The commit of the browser may NOT have thrown the flag of the bad
+      //   input away: the day that was typed in half is still refused and the
+      //   day of the row is still the day that it was.
+      await saveAgainAndWait(page, state, form);
+
+      expect(
+        theUpdatesOfTheDocuments(state),
+        'the SECOND Save erased the day of the document over the refusal that is stored',
+      ).toEqual([]);
+      expect(theInsertsOfTheDocuments(state)).toEqual([]);
+      expect(storageUploadCallsOf(state)).toEqual([]);
+
+      await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+      expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+    } finally {
+      await restoreThePrototypes(page);
+    }
+  });
+
+  test('SF-B: the repaint of the section may not commit a day over the refusal of a truck', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    // THE TRUCK OF THE SCREEN OF UI-6 - the form of it lives in the PAGE and
+    // not in the holder of the section of the documents: the paint of the
+    // section is a paint of the whole screen.
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI6 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI6_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the flag of the
+    // bad input is in the draft of the form.
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE SECTION OF THE DOCUMENTS IS PAINTED - the wrapper of the prototype of
+    // the DOM, in the page of the browser.
+    await commitTheControlWhenTheSectionIsPainted(page, 'git_expiry', '2027-01-15');
+
+    try {
+      // THE SAVE IS REFUSED - and the refusal paints the screen again.
+      await saveAgainAndWait(page, state, form);
+
+      await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE COMMIT REALLY RAN - the paint of the section committed the control
+      // of the day.
+      expect(
+        await theCommitsOfTheBrowser(page),
+        'the paint of the section did NOT commit the control of the day',
+      ).toBeGreaterThan(0);
+
+      // AND NOTHING WENT OUT.
+      expect(patchCallsOf(state, 'transporter_vehicles')).toEqual([]);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+      // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+      //   The commit of the browser may NOT have thrown the flag of the bad
+      //   input away: the day that was typed in half is still refused and the
+      //   day of the row is still the day that it was.
+      await saveAgainAndWait(page, state, form);
+
+      expect(
+        patchCallsOf(state, 'transporter_vehicles'),
+        'the SECOND Save wrote the truck over the refusal that is stored',
+      ).toEqual([]);
+      expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+      await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+      await expect(form).toBeVisible();
+
+      // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+      expect(state.vehicles.find((vehicle) => vehicle.id === TRUCK_UI6_ONE.id)?.git_expiry).toBe(
+        '2027-03-01',
+      );
+    } finally {
+      await restoreThePrototypes(page);
+    }
   });
 });

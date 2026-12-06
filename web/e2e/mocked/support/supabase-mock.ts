@@ -4927,27 +4927,39 @@ async function patchOfUi5(
       return;
     }
 
+    // THE WRITE IS ATOMIC
+    //   The truck that is CHECKED is the truck that is WRITTEN: the values of
+    //   the body are put into a COPY of the row, the GIT check of the database
+    //   is made against that copy and the row of the fake is only written
+    //   when the check passes.
+    //
+    //   The database writes NOTHING when it refuses: a write that the GIT
+    //   check refuses leaves the row of the truck exactly as it was, and the
+    //   reader that reads it again sees the truck that he knows - NOT a truck
+    //   that carries a policy that the database never accepted.
+    const candidate: MockVehicle = { ...row };
+
     for (const column of WRITABLE_TRUCK_COLUMNS) {
       if (!Object.prototype.hasOwnProperty.call(body, column)) continue;
 
       if (column === 'git_policy_number') {
-        row.git_policy_number = policyNumberOf(textOf(body[column]));
+        candidate.git_policy_number = policyNumberOf(textOf(body[column]));
 
         continue;
       }
 
       if (column === 'git_expiry' || column === 'git_contingent_expiry') {
-        (row as unknown as Record<string, unknown>)[column] = dayOf(body[column]);
+        (candidate as unknown as Record<string, unknown>)[column] = dayOf(body[column]);
 
         continue;
       }
 
-      (row as unknown as Record<string, unknown>)[column] = textOf(body[column]);
+      (candidate as unknown as Record<string, unknown>)[column] = textOf(body[column]);
     }
 
     // THE GIT CHECK OF THE DATABASE - a truck that carries a leg is checked
     // again when its policy changes.
-    const refusal = refusalOfTheGitCheck(state, row);
+    const refusal = refusalOfTheGitCheck(state, candidate);
 
     if (refusal !== null) {
       await json(route, 409, {
@@ -4959,6 +4971,9 @@ async function patchOfUi5(
 
       return;
     }
+
+    // THE WRITE - the row of the fake is written NOW and not before.
+    Object.assign(row, candidate);
 
     await answerWithTheRow(route, 200, prefer, { ...row });
 

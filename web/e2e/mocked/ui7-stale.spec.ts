@@ -52,7 +52,8 @@ import {
 //
 // THE PROOF OF EVERY ONE OF THEM
 //   S1  ANOTHER user signs in in another tab and the paint that follows is
-//       held -> the stale form/dialog sends NOTHING;
+//       held -> the screen of the reader that is gone is BLANK (SF-E) and the
+//       stale form/dialog sends NOTHING;
 //   S2  the SAME user signs in in another tab and the paint that follows is
 //       held -> NOTHING;
 //   S3  the reader walks to another route and the paint that follows is held
@@ -65,8 +66,19 @@ import {
 //   A test that clicks after the paint of the next screen has landed proves
 //   nothing: the app has thrown the form away and there is no button left to
 //   click.  The tests hold the read of the transporters that the next paint
-//   needs, wait until that request is ON ITS WAY and assert that the form of
-//   the reader that is gone is STILL ON THE SCREEN before they click it.
+//   needs and wait until that request is ON ITS WAY.
+//
+//   WHAT THE SCREEN SHOWS IN THAT MOMENT - SF-E (DENNIS 15h)
+//     A change of the READER leaves the screen of the reader that is gone:
+//     the neutral page is on the screen and the form of the reader that is
+//     gone is NOT on the screen any more.  S1 asserts that the stale form or
+//     dialog is GONE and that the neutral page is on the screen, and it keeps
+//     the proof that NOTHING was written - there is no form to write with and
+//     the rows of the fake are untouched.
+//
+//     A change of the SAME reader is NOT a change of the reader: the screen
+//     stays and the form stays (S2, S3, S4), and those tests keep the proof
+//     that a form that IS on the screen sends nothing.
 //
 //   The contract of the hold is this: the SCREEN is not painted again while
 //   the read is held, and the form of the screen that is still on the screen
@@ -342,7 +354,7 @@ async function nothingCame(page: Page, state: MockState): Promise<void> {
 
 test.describe('the forms and the dialog of UI-7 that stay on the screen (D26/D27)', () => {
   for (const write of WRITES) {
-    test(`S1: ${write.name} sends NOTHING after ANOTHER user signed in`, async ({
+    test(`S1: the screen of the reader that is gone is BLANK and the ${write.name} sends NOTHING after ANOTHER user signed in`, async ({
       context,
       page,
     }) => {
@@ -365,13 +377,20 @@ test.describe('the forms and the dialog of UI-7 that stay on the screen (D26/D27
       try {
         await anotherTabSignsInAndThePaintIsHeld(context, page, state, USER_ID_TWO, USER_EMAIL_TWO);
 
-        // THE FORM OF THE READER THAT IS GONE IS STILL THE FORM OF THE SCREEN.
+        // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+        //   The form of the reader that is gone is NOT on the screen any more:
+        //   the neutral page of the change of the reader is on the screen and
+        //   the form of the reader that is gone went with it.  The reader that
+        //   is here may not read the words of the reader that is gone and may
+        //   not type into his form - the words that were on the screen were
+        //   the words of a reader that is NOT there any more.
         const stale = theStaleForm(page, write.selector);
 
-        await expect(stale).toBeVisible();
+        await expect(stale).toHaveCount(0);
 
-        await stale.getByRole('button', { name: write.send }).click();
+        await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
+        // THE BARRIER OF THE NOTHING - a write that must never come.
         await nothingCame(page, state);
 
         // NOTHING LEFT THE BROWSER AND NOTHING CHANGED IN THE DATABASE.

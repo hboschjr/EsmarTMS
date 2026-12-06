@@ -181,6 +181,19 @@ any more - and the negative amount tests of Herman's rule carry the prefix `H-1:
 The migrations in `supabase/migrations/` are applied in filename order and they
 never touch the schema `auth`, so they stay valid on a real Supabase project.
 
+**THE HISTORY OF THE MIGRATIONS OF THE BUILD PROJECT (a known fact, not a
+defect)**: the repository holds **31** migration files and the build project
+holds **31** history entries, and they match **by name and by order** - the
+entry of every migration is the file of the same name.  The *versions* that
+the history records are **not** the timestamps of the filenames: they are the
+times at which the connector applied the migration on the build project, and
+they therefore read differently from the dates of the filenames.  Re-applying
+the migration of UI-6 (`20261204110000_ui6_storage_restrictive.sql`) fails
+with **42710** - the policy it creates is already there - and that is the
+expected answer of a migration that is not idempotent.  PR20 does **not**
+reapply, rename or repair anything in the history of the build project: the
+migrations stay **append-only** from here on.
+
 **The review round 1 of PR2 (Dennis, head 911a9c3)** added the 15 assertions of
 `tests/12_review_r1.sql` (the `R1-*` assertions of the review round 1 of PR1 live
 in the files of PR1) and reversed the four assertions of `P2-03`: the item-3
@@ -248,7 +261,7 @@ tests.
 **THE THREE SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
 plain-SQL suite), then the two suites that `scripts/test.sh` does NOT run:
 `tests/race_r7.sh` (the races of the review round 7) and
-`scripts/test-seed.sh` (the seed of the suite - 185 assertions).  Both of them use the
+`scripts/test-seed.sh` (the seed of the suite - 207 assertions).  Both of them use the
 database of the runner and the env of the job, and neither of them joins the
 total of the suite: the runner counts its own assertions only.
 

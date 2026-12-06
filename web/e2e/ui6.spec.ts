@@ -1958,6 +1958,51 @@ test.describe('the failed upload and the retry', () => {
   });
 });
 
+/**
+ * Makes the day of a control a day that is PARTIAL - the way a READER makes it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is WRITTEN into the control (fill()) is never the bad input of
+ *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
+ *   very same empty control with NO bad input at all.  Only the keyboard makes
+ *   the control say that it has the bad input - and the bad input is the only
+ *   thing that tells a PARTIAL day from a day that the reader cleared on
+ *   purpose.
+ *
+ *   THIS IS THE SAME WORD AS THE MOCKED U6-PARTIAL-DATE
+ *     The refusal of the interface (web/src/compliance.ts) is asked of the
+ *     control of the browser: the flag of the bad input of the control is the
+ *     only thing that the interface asks for.  A day that was written into the
+ *     control with fill() is a day that the browser has already thrown away
+ *     and the refusal never comes.
+ *
+ * @param page    the page of the browser
+ * @param control the control of the day
+ * @param day     the day that the reader types first
+ */
+async function partialDay(page: Page, control: Locator, day: string): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // A DAY THAT IS A DAY ...
+  await control.fill(day);
+
+  // ... AND THEN ONE PART OF IT IS BACKSPACED AWAY WITH THE KEYBOARD.
+  await control.click();
+  await page.keyboard.press('Backspace');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+}
+
 // ---------------------------------------------------------------------------
 // THE VALIDATION OF THE FORM - THE WORDS OF E8 AND NOTHING IS WRITTEN
 // ---------------------------------------------------------------------------
@@ -2029,14 +2074,25 @@ test.describe('the validation of the form', () => {
     }
 
     // THE DAY THAT WAS TYPED IN HALF - a good file and a day that is not a day.
+    //
+    // THE DAY IS TYPED WITH THE KEYBOARD
+    //   The expiry is a native date control (web/src/compliance.ts asks the
+    //   control of the browser for its flag of the bad input) and a day that
+    //   is WRITTEN into the control with fill() is a day that the browser has
+    //   already thrown away: the field is simply empty and the refusal never
+    //   comes.  Only the keyboard makes the control carry the bad input -
+    //   the very same word as the mocked U6-PARTIAL-DATE.
     const good = theFileOfTheRun(run, 'validation', 'pdf');
 
-    await form.locator('[name="expiry_date"]').fill('2027-12');
     await form.locator('input[type="file"]').setInputFiles({
       name: good.name,
       mimeType: good.mimeType,
       buffer: good.bytes,
     });
+
+    // THE FILE FIRST AND THE DAY AFTERWARDS - a painted control has no bad
+    // input any more, and the file of the form is painted with the form.
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2027-12-02');
 
     await form.getByRole('button', { name: /^save$/i }).click();
 

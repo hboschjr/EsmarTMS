@@ -352,7 +352,13 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
       ? null
       : context.documents.find((document) => document.id === open.documentId) ?? null;
   const touched = context.touched;
-  const form = el('form', { class: 'form', 'data-form': scope });
+  // THE BROWSER MAY NOT REFUSE THE FORM - the control of the day of the
+  // expiry is a native date control and the browser blocks the sending of a
+  // form that carries a day that is not a day: the submit never leaves the
+  // browser and the reader sees the bubble of the browser instead of the words
+  // of the interface.  The interface refuses the day ITSELF - it reads the
+  // flag of the browser - and it refuses it with the words of the interface.
+  const form = el('form', { class: 'form', 'data-form': scope, novalidate: true });
   const grid = el('div', { class: 'form-grid' });
 
   if (open.kind === 'retry') {
@@ -376,7 +382,12 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
       );
     }
 
-    grid.appendChild(textField(scope, 'Expiry date', 'expiry_date', values.expiry_date));
+    // THE DAY OF THE EXPIRY IS A DAY OF THE CALENDAR - the control is a
+    // native date control, so the browser itself refuses a day that is not a
+    // day and the reader may never type half of a day.
+    grid.appendChild(
+      textField(scope, 'Expiry date', 'expiry_date', values.expiry_date, undefined, 'date'),
+    );
     grid.appendChild(
       textField(scope, 'Original filename', 'original_filename', values.original_filename),
     );

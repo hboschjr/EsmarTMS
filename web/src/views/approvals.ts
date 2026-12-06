@@ -100,7 +100,12 @@ export interface ApprovalSectionContext {
   /** The reader typed a note. */
   onCreateTyped?: (note: string) => void;
   /** The reader sends the form of the preparation. */
-  onCreateSave?: (note: string, form: HTMLFormElement, userId: string | null) => void;
+  onCreateSave?: (
+    note: string,
+    form: HTMLFormElement,
+    button: HTMLButtonElement,
+    userId: string | null,
+  ) => void;
   /** The reader asks for the form of a decision. */
   onDecideOpen?: (id: string) => void;
   /** The reader throws the form of a decision away. */
@@ -261,7 +266,10 @@ function approvalCreateForm(
     const control = form.elements.namedItem('note');
     const note = control instanceof HTMLTextAreaElement ? control.value : '';
 
-    context.onCreateSave?.(note, form, context.userId);
+    // THE BUTTON THAT SAVED THE FORM GOES WITH IT - the handler of the
+    // application holds the controls of THAT form while the write of it is
+    // on its way, and the controls are the ones of the button.
+    context.onCreateSave?.(note, form, save, context.userId);
   });
 
   form.addEventListener('input', () => {

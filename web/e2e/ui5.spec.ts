@@ -89,11 +89,48 @@ const SEED_SAGE_CODE = 'E2EUI5';
 /** The name of the transporter of the seed. */
 const SEED_TRANSPORTER_NAME = 'E2E UI5 Transporter';
 
+/**
+ * THE KEY OF THE DAY OF THE SEED
+ *   The seed writes the trucks of the relative days with the DAY of
+ *   Johannesburg in their registration: the seed of today writes
+ *   'E2E UI5 2026-12-05 GIT TODAY' and the seed of tomorrow writes
+ *   'E2E UI5 2026-12-06 GIT TODAY'.  The seed NEVER updates and NEVER
+ *   deletes: the rows of the days that pass stay on the build project and
+ *   they are NOT the rows of the current set.
+ *
+ *   The key is computed in the BROWSER and with the zone of Johannesburg and
+ *   NOT with toISOString(): that one is the day of UTC and the seed writes
+ *   the day of Johannesburg.  The two are the same day for most of the day
+ *   and they are NOT the same day in the two hours around midnight.
+ *
+ * @returns the key of the day - 'YYYY-MM-DD'
+ */
+function theKeyOfTheDay(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Johannesburg',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === 'year')?.value ?? '';
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const day = parts.find((part) => part.type === 'day')?.value ?? '';
+
+  return `${year}-${month}-${day}`;
+}
+
 /** The registration of the truck of today - the row of the window of the GIT. */
-const SEED_REGISTRATION_TODAY = 'E2E UI5 GIT TODAY';
+const SEED_REGISTRATION_TODAY = `E2E UI5 ${theKeyOfTheDay()} GIT TODAY`;
 
 /** The registration of the truck of the thirtieth day. */
-const SEED_REGISTRATION_PLUS30 = 'E2E UI5 GIT PLUS30';
+const SEED_REGISTRATION_PLUS30 = `E2E UI5 ${theKeyOfTheDay()} GIT PLUS30`;
+
+/** The registration of the truck of yesterday - outside the window. */
+const SEED_REGISTRATION_YESTERDAY = `E2E UI5 ${theKeyOfTheDay()} GIT YESTERDAY`;
+
+/** The registration of the truck of the thirty-first day - outside the window. */
+const SEED_REGISTRATION_PLUS31 = `E2E UI5 ${theKeyOfTheDay()} GIT PLUS31`;
 
 /** The words of the refusal of the insert of a reader. */
 const REFUSAL_OF_THE_INSERT = 'new row violates row-level security policy for table';
@@ -499,10 +536,10 @@ test.describe('the list of the GIT of the next thirty days', () => {
       page.getByRole('row').filter({ hasText: SEED_REGISTRATION_PLUS30 }),
     ).toHaveCount(1);
     await expect(
-      page.getByRole('row').filter({ hasText: 'E2E UI5 GIT YESTERDAY' }),
+      page.getByRole('row').filter({ hasText: SEED_REGISTRATION_YESTERDAY }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole('row').filter({ hasText: 'E2E UI5 GIT PLUS31' }),
+      page.getByRole('row').filter({ hasText: SEED_REGISTRATION_PLUS31 }),
     ).toHaveCount(0);
     await expect(page.getByRole('row').filter({ hasText: 'E2E UI5 GIT WITHOUT' })).toHaveCount(0);
   });

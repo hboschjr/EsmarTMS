@@ -147,7 +147,11 @@ test.describe('the answer of the grant and the reader that comes in', () => {
 
     // THE PAGE IS STILL THE DETAIL OF THE LOAD - the reader did not go back.
     await expect(page).toHaveURL(/\/loads\/[0-9a-f-]{36}$/);
-    await expect(page.getByRole('heading', { name: 'The load', level: 1 })).toBeVisible();
+
+    // AND THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+    //   The neutral page of the change of the reader is on the screen and the
+    //   form of the grant of the reader that is gone went with it.
+    await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
     // THE ANSWER OF THE SERVER LANDS NOW - it belongs to the reader that asked
     // for it and to nothing else.

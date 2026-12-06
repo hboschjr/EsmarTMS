@@ -810,6 +810,37 @@ function beginRender(): RenderStamp {
 }
 
 /**
+ * The neutral page of a change of the reader.
+ *
+ * THE PAGE THAT CARRIES NOTHING
+ *   The reader that is gone takes his screen with him: his saved notes, his
+ *   typed drafts, the business fields of his screen and the names of his
+ *   files.  The page of the change of the reader carries NONE of them - it
+ *   says that the access is on its way and it waits.
+ *
+ * IT IS NOT THE PAGE OF NO ACCESS
+ *   The reader that is gone is not the reader that is here, and the answer of
+ *   the server decides what comes: the page of no access, the page of the
+ *   broken read of the profile or the screen of the next reader.
+ *
+ * THE PAGE THAT CARRIES NOTHING
+ *   The reader that is gone takes his screen with him: his saved notes, his
+ *   typed drafts, the business fields of his screen and the names of his
+ *   files.  The page of the change of the reader carries NONE of them - it
+ *   says that the access is on its way and it waits.
+ *
+ *   It is NOT the page of no access: the reader that is gone is not the
+ *   reader that is here, and the answer of the server decides what comes.
+ *
+ * @returns the page
+ */
+function renderTheNeutralPage(): HTMLElement {
+  const status = el('p', { class: 'notice', role: 'status' }, 'Loading your access...');
+
+  return el('main', { class: 'page page-narrow' }, el('h1', {}, 'Esmar TMS'), status);
+}
+
+/**
  * Whether the render of the stamp is still the current one.
  *
  * The render is current when no other render has started since the stamp
@@ -4312,6 +4343,33 @@ function isFullDay(value: string): boolean {
 }
 
 /**
+ * Whether one of the controls of the form of the button is in the state of
+ * the browser that says that its value is not a day.
+ *
+ * THE FLAG OF THE BROWSER
+ *   A native date control whose value was typed in half carries an EMPTY
+ *   value and a RAISED flag of badInput: the browser itself refuses the day.
+ *   The interface asks the control and never guesses.
+ *
+ * @param button the button that saved the form
+ * @param names  the names of the controls
+ * @returns true when one of the controls is in bad input
+ */
+function aControlIsInBadInput(button: HTMLButtonElement, names: readonly string[]): boolean {
+  const form = button.closest('form');
+
+  if (form === null) return false;
+
+  for (const name of names) {
+    const control = form.elements.namedItem(name);
+
+    if (control instanceof HTMLInputElement && control.validity.badInput) return true;
+  }
+
+  return false;
+}
+
+/**
  * Whether one of the days of the form is not a day of the calendar.
  *
  * @param days the values of the days of the form
@@ -4858,7 +4916,15 @@ async function saveComplianceRow(
 
   try {
     // E8 - the whole form is refused in front of the reader: NOTHING is written.
-    const refusal = validateComplianceDocument({ values, file, badInput: false });
+    //
+    // THE NATIVE DAY CONTROL - the flag of the browser is asked for: the
+    // control of the day of the expiry is a native date control and the
+    // BROWSER itself knows that its value is a day that is not a day.
+    const refusal = validateComplianceDocument({
+      values,
+      file,
+      badInput: aControlIsInBadInput(button, ['expiry_date']),
+    });
 
     if (refusal !== null) {
       complianceFormMessage = { scope, text: refusal };
@@ -5001,8 +5067,15 @@ async function saveComplianceMetadata(
       return;
     }
 
+    // THE NATIVE DAY CONTROL - the control of the day of the expiry is a
+    // native date control and the BROWSER itself knows that its value is a
+    // day that is not a day: the value of such a control is empty and its
+    // flag of badInput is raised.
+    const expiryIsInBadInput =
+      touched.has('expiry_date') && aControlIsInBadInput(button, ['expiry_date']);
+
     const refusalOfTheDay = touched.has('expiry_date')
-      ? validateExpiryDate(values.expiry_date, false)
+      ? validateExpiryDate(values.expiry_date, expiryIsInBadInput)
       : null;
 
     if (refusalOfTheDay !== null) {
@@ -5504,14 +5577,18 @@ let noAccessAfterThePaint = false;
  *   see the form that he is trying to send and must be told that nothing was
  *   saved.
  *
- * THE FLAG IS CONSUMED
- *   The flag is taken once: a screen that comes later does not take the
- *   reader to the page of no access a second time.
+ * THE FLAG IS TAKEN BY THE PAINT THAT OWNS IT
+ *   The flag belongs to ONE paint of the detail of a transporter: the paint
+ *   takes it when it starts and it decides with it - the success, the failure
+ *   of the read and the row that is not there all of them end at the page of
+ *   no access when the paint owes it, and the flag of the global is false
+ *   when the paint is over.  The NEXT reader is therefore never bounced by
+ *   the reader that is gone.
+ *
+ * @param owes whether this paint owes the navigation to the page of no access
  */
-function takeTheReaderWithoutAccessToNoAccess(): void {
-  if (!noAccessAfterThePaint) return;
-
-  noAccessAfterThePaint = false;
+function takeTheReaderWithoutAccessToNoAccess(owes: boolean): void {
+  if (!owes) return;
 
   navigate('/no-access');
 }
@@ -5568,6 +5645,11 @@ function clearUi7Forms(): void {
   approvalDecisionOpen = null;
   approvalMessage = null;
   approvalFinal = null;
+
+  // THE PENDING NAVIGATION TO THE PAGE OF NO ACCESS GOES AWAY WITH THE
+  // FORMS - the reader that is gone takes his pending navigation with him and
+  // the next reader may never be bounced by it.
+  noAccessAfterThePaint = false;
 }
 
 /**
@@ -5728,11 +5810,13 @@ function handleApprovalCreateTyped(note: string): void {
  *
  * @param note    the note that was typed
  * @param form    the form that was sent
+ * @param button  the button that saved the form
  * @param userId  the id of the reader of the open
  */
 async function handleApprovalCreateSave(
   note: string,
   form: HTMLFormElement,
+  button: HTMLButtonElement,
   userId: string | null,
 ): Promise<void> {
   if (writing) return;
@@ -5766,62 +5850,74 @@ async function handleApprovalCreateSave(
   writing = true;
   approvalMessage = null;
 
-  // THE READ OF THE TARGET THAT COMES FIRST - the target may be done already
-  // and the screen does not know it.
-  let fresh: TransporterDetailRow | null = null;
-  let failure: string | null = null;
+  // THE CONTROLS OF THE FORM ARE HELD - the note, the Save and the Cancel
+  // are of no use while the write of THIS form is on its way: the note that is
+  // typed after the Save is not the note that is sent, the second Save is a
+  // second request and the Cancel of a save that is on its way cancels
+  // nothing at all.
+  //
+  // THE HOLD COVERS THE WHOLE WRITE - the read that comes first AND the
+  // write itself - and it is given back by the one finally below, whatever
+  // the write ends in.
+  const releaseTheControls = holdTheControlsOfTheForm(button);
 
   try {
-    fresh = await fetchTransporter(transporter.id);
-  } catch (error) {
-    failure = wordsOfTheRefusalOfUi7(error);
+    // THE READ OF THE TARGET THAT COMES FIRST - the target may be done
+    // already and the screen does not know it.
+    let fresh: TransporterDetailRow | null = null;
+    let failure: string | null = null;
+
+    try {
+      fresh = await fetchTransporter(transporter.id);
+    } catch (error) {
+      failure = wordsOfTheRefusalOfUi7(error);
+    }
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+    if (token !== ui7OpenToken) return;
+
+    if (failure !== null) {
+      paintTheUi7MessageNow(failure);
+
+      return;
+    }
+
+    // THE TARGET IS ALREADY DONE - the request is NOT made and NOTHING is
+    // sent.
+    if (
+      fresh === null ||
+      theTargetIsAlreadyDone(operation, {
+        status: fresh.status ?? 'draft',
+        payment_schedule_confirmed_by: fresh.payment_schedule_confirmed_by ?? null,
+      })
+    ) {
+      paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
+
+      return;
+    }
+
+    const result = await createApprovalRequest(
+      approvalInsert(transporter.id, operation as ApprovalOperation, note),
+    );
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING.
+    if (token !== ui7OpenToken) return;
+
+    if (!result.ok) {
+      paintTheUi7MessageNow(result.message ?? NO_CHANGE);
+
+      return;
+    }
+
+    approvalCreateOpen = null;
+    approvalNoteDraft = null;
+
+    void render();
+  } finally {
+    writing = false;
+
+    releaseTheControls();
   }
-
-  writing = false;
-
-  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
-  if (token !== ui7OpenToken) return;
-
-  if (failure !== null) {
-    paintTheUi7MessageNow(failure);
-
-    return;
-  }
-
-  // THE TARGET IS ALREADY DONE - the request is NOT made and NOTHING is sent.
-  if (
-    fresh === null ||
-    theTargetIsAlreadyDone(operation, {
-      status: fresh.status ?? 'draft',
-      payment_schedule_confirmed_by: fresh.payment_schedule_confirmed_by ?? null,
-    })
-  ) {
-    paintTheUi7MessageNow(APPROVAL_ACTION_GONE);
-
-    return;
-  }
-
-  writing = true;
-
-  const result = await createApprovalRequest(
-    approvalInsert(transporter.id, operation as ApprovalOperation, note),
-  );
-
-  writing = false;
-
-  // THE ANSWER THAT COMES LATE PAINTS NOTHING.
-  if (token !== ui7OpenToken) return;
-
-  if (!result.ok) {
-    paintTheUi7MessageNow(result.message ?? NO_CHANGE);
-
-    return;
-  }
-
-  approvalCreateOpen = null;
-  approvalNoteDraft = null;
-
-  void render();
 }
 
 /**
@@ -6548,7 +6644,16 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
 
     // THE DAY THAT WAS TYPED IN HALF - a day that was cleared on purpose is a
     // NULL and a day that was typed in half is refused here.
-    if (aDayIsNotADay([values.git_expiry, values.git_contingent_expiry])) {
+    //
+    //   THE NATIVE DAY CONTROL - the control of a day is a native date
+    //   control and the BROWSER itself knows that its value is a day that is
+    //   not a day: the value of such a control is empty and its flag of
+    //   badInput is raised.  The reader may not type half of a day and the
+    //   interface says so in front of him.
+    if (
+      aControlIsInBadInput(button, ['git_expiry', 'git_contingent_expiry']) ||
+      aDayIsNotADay([values.git_expiry, values.git_contingent_expiry])
+    ) {
       ui5Message = { scope, text: DAY_REFUSAL };
 
       await render();
@@ -6746,7 +6851,12 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
 
     // THE DAY THAT WAS TYPED IN HALF - a day that was cleared on purpose is a
     // NULL and a day that was typed in half is refused here.
-    if (aDayIsNotADay([values.licence_expiry])) {
+    //
+    //   THE NATIVE DAY CONTROL - the flag of the browser comes first.
+    if (
+      aControlIsInBadInput(button, ['licence_expiry']) ||
+      aDayIsNotADay([values.licence_expiry])
+    ) {
       ui5Message = { scope, text: DAY_REFUSAL };
 
       await render();
@@ -6896,6 +7006,16 @@ async function paintTransporterList(stamp: RenderStamp): Promise<void> {
  */
 async function paintTransporterDetail(transporterId: string, stamp: RenderStamp): Promise<void> {
   const screen = takeScreenStamp();
+
+  // THE PENDING NAVIGATION OF THIS PAINT - it belongs to THIS paint and to
+  // nothing else.  The flag is taken HERE and it is cleared HERE: every exit
+  // of this paint - the success, the failure of the read, the row that is not
+  // there and the answer that comes late - leaves NO residue behind, and an
+  // old paint may never clear the flag of a newer one.
+  const owesThePageOfNoAccess = noAccessAfterThePaint;
+
+  noAccessAfterThePaint = false;
+
   let transporter: TransporterDetailRow | null;
   let trucks: TruckDetailRow[];
   let drivers: DriverDetailRow[];
@@ -6913,6 +7033,15 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   } catch (error) {
     if (!isCurrent(stamp)) return;
 
+    // THE READER THAT LOST HIS INTERFACE - the page of no access comes and
+    // NOT the error of a read that failed: he has no interface any more and
+    // the error of the read is of no use to him.
+    if (owesThePageOfNoAccess) {
+      navigate('/no-access');
+
+      return;
+    }
+
     paintFailure(error);
 
     return;
@@ -6921,6 +7050,14 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   if (!isCurrent(stamp)) return;
 
   if (transporter === null) {
+    // THE READER THAT LOST HIS INTERFACE - the page of no access comes and
+    // NOT the list of the transporters.
+    if (owesThePageOfNoAccess) {
+      navigate('/no-access');
+
+      return;
+    }
+
     navigate('/transporters');
 
     return;
@@ -7007,7 +7144,7 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
 
   // THE READER THAT LOST HIS INTERFACE IS TAKEN TO THE PAGE OF NO ACCESS -
   // but the paint of the screen that is on the screen comes first.
-  takeTheReaderWithoutAccessToNoAccess();
+  takeTheReaderWithoutAccessToNoAccess(owesThePageOfNoAccess);
 }
 
 /**
@@ -8069,6 +8206,39 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // THE POP-UP OF THE FINAL STEP STAYS - it writes nothing, and a pop-up
     // of an action is not the pop-up of a closing.
     clearUi7Forms();
+
+    // THE SCREEN OF THE READER THAT IS GONE GOES AWAY AT ONCE - SF-E
+    //   (Dennis 15h, 7431501295).
+    //   The paint of the next reader waits for the answer of the server and
+    //   that answer may take a while: until it comes, the DOM that is on the
+    //   screen is the DOM of the reader that is GONE - his saved notes, his
+    //   typed drafts, the business fields of his screen and the names of his
+    //   files.  The next reader would read them and would type into them.
+    //   That is retained OLD PIXELS of a reader that is not there any more and
+    //   it is blanked HERE, in the one place where the change of the reader
+    //   is known.
+    //
+    //   THE PAINTS THAT ARE ON THEIR WAY MAY NOT PAINT OVER THIS PAGE: they
+    //   belong to the reader that is gone - the render of the old reader is
+    //   invalidated before the neutral page is painted.
+    //
+    //   THE SESSION OF THE START IS NOT A CHANGE OF THE READER
+    //     The event INITIAL_SESSION is the SDK saying: "this is the session
+    //     that the browser has" - and the start of the interface has read that
+    //     session itself and has painted the screen of it.  A paint here
+    //     paints the sign in a SECOND time and the reader that typed in
+    //     between the two paints loses every word.  The neutral page is
+    //     therefore NOT painted on the session of the start.
+    //
+    //   THE TOKEN OF THE SAME READER IS NOT A CHANGE OF THE READER
+    //     A token that was REFRESHED of the SAME reader is not a change of
+    //     the reader: that reader keeps his screen and his work and the
+    //     neutral page would throw his words away.
+    if (event !== 'INITIAL_SESSION') {
+      beginRender();
+
+      paint(renderTheNeutralPage());
+    }
   }
 
   authUserId = nextUserId;

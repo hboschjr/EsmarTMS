@@ -2283,7 +2283,7 @@ async function anotherUserSignsIn(
 }
 
 test.describe('H1-H6: a form of UI-4b that is still on the screen after another user signed in', () => {
-  test('H1: the stale CREATE form of a customer sends NOTHING after another user signed in', async ({
+  test('H1: the screen of the reader that is gone is BLANK and the stale CREATE form of a customer sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2316,13 +2316,19 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
       // ANOTHER USER - the session of a browser belongs to its tabs.
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      // THE FORM OF THE READER THAT IS GONE IS STILL THE FORM OF THE SCREEN.
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
+
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
       // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'customers');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the new customer sent a write').toBe(false);
       expect(insertCallsOf(state, 'customers')).toHaveLength(0);
@@ -2338,7 +2344,7 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
     }
   });
 
-  test('H2: the stale EDIT form of a customer sends NOTHING after another user signed in', async ({
+  test('H2: the screen of the reader that is gone is BLANK and the stale EDIT form of a customer sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2366,15 +2372,19 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      // THE TYPING COMES AFTER THE SWITCH - the listener of the stale form
-      // puts its own touched set back and the body of the write is not empty.
-      await form.locator('input[name="address"]').fill('E2E UI4 Address Of The Next User');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'customers');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the customer sent a write').toBe(false);
       expect(patchCallsOf(state, 'customers')).toHaveLength(0);
@@ -2390,7 +2400,7 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
     }
   });
 
-  test('H3: the stale CREATE form of a contact sends NOTHING after another user signed in and a second Add contact', async ({
+  test('H3: the screen of the reader that is gone is BLANK and the stale CREATE form of a contact sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2420,20 +2430,19 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      // THE SECOND ADD CONTACT - on the page of the reader that is gone.  The
-      // state takes the scope of the create back and the stale form matches.
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await page.getByRole('button', { name: /^add contact$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'customer_contacts');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the new contact sent a write').toBe(false);
       expect(insertCallsOf(state, 'customer_contacts')).toHaveLength(0);
@@ -2449,7 +2458,7 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
     }
   });
 
-  test('H4: the stale EDIT form of a contact sends NOTHING after another user signed in and a second Edit', async ({
+  test('H4: the screen of the reader that is gone is BLANK and the stale EDIT form of a contact sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2479,23 +2488,19 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      // THE SECOND EDIT OF THE SAME CONTACT - on the page of the reader that
-      // is gone: the state takes the very same scope back.
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await row.getByRole('button', { name: /^edit$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
-      // THE TYPING COMES AFTER THE SECOND CLICK.
-      await form.locator('input[name="phone"]').fill('0800009999');
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'customer_contacts');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the contact sent a write').toBe(false);
       expect(patchCallsOf(state, 'customer_contacts')).toHaveLength(0);
@@ -2511,7 +2516,7 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
     }
   });
 
-  test('H5: the stale CREATE form of a document sends NOTHING after another user signed in and a second Add document', async ({
+  test('H5: the screen of the reader that is gone is BLANK and the stale CREATE form of a document sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2541,18 +2546,19 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await page.getByRole('button', { name: /^add document$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'pod_checklist_items');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the new document sent a write').toBe(false);
       expect(insertCallsOf(state, 'pod_checklist_items')).toHaveLength(0);
@@ -2567,7 +2573,7 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
     }
   });
 
-  test('H6: the stale EDIT form of a document sends NOTHING after another user signed in and a second Edit', async ({
+  test('H6: the screen of the reader that is gone is BLANK and the stale EDIT form of a document sends NOTHING', async ({
     context,
     page,
   }) => {
@@ -2597,21 +2603,19 @@ test.describe('H1-H6: a form of UI-4b that is still on the screen after another 
 
       await anotherUserSignsIn(context, page, state, readsBefore);
 
-      await expect(form).toBeVisible();
+      // THE SCREEN OF THE READER THAT IS GONE IS BLANK - SF-E (DENNIS 15h).
+      //   The form of the reader that is gone is NOT on the screen any more:
+      //   the neutral page of the change of the reader is on the screen and
+      //   the form of the reader that is gone went with it.  The reader that
+      //   is here may not read the words of the reader that is gone and may
+      //   not type into his form - the words that were on the screen were
+      //   the words of a reader that is NOT there any more.
+      await expect(form).toHaveCount(0);
 
-      const readsBeforeTheSecondClick = requestsToTheTable(state, 'customers', 'GET');
+      await expect(page.getByRole('status')).toHaveText('Loading your access...');
 
-      await row.getByRole('button', { name: /^edit$/i }).click();
-
-      await theHeldPaintCame(state, readsBeforeTheSecondClick);
-      await expect(form).toBeVisible();
-
-      // THE TYPING COMES AFTER THE SECOND CLICK.
-      await form.locator('input[name="document_type"]').fill('E2E UI4 POD Edited By The Next User');
-
+      // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'pod_checklist_items');
-
-      await form.getByRole('button', { name: /^save$/i }).click();
 
       expect(await wrote, 'the stale form of the document sent a write').toBe(false);
       expect(patchCallsOf(state, 'pod_checklist_items')).toHaveLength(0);

@@ -98,8 +98,10 @@ import {
 //     with the button that says 'Retry upload';
 //   * a refusal of the database and a refusal of Storage are shown in a box
 //     with the role 'alert';
-//   * the expiry control is the text date control of UI-5 (a partial date is
-//     typed as '2026-12') and the stored day is shown as the literal
+//   * the expiry control is the DATE CONTROL OF THE BROWSER - input[type=date]
+//     - and a day that the reader typed in half is the bad input of the
+//     control of the browser (the value of the control is '' and the control
+//     says that it has the bad input); the stored day is shown as the literal
 //     YYYY-MM-DD;
 //   * 'Open' is a link with target="_blank" and rel="noopener noreferrer"
 //     whose href is the validated signed URL.
@@ -2419,7 +2421,10 @@ test.describe('the refusals of the form of a document', () => {
     expect(storageUploadCallsOf(state)).toEqual([]);
   });
 
-  test('refuses a day that was typed in half', async ({ context, page }) => {
+  test('refuses a day that was typed in half in the REPLACE form', async ({
+    context,
+    page,
+  }) => {
     const state = withUi6Rows(freshState());
 
     state.role = 'administration';
@@ -2428,14 +2433,30 @@ test.describe('the refusals of the form of a document', () => {
     await signIn(page);
     await openTheSection(page);
 
-    await page.getByRole('button', { name: /^add document$/i }).click();
+    // THE FORM OF THE REPLACE - the third form of a document.  The day of the
+    // CREATE is U6-PARTIAL-DATE and the day of the EDIT of the metadata is
+    // U6-PARTIAL-DATE as well, and this test proves that the THIRD form
+    // refuses a day that is partial in the very same words.
+    const row = theRowOfTheDocument(page, PDF_OF_UI6.name);
 
-    const form = theFormOfTheAdd(page);
+    await row.getByRole('button', { name: /^replace document$/i }).click();
+
+    const form = theFormOfTheReplace(page, DOCUMENT_UI6_ONE.id);
 
     await expect(form).toBeVisible();
 
-    await fillTheDocument(form, 'E2E UI6 Half A Day', 'Transporter', '2026-12');
+    await form.locator('[name="document_type"]').fill('E2E UI6 Half A Day');
     await chooseTheFile(form, PDF_OF_UI6);
+
+    // THE CONTRACT OF THE DAY IS THE ONE OF THE BROWSER - a day that is typed
+    // in HALF is the BAD INPUT of the date control and ONLY the keyboard
+    // makes the control say so: a day that is written into the control
+    // (fill()) is never the bad input of the control, and a control that was
+    // cleared on purpose is the very same empty control with NO bad input at
+    // all.  A day that was written in half is therefore a day that the
+    // browser has already thrown away.
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
@@ -2755,5 +2776,185 @@ test.describe('the token of an open form (E12)', () => {
 
     // AND THE ANSWER THAT CAME LATE PAINTS NOTHING.
     expect(await theAlerts(page)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// U6-DATE-CONTROL AND U6-PARTIAL-DATE: THE DAY OF THE EXPIRY IS THE DAY OF
+// THE BROWSER.
+//
+// WHAT IS PROVED HERE
+//   * the expiry of a document is the DATE CONTROL OF THE BROWSER -
+//     input[type=date] - in the CREATE of the form and in the EDIT of the
+//     metadata;
+//   * a day that the reader typed IN HALF - a day that the control of the
+//     browser calls the bad input - is refused in front of the reader with the
+//     exact words 'Enter the date in full, or clear the field.' and NOTHING
+//     goes out: no POST of a row, no PATCH of a row and no upload of an
+//     object.
+//
+// WHY IT IS RED ON THE BASE
+//   The control of the base is a TEXT control and the base asks the question
+//   of the day with the badInput of the control HARDCODED to false: a text
+//   control can never carry the bad input, and a day that was typed in half
+//   is a day that the base refuses with the very same words - so the refusal
+//   alone proves nothing: the CONTROL has to be the day of the browser and
+//   the app has to ASK the browser about its bad input.
+// ---------------------------------------------------------------------------
+
+/**
+ * Makes the day of a control a day that is PARTIAL - the way a READER makes it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is WRITTEN into the control (fill()) is never the bad input of
+ *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
+ *   very same empty control with NO bad input at all.  Only the keyboard makes
+ *   the control say that it has the bad input - and the bad input is the only
+ *   thing that tells a PARTIAL day from a day that the reader cleared on
+ *   purpose.
+ *
+ * @param page    the page of the browser
+ * @param control the control of the day
+ * @param day     the day that the reader types first
+ */
+async function partialDay(page: Page, control: Locator, day: string): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // A DAY THAT IS A DAY ...
+  await control.fill(day);
+
+  // ... AND THEN ONE PART OF IT IS BACKSPACED AWAY WITH THE KEYBOARD.
+  await control.click();
+  await page.keyboard.press('Backspace');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
+}
+
+test.describe('U6-DATE-CONTROL and U6-PARTIAL-DATE: the day of the expiry of a document', () => {
+  test('U6-DATE-CONTROL: the CREATE and the EDIT of the metadata carry the date control of the browser', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    // THE CREATE OF A DOCUMENT.
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const add = theFormOfTheAdd(page);
+
+    await expect(add).toBeVisible();
+    await expect(
+      add.locator('input[name="expiry_date"]'),
+      'the expiry of the CREATE of a document is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+
+    await add.getByRole('button', { name: /^cancel$/i }).click();
+    await expect(add).toHaveCount(0);
+
+    // THE EDIT OF THE METADATA OF A DOCUMENT.
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const edit = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(edit).toBeVisible();
+    await expect(
+      edit.locator('input[name="expiry_date"]'),
+      'the expiry of the EDIT of the metadata is NOT the date control of the browser',
+    ).toHaveAttribute('type', 'date');
+  });
+
+  test('U6-PARTIAL-DATE: a day that is PARTIAL is refused and NOTHING is written (the create)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    await form.locator('[name="document_type"]').fill('E2E UI6 Partial Expiry');
+    await form.locator('[name="association"]').selectOption({ label: 'Transporter' });
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the control of
+    // the browser refuses the day and its value becomes '' (the bad input of
+    // the control).
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+  });
+
+  test('U6-PARTIAL-DATE: a day that is PARTIAL is refused and NOTHING is written (the edit)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL.
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
+    // THE SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // AND NOTHING WENT OUT - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
   });
 });

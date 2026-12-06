@@ -5401,6 +5401,86 @@ test.describe('U5-DATE-CONTROLS and U5-PARTIAL-DATE: the days of UI-5', () => {
     // THE PATCH IS THE CLEAR THAT THE READER ASKED FOR - and nothing else.
     expect(body).toEqual({ licence_expiry: null });
   });
+
+  // -------------------------------------------------------------------------
+  // U5-PARTIAL-DATE: A REOPENED FORM DOES NOT INHERIT THE DAY OF AN EARLIER
+  // FORM.
+  //
+  // WHAT IS PROVED HERE
+  //   The flag of the bad input belongs to the FORM that was open: a form that
+  //   is closed throws it away and a form that is opened again starts with a
+  //   day that nobody typed in half.  A reader who opens the form of a truck,
+  //   types half of a day, is refused and closes the form must be able to
+  //   open the form again and to save it - the day of the form that is gone
+  //   may not refuse the form that comes.
+  //
+  // WHY IT IS RED WITH THE CLEANUP OMITTED
+  //   The flag of the day survives the Cancel and the flag of the day
+  //   survives the open of the next form: the Save of the second form is
+  //   refused with the words of a day that the reader typed in half in a form
+  //   that is NOT there any more.
+  // -------------------------------------------------------------------------
+  test('U5-PARTIAL-DATE: a REOPENED form does not inherit the day of an earlier form', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    // THE FIRST FORM - a day that is typed in half and a Save that is refused.
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK FIRST FORM');
+
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE FORM IS CLOSED - the reader cancels it and NOTHING is written.
+    await form.getByRole('button', { name: /^cancel$/i }).click();
+
+    await expect(page.locator(FORM.truckCreate)).toHaveCount(0);
+
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+
+    // THE SECOND FORM - the same form, opened again.
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const reopened = page.locator(FORM.truckCreate);
+
+    await expect(reopened).toHaveCount(1);
+
+    // THE DAY OF THE SECOND FORM IS A DAY THAT NOBODY TYPED IN HALF - the
+    // reader writes the registration and nothing else.
+    await reopened.locator('input[name="registration"]').fill('E2E UI5 TRUCK SECOND FORM');
+
+    await reopened.getByRole('button', { name: /^save$/i }).click();
+
+    // THE SECOND FORM GOES OUT - the day of the first form did NOT refuse it.
+    await expect.poll(() => insertCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(0);
+
+    const body = insertCallsOf(state, 'transporter_vehicles')[0].body as {
+      registration: unknown;
+      git_expiry: unknown;
+    };
+
+    expect(body.registration).toBe('E2E UI5 TRUCK SECOND FORM');
+    expect(body.git_expiry).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------

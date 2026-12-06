@@ -7619,3 +7619,324 @@ test.describe('PR22-D8: a day that was typed in half survives the repaint of the
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR22-D9 (SF-3): THE FLAG OF THE DAY SURVIVES THE REPAINT OF THE TAB THAT IS
+// NOT A SAVE.
+//
+// WHAT IS PROVED HERE
+//   * a day that was typed in half OUT OF A WHOLE DAY is STILL REFUSED after the
+//     tab went away and came back and the screen was painted again;
+//   * the repaint of the tab really happened and it really built the control of
+//     the day again - the control that comes knows NOTHING of the day that the
+//     reader typed in half;
+//   * the FIRST Save after that repaint is refused and NOT ONE write goes out;
+//   * the SECOND Save after that repaint is refused as well - the refusal is
+//     not a moment of the screen;
+//   * the row of the truck, of the driver and the list of the fake keep what
+//     they held: a repaint never writes a day that the reader never asked for.
+//
+// THE DAY THAT CAME FROM A WHOLE DAY
+//   The day that was typed into an EMPTY control of the browser fires NO event
+//   at all: the flag of the bad input is heard only at the Save (that is the
+//   block of D7 and of D8).  Here the day comes from a WHOLE day that the
+//   keyboard took back: the browser fires the event of the typing and the flag
+//   of the bad input is heard THERE - in the draft of the form.  The draft is
+//   the state of the interface and the state survives the repaint of the tab.
+//
+// THE HELPER OF D7 IS USED HERE
+//   The helper of the block of D7 - the day is refused after the repaint of the
+//   tab - is the proof of the repaint, the proof of the two refusals and the
+//   proof of the silence of the fake.  It is used AS IT IS and NOTHING of it is
+//   weakened here.
+//
+// THESE TESTS ARE CHARACTERIZATION TESTS
+//   They are GREEN on the head of the branch: the product is right and the
+//   draft of the form keeps the flag of the day across the repaint of the tab.
+//   They are RED with the mutant N8 - the mutant that forces the flag of the
+//   browser to `false` in the two places where the form of UI-5 reads it
+//   (web/src/views/transporters.ts:266 and :288): with that mutant the draft
+//   NEVER holds the flag, the FIRST Save writes a day that the reader never
+//   asked for and the refusal never comes.
+//
+//   THEY ARE NOT THE PROOF OF A FAILURE OF THE PRODUCT: they are NOT red on the
+//   unchanged main and claiming that would be false.
+// ---------------------------------------------------------------------------
+
+test.describe('PR22-D9: the flag of the day survives the repaint of the tab that is not a Save', () => {
+  test.use({ locale: 'en-US' });
+
+  test('PR22-D9: the GIT expiry of the truck that is EDITED keeps its refusal across the repaint of the tab', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the browser
+    // fires the event of the typing and the flag of the bad input is in the
+    // draft of the form.
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save and the flag
+    // of the day is in the draft of the form: the first Save may NOT write a
+    // day that the reader never asked for.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_expiry',
+      () => patchCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+  });
+
+  test('PR22-D9: the CONTINGENT expiry of the truck that is EDITED keeps its refusal across the repaint of the tab', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the browser
+    // fires the event of the typing and the flag of the bad input is in the
+    // draft of the form.
+    await partialDay(page, form.locator('input[name="git_contingent_expiry"]'), '2026-12-20');
+
+    // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save and the flag
+    // of the day is in the draft of the form: the first Save may NOT write a
+    // day that the reader never asked for.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_contingent_expiry',
+      () => patchCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_contingent_expiry).toBe('2027-01-09');
+  });
+
+  test('PR22-D9: the expiry of the licence of the driver that is EDITED keeps its refusal across the repaint of the tab', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the browser
+    // fires the event of the typing and the flag of the bad input is in the
+    // draft of the form.
+    await partialDay(page, form.locator('input[name="licence_expiry"]'), '2027-07-01');
+
+    // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save and the flag
+    // of the day is in the draft of the form: the first Save may NOT write a
+    // day that the reader never asked for.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'licence_expiry',
+      () => patchCallsOf(state, 'transporter_drivers'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
+  });
+
+  test('PR22-D9: the GIT expiry of the truck that is CREATED is not written across the repaint of the tab', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE REGISTRATION - the field that the form needs to be good.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK PINNED');
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the browser
+    // fires the event of the typing and the flag of the bad input is in the
+    // draft of the form.
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2026-12-20');
+
+    // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save and the flag
+    // of the day is in the draft of the form: the first Save may NOT write a
+    // row with a day that the reader never asked for.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_expiry',
+      () => insertCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // AND NO ROW OF THE FAKE WAS MADE.
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+  });
+
+  test('PR22-D9: the CONTINGENT expiry of the truck that is CREATED is not written across the repaint of the tab', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const form = page.locator(FORM.truckCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE REGISTRATION - the field that the form needs to be good.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK PINNED');
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the browser
+    // fires the event of the typing and the flag of the bad input is in the
+    // draft of the form.
+    await partialDay(page, form.locator('input[name="git_contingent_expiry"]'), '2026-12-20');
+
+    // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save and the flag
+    // of the day is in the draft of the form: the first Save may NOT write a
+    // row with a day that the reader never asked for.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_contingent_expiry',
+      () => insertCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // AND NO ROW OF THE FAKE WAS MADE.
+    expect(insertCallsOf(state, 'transporter_vehicles')).toEqual([]);
+  });
+
+  test('PR22-D9: the expiry of the licence of the driver that is CREATED is not written across the repaint of the tab', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page.getByRole('button', { name: /^add driver$/i }).click();
+
+    const form = page.locator(FORM.driverCreate);
+
+    await expect(form).toHaveCount(1);
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver PINNED');
+    await form.locator('input[name="licence_number"]').fill('E2E-LIC-UI5-PINNED');
+
+    // A DAY THAT IS A DAY ... AND THEN A DAY THAT IS PARTIAL - the browser
+    // fires the event of the typing and the flag of the bad input is in the
+    // draft of the form.
+    await partialDay(page, form.locator('input[name="licence_expiry"]'), '2027-07-01');
+
+    // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save and the flag
+    // of the day is in the draft of the form: the first Save may NOT write a
+    // row with a day that the reader never asked for.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'licence_expiry',
+      () => insertCallsOf(state, 'transporter_drivers'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // AND NO ROW OF THE FAKE WAS MADE.
+    expect(insertCallsOf(state, 'transporter_drivers')).toEqual([]);
+  });
+});

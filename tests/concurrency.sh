@@ -104,6 +104,14 @@ results_reported=0
 results_ok=0
 results_not_ok=0
 
+# THE MARKER OF THE NORMAL END
+#   The marker says that the script reached its end NORMALLY - the end of the
+#   file, after its LAST result.  It is FALSE from the beginning and it is set
+#   to true at that one place only.  A script that stopped before that point
+#   - a crash in the middle of the race - leaves the marker FALSE: a race that
+#   did not finish is not a race that passed.
+race_completed=false
+
 # result <the line of the result>
 #
 #   THE ONE HELPER OF EVERY RESULT
@@ -130,9 +138,26 @@ result() {
 #   have been written and the missing result is a failure too.  The trap runs
 #   in every case - when the script ends with its last result and when it
 #   ends without it.
+#
+# HOW THE SCRIPT ENDED IS PART OF THE VERDICT
+#   The counts of the results are not the whole contract: the status the
+#   script ended with and the marker of its normal end are part of it too.  A
+#   script that CRASHED after its last result printed sixteen 'ok' results and
+#   it did NOT pass - the exit code of such a script is 1.
 # ---------------------------------------------------------------------------
 finish_the_race() {
+  # THE STATUS OF THE SCRIPT IS READ FIRST
+  #   The handler is the end of the script and it has to know HOW the script
+  #   ended.  The status that the script was about to exit with is read here,
+  #   in the FIRST statement of the handler and before any other command -
+  #   every command would change it and the status of the crash would be lost.
+  local incoming_status=$?
   local missing unexpected failed
+
+  # THE TRAP DISABLES ITSELF
+  #   The handler ends the script with its own exit code and the trap of the
+  #   EXIT may not run a second time on that exit.
+  trap - EXIT
 
   rm -rf "$work"
 
@@ -148,6 +173,26 @@ finish_the_race() {
   fi
 
   failed=$((results_not_ok + missing + unexpected))
+
+  # A SCRIPT THAT CRASHED DID NOT PASS
+  #   A nonzero status means that the script did not end normally: it CRASHED
+  #   on an unbound variable, on a failed command or on a signal.  The sixteen
+  #   results may all say 'ok' and the race is still a failure - the results
+  #   that were printed before the crash do not prove that the race passed.
+  if [ "$incoming_status" -ne 0 ]; then
+    failed=$((failed + 1))
+    echo "NOTE: the script ended with the status ${incoming_status} - it did not end normally"
+  fi
+
+  # A RACE THAT DID NOT FINISH DID NOT PASS
+  #   The marker of the normal end is set at the end of the file, after the
+  #   LAST result.  A script that stopped before that point leaves the marker
+  #   FALSE and that is a failure too: the plan of the results may have been
+  #   met and the race still did not run to its end.
+  if [ "$race_completed" != "true" ]; then
+    failed=$((failed + 1))
+    echo "NOTE: the race did not reach the end of the file - it did not end normally"
+  fi
 
   echo "SUMMARY: planned=$PLANNED_RESULTS passed=$results_ok failed=$failed"
 
@@ -2142,3 +2187,15 @@ elif [ "${cl3_s1_mile:-1}" = "0" ]; then
 else
   result "not ok - CL3-S1: no milestone was stored under the load that was locked (there are ${cl3_s1_mile:-unknown} milestones and there has to be none)"
 fi
+
+# ---------------------------------------------------------------------------
+# THE NORMAL END OF THE RACE
+#
+#   The marker of the normal end is set HERE and nowhere else: after the LAST
+#   result of the script and at the end of the file.  A script that reaches
+#   this line ended normally and its sixteen results are the whole truth; a
+#   script that stops before this line - a crash, a missing result, a signal -
+#   leaves the marker FALSE and the summary of the race counts that as a
+#   failure.
+# ---------------------------------------------------------------------------
+race_completed=true

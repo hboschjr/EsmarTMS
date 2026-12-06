@@ -356,12 +356,11 @@ async function openLoad(page: Page, notes: string): Promise<void> {
 /**
  * Makes a load that is OPEN and ACTIVE - through the REAL interface.
  *
- * THE HELPER OF A RUN - it is NOT wired into a test of this file
- *   The helper is exported and it is used by the tests that come later: it
- *   makes the load that those tests need, and it does it the way a READER
- *   does it - the create form, the form of the edit of the load, the form of
- *   the leg and the button that activates.  There is no direct write of the
- *   database anywhere in it.
+ * THE HELPER OF A RUN
+ *   The helper makes the load that the test that calls it needs, and it does
+ *   it the way a READER does it - the create form, the form of the edit of
+ *   the load, the form of the leg and the button that activates.  There is
+ *   no direct write of the database anywhere in it.
  *
  * WHAT IT MAKES
  *   An LC with the notes of the caller, ONE leg with the GOOD truck of the
@@ -392,7 +391,7 @@ async function openLoad(page: Page, notes: string): Promise<void> {
  * @param page  the page of the browser
  * @param notes the notes of the load of the run
  */
-export async function makeAndActivateOpenLoad(page: Page, notes: string): Promise<void> {
+async function makeAndActivateOpenLoad(page: Page, notes: string): Promise<void> {
   // THE GOOD TRUCK OF THE SEED and the transporter of the seed.
   const truck = 'E2E-GOOD-01';
   const seedTransporter = 'E2E Test Transporter';
@@ -774,7 +773,16 @@ test.describe('the cancellation of a load', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await newestRow(page, 'E2E cancel');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row 'E2E cancel' is single-use (the test that answers
+    // "yes" closes it) and the seed is insert-only, and a load cannot be
+    // inserted active - so the test makes its own load and gives it the
+    // notes of the run, and the row of that load is the row it closes.
+    const notes = `E2E ui1 cancel-dialog ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    const row = await newestRow(page, notes);
 
     await row.getByRole('button', { name: /^cancel$/i }).click();
 
@@ -784,6 +792,9 @@ test.describe('the cancellation of a load', () => {
 
     await dialog.getByRole('button', { name: /^no$/i }).click();
     await expect(dialog).toBeHidden();
+
+    // THE ROW IS STILL NOT CANCELLED - the answer "no" changed nothing.
+    await expect(row).not.toContainText(/cancelled/i);
   });
 
   test('Yes closes the load and it stays closed after a reload', async ({ page }) => {

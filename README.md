@@ -303,28 +303,30 @@ unless every assertion passed.
 
 `tests/concurrency_rc.sh` is NOT part of the fixed plan harness either -
 `scripts/test.sh` does not run it.  It proves the CONTRACT of the exit code
-of `tests/concurrency.sh` with four NEGATIVE cases: a race that FAILS, a
-result that is MISSING, a result that was NOT asked for and a race that
-CRASHED all have to fail the runner.
+of `tests/concurrency.sh` with five NEGATIVE cases: a race that FAILS, a
+result that is MISSING, a result that was NOT asked for, a race that
+CRASHED and a race that LOST one result all have to fail the runner.
 
 Every case works on a COPY of the race script in a temporary directory: the
 copy of the "not ok" case expects one loadcon more than the product of the
 sessions and the loads, the copy of the "missing" case has no last result at
-all, the copy of the "duplicate" case prints its last result a second time
-and the copy of the "crash" case dies on a variable that was never set after
-its sixteen results.  The real race script has NO environment switch and NO
-weakened assertion - the checksum of the real script is read before and after
-the four cases and the two reads have to be the same.
+all, the copy of the "duplicate" case prints its last result a second time,
+the copy of the "crash" case dies on a variable that was never set after
+its sixteen results and the copy of the "short" case prints only fifteen
+results and still reaches the end of the file.  The real race script has NO
+environment switch and NO weakened assertion - the checksum of the real script
+is read before and after the five cases and the two reads have to be the same.
 
 ```bash
 scripts/test.sh          # the suite (the database tms_test has to exist)
 bash tests/concurrency_rc.sh
 ```
 
-It prints 20 `ok - ` / `not ok - ` lines and exits non-zero unless every
+It prints 25 `ok - ` / `not ok - ` lines and exits non-zero unless every
 assertion passed.  On the unfixed script it is RED: the copy that CRASHED
 after its sixteen results exits with 0 and the runner passes a race that
-crashed.
+crashed, and the copy that LOST one result and still ended normally exits
+with 0 and the runner passes a race that did not say everything.
 
 **THE TWO RACES (the script of today, not the note of before):**
 

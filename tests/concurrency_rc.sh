@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 20
+# plan: 25
 # ---------------------------------------------------------------------------
 # tests/concurrency_rc.sh - THE RETURN CODE OF tests/concurrency.sh
 #
@@ -10,7 +10,7 @@
 #   to carry the failure and it does not.
 #
 # WHAT THIS WRAPPER PROVES
-#   The CONTRACT of the exit code of the race script, with FOUR NEGATIVE
+#   The CONTRACT of the exit code of the race script, with FIVE NEGATIVE
 #   cases.  A negative case is a race script that is BROKEN ON PURPOSE and
 #   the wrapper demands that the broken script says so with its exit code.
 #
@@ -18,10 +18,10 @@
 #   Every case works on a COPY of the race script in a temporary directory
 #   and the copy is the ONLY thing that is changed.  The real race script has
 #   NO environment switch and NO weakened assertion - the checksum of the
-#   real script is read before and after the four cases and the two reads
+#   real script is read before and after the five cases and the two reads
 #   have to be the same.
 #
-# THE FOUR NEGATIVE CASES
+# THE FIVE NEGATIVE CASES
 #   1. NOT OK - the expectation of the concurrent creation is ONE MORE than
 #      the product of the sessions and the loads.  The copy prints ONE "not
 #      ok" and the contract demands: 16 results, 15 ok, 1 not ok and the
@@ -39,6 +39,12 @@
 #      that was never set, after its last result.  The contract demands: 16
 #      results, 16 ok, 0 not ok, the evidence of the crash, the exit code 1
 #      and a verdict of FAIL - a race that CRASHED is a failure too.
+#   5. SHORT - ONE result of the plan is gone and the script STILL reaches
+#      the end of the file: the marker of the normal end is set, the race ran
+#      to its end and yet the copy prints only fifteen "ok".  The contract
+#      demands: 15 results, the exit code 1 and a summary that counts one
+#      failure - a result that is MISSING is a failure too, even when the
+#      script ends NORMALLY.
 #
 # THE DATABASE
 #   The copies run against the database of the runner (tms_test by default)
@@ -47,7 +53,7 @@
 #   calls the race script of the repository - it calls its OWN copies.
 #
 # THE EXIT CODE OF THIS WRAPPER
-#   0 only when ALL FOUR negative contracts hold.  Every other outcome exits 1.
+#   0 only when ALL FIVE negative contracts hold.  Every other outcome exits 1.
 # ---------------------------------------------------------------------------
 set -u
 
@@ -64,12 +70,12 @@ export PGHOST PGPORT PGUSER PGDATABASE
 RACE="tests/concurrency.sh"
 
 # The number of result lines that the race script prints - it is the plan of
-# the script itself and the four cases are judged against it.
+# the script itself and the five cases are judged against it.
 PLANNED_RESULTS="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$RACE" \
   | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\)$/\1/p')"
 [ -n "$PLANNED_RESULTS" ] || PLANNED_RESULTS=16
 
-plan_count=20
+plan_count=25
 ok_count=0
 
 work="$(mktemp -d)"
@@ -159,7 +165,7 @@ echo "repo:      $REPO_ROOT"
 echo "database:  $PGDATABASE @ $PGHOST:$PGPORT (user $PGUSER)"
 echo "race:      $RACE (planned $PLANNED_RESULTS)"
 
-# THE CHECKSUM OF THE REAL RACE SCRIPT - the four cases may not touch it.
+# THE CHECKSUM OF THE REAL RACE SCRIPT - the five cases may not touch it.
 checksum_before="$(cksum "$RACE" | awk '{print $1 "-" $2}')"
 
 # ---------------------------------------------------------------------------
@@ -414,14 +420,86 @@ check "$( [ "${failed_crash:-0}" -ge 1 ] && [ "$verdict_crash" = "RESULT: FAIL" 
   "the summary of the copy is [$summary_crash], its verdict is [$verdict_crash] and it has $passed_crash line(s) with RESULT: PASS - the summary has to count a failure and the verdict has to be RESULT: FAIL - the output was: $(the_tail_of_the_output "$out_crash")"
 
 # ---------------------------------------------------------------------------
+# CASE 5 - SHORT
+#
+#   ONE result of the plan is gone and the script STILL reaches the end of the
+#   file: the marker of the normal end is set, the race ran to its end and yet
+#   the copy prints only fifteen "ok".  The result that is MISSING is a
+#   failure too - and the count of the missing results is the only thing that
+#   can say it, because the marker of the normal end is there and it says
+#   nothing.
+#
+#   The copy is the real script with the result of the FIRST race removed and
+#   nothing else: the whole file stays, the marker of the normal end stays and
+#   the copy prints fifteen "ok" and nothing else.  The injection is proved by
+#   an EXACT match: the line is there exactly once and the line that replaced
+#   it is there exactly once.  The line that replaced it is the no-op command
+#   with the comment of the case - a comment ALONE may not be the body of a
+#   branch of the shell.
+# ---------------------------------------------------------------------------
+copy_short="$work/concurrency_short.sh"
+cp "$RACE" "$copy_short"
+
+short_needle='  result "ok - concurrent creation issues 100 unique loadcons"'
+short_replacement=': # the result of this line was REMOVED by the case SHORT - the copy prints fifteen results'
+
+matched_short="$(grep -Fxc "$short_needle" "$copy_short" || true)"
+
+if [ "$matched_short" = "1" ]; then
+  awk -v needle="$short_needle" -v replacement="$short_replacement" '
+    $0 == needle { print replacement; next }
+    { print }
+  ' "$copy_short" > "$copy_short.new" && mv "$copy_short.new" "$copy_short"
+fi
+
+injected_short="$(grep -Fxc "$short_replacement" "$copy_short" || true)"
+remaining_short="$(grep -Fxc "$short_needle" "$copy_short" || true)"
+
+if [ "$matched_short" = "1" ] && [ "$injected_short" = "1" ] && [ "$remaining_short" = "0" ]; then
+  check yes "the case SHORT removed the result of the first race and nothing else"
+else
+  check no "the case SHORT removed the result of the first race and nothing else" \
+    "the result line was found $matched_short time(s) as a WHOLE line, it is there $remaining_short time(s) after the injection and the line that replaced it is there $injected_short time(s) - the injection has to match EXACTLY one line and it has to remove it"
+fi
+
+out_short="$work/short.out"
+( bash "$copy_short" >"$out_short" 2>&1 )
+rc_short=$?
+
+results_short="$(the_number_of_results "$out_short")"
+oks_short="$(the_number_of_ok "$out_short")"
+
+check "$( [ "$results_short" = "$((PLANNED_RESULTS - 1))" ] && echo yes || echo no )" \
+  "the case SHORT printed $((PLANNED_RESULTS - 1)) results" \
+  "the copy printed $results_short results and it has to print $((PLANNED_RESULTS - 1)) - the output was: $(the_tail_of_the_output "$out_short")"
+
+check "$( [ "$oks_short" = "$((PLANNED_RESULTS - 1))" ] && echo yes || echo no )" \
+  "the case SHORT printed $((PLANNED_RESULTS - 1)) ok" \
+  "the copy printed $oks_short ok and it has to print $((PLANNED_RESULTS - 1)) - the copy ends NORMALLY and every result that it prints is an 'ok' - the output was: $(the_tail_of_the_output "$out_short")"
+
+check "$( [ "$rc_short" != "0" ] && echo yes || echo no )" \
+  "the case SHORT exited with a NONZERO code" \
+  "the copy exited with $rc_short and it has to exit with a NONZERO code - a race that LOST a result has to FAIL the runner - the output was: $(the_tail_of_the_output "$out_short")"
+
+summary_short="$(the_summary_of_the_output "$out_short")"
+verdict_short="$(the_verdict_of_the_output "$out_short")"
+failed_short="$(the_failed_of_the_summary "$summary_short")"
+passed_short="$(grep -c '^RESULT: PASS$' "$out_short" || true)"
+
+check "$( [ "${failed_short:-0}" -ge 1 ] && [ "$verdict_short" = "RESULT: FAIL" ] \
+        && [ "${passed_short:-0}" -eq 0 ] && echo yes || echo no )" \
+  "the case SHORT counts a failure in its summary and ends with RESULT: FAIL" \
+  "the summary of the copy is [$summary_short], its verdict is [$verdict_short] and it has $passed_short line(s) with RESULT: PASS - the summary has to count a failure and the verdict has to be RESULT: FAIL - the output was: $(the_tail_of_the_output "$out_short")"
+
+# ---------------------------------------------------------------------------
 # the real race script was not touched and the temporary directory is gone
 # ---------------------------------------------------------------------------
 checksum_after="$(cksum "$RACE" | awk '{print $1 "-" $2}')"
 
 if [ "$checksum_before" = "$checksum_after" ]; then
-  check yes "the real race script was not changed by the four cases"
+  check yes "the real race script was not changed by the five cases"
 else
-  check no "the real race script was not changed by the four cases" \
+  check no "the real race script was not changed by the five cases" \
     "the checksum of $RACE was [$checksum_before] before the cases and it is [$checksum_after] after them"
 fi
 

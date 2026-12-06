@@ -45,6 +45,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   financialOf,
   freshState,
+  holdTable,
   insertCallsOf,
   installMock,
   LEG_MONEY,
@@ -1176,5 +1177,258 @@ test.describe('the money of a leg', () => {
 
     // THE FORM OF THE MONEY IS CLOSED
     await expect(moneyForm(page, 2, 'edit')).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR22-D4: THE FORMS OF THE MONEY OF A PAGE THAT WAS LEFT WRITE NOTHING.
+//
+// WHAT IS PROVED HERE
+//   The form of the money belongs to the PAGE that opened it.  The route
+//   watcher throws the form away when the page is left - the product says
+//   it in words: "a page that is left has no form any more, and nothing is
+//   written by leaving it" - and it asks the server for the page that comes
+//   while it does so.
+//
+//   THE READ OF THAT PAGE IS HELD IN THIS TEST
+//     The read of the new page does not land and the page that was left is
+//     STILL on the screen: the form of the money is still there, with the
+//     values that were typed and with its Save.  The window of the stale
+//     save is open.
+//
+//   THE SAVE OF THAT FORM MUST WRITE NOTHING
+//     The form was thrown away: there is no row of money to add and no row
+//     of money to change.  The reader must be told exactly "No change was
+//     saved." and the rows of the money must be exactly as they were.
+//
+//   WHY THE CANCEL OF THE FORM OF THE MONEY IS NOT THE TRIGGER HERE
+//     The Cancel of the form of the money throws the form away with a paint
+//     that is built from the screen that is already in the memory - it asks
+//     the server for NOTHING.  The old form is therefore gone from the
+//     screen at once and there is no read of a Cancel that could be held:
+//     the form that a Cancel throws away may not be saved at all.
+//
+//   THE RED OF THESE TESTS ON THE PRODUCT CODE OF MAIN
+//     The Save of the form that was thrown away POSTs the row of money and
+//     the Save of the form of the edit PATCHs the row of money: the write
+//     goes out and the tests fail on the assertion about the write.
+//
+//   THE GUARD OF THE FIX MUST CARRY THE IDENTITY
+//     The guard of the fix compares the id of the leg that the Save carries
+//     with the id of the form that is open: a guard that only asks whether a
+//     form is open at all would let the form of ANOTHER row write.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+/**
+ * The number of the requests of one method to one table of the fake - the
+ * requests are in the log BEFORE the answer is held, so a held read is counted
+ * here and not in the counters of the answers.
+ *
+ * @param state  the state of the fake
+ * @param table  the table
+ * @param method the method of the request
+ * @returns the number of the requests
+ */
+function requestsToTheTable(state: MockState, table: string, method: string): number {
+  return state.requests.filter(
+    (request) => request.table === table && request.method === method,
+  ).length;
+}
+
+/**
+ * Waits for a write of the browser to a table of the fake and tells whether it
+ * came.  A red run fails fast: the write of the defect arrives at once and the
+ * answer of the fake is the barrier of the log that is read afterwards.
+ *
+ * @param page    the page of the browser
+ * @param table   the table of the write
+ * @param timeout how long the barrier waits for a write that must never come
+ * @returns true when a POST or a PATCH of the table came
+ */
+function aWriteCameTo(page: Page, table: string, timeout = 4000): Promise<boolean> {
+  return page
+    .waitForResponse(
+      (answer) =>
+        answer.url().includes(`/rest/v1/${table}`) &&
+        ['POST', 'PATCH'].includes(answer.request().method()),
+      { timeout },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+test.describe('PR22-D4: the forms of the money of a page that was LEFT write NOTHING', () => {
+  test('PR22-D4: the form of a new row of money of a page that was LEFT sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = stateWithMoney('finance');
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LEG WITHOUT MONEY - the row of the money of the test is added here.
+    await openMoney(page, 4);
+
+    await moneySection(page, 4).getByRole('button', { name: /^add money$/i }).click();
+
+    const form = moneyForm(page, 4, 'add');
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of an amount may never
+    // hide the defect that is proved here.
+    await form.locator('input[name="customer_rate_share"]').fill('12345.00');
+    await form.locator('select[name="customer_currency"]').selectOption('ZAR');
+    await form.locator('input[name="transporter_cost"]').fill('900.00');
+    await form.locator('select[name="cost_currency"]').selectOption('ZAR');
+
+    // THE READ OF THE PAGE THAT COMES IS HELD - the page that was left stays
+    // on the screen and the window of the stale save exists.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE PAGE IS LEFT - the form of the money goes with it.
+      await page.getByRole('button', { name: /back to the loads/i }).click();
+
+      // THE PAINT OF THE PAGE THAT COMES IS HELD: the form of the money is
+      // STILL on the screen and its Save is still live.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the form of the money of the page that was left is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'leg_financials');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the form of a new row of money of the page that was left sent a write of the money',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the money.
+      expect(
+        insertCallsOf(state, 'leg_financials'),
+        'the form of a new row of money of the page that was left wrote to the database',
+      ).toEqual([]);
+      expect(
+        patchCallsOf(state, 'leg_financials'),
+        'the form of a new row of money of the page that was left wrote to the database',
+      ).toEqual([]);
+
+      // THE ROWS OF THE MONEY ARE UNCHANGED.
+      expect(state.financials).toHaveLength(4);
+      expect(financialOf(state, LEG_MONEY)?.customer_rate_share).toBe('20000.00');
+      expect(financialOf(state, LEG_MONEY)?.transporter_cost).toBe('15000.00');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE FORM IS GONE once the paint of the page that comes lands.
+    await expect(form).toHaveCount(0);
+  });
+
+  test('PR22-D4: the form of the edit of the money of a page that was LEFT sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = stateWithMoney('finance');
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE LEG WITH MONEY - the row of the reader of the test.
+    await openMoney(page, 1);
+
+    await moneySection(page, 1).getByRole('button', { name: /^edit$/i }).click();
+
+    const form = moneyForm(page, 1, 'edit');
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH A GOOD VALUE - a refusal of an amount may never
+    // hide the defect that is proved here.
+    await form.locator('input[name="transporter_cost"]').fill('16000.00');
+
+    // THE READ OF THE PAGE THAT COMES IS HELD - the page that was left stays
+    // on the screen and the window of the stale save exists.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE PAGE IS LEFT - the form of the money goes with it.
+      await page.getByRole('button', { name: /back to the loads/i }).click();
+
+      // THE PAINT OF THE PAGE THAT COMES IS HELD: the form of the money is
+      // STILL on the screen and its Save is still live.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the form of the edit of the money of the page that was left is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE READER TYPES IN THE FORM THAT HE STILL SEES - the form of the
+      // edit sends ONLY the fields that the reader typed in, and the typing
+      // of the reader is what arms them.
+      await form.locator('input[name="transporter_cost"]').fill('17000.00');
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'leg_financials');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the form of the edit of the money of the page that was left sent a write of the money',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the money.
+      expect(
+        insertCallsOf(state, 'leg_financials'),
+        'the form of the edit of the money of the page that was left wrote to the database',
+      ).toEqual([]);
+      expect(
+        patchCallsOf(state, 'leg_financials'),
+        'the form of the edit of the money of the page that was left wrote to the database',
+      ).toEqual([]);
+
+      // THE ROW OF THE MONEY IS UNCHANGED.
+      expect(state.financials).toHaveLength(4);
+      expect(financialOf(state, LEG_MONEY)?.transporter_cost).toBe('15000.00');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE FORM IS GONE once the paint of the page that comes lands.
+    await expect(form).toHaveCount(0);
   });
 });

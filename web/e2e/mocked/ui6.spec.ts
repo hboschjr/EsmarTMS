@@ -4123,3 +4123,563 @@ test.describe('SF-B: the repaint may not commit a day over the refusal', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR22-D10 (SF-1): A DAY THAT WAS TYPED IN HALF SURVIVES THE REPAINT OF THE
+// TAB - THE FORMS OF UI-6.
+//
+// WHAT IS PROVED HERE
+//   * a day that was typed in half into an EMPTY control of the browser is
+//     STILL REFUSED after the tab went away and came back;
+//   * the repaint of the tab really happened and it really built the control of
+//     the day again - the control that comes knows NOTHING of the day that the
+//     reader typed in half;
+//   * the FIRST Save after that repaint is refused and NOT ONE write goes out;
+//   * the SECOND Save after that repaint is refused as well - the refusal is
+//     not a moment of the screen;
+//   * the row of the document keeps the day that it held: a repaint never
+//     writes a NULL that the reader never asked for;
+//   * a day that is written IN FULL after the refusal is written - the refusal
+//     is never stuck.
+//
+// THE DAY OF THE TAB
+//   The SDK of Supabase listens for "visibilitychange" and paints the screen
+//   again when the tab comes back: the reader did NOTHING and the screen was
+//   painted without him.  The paint builds the section of the documents again
+//   and the control of the day that comes with it has NO bad input any more -
+//   the evidence of the day that was typed in half was in the control that
+//   went away.
+//
+// THE FORMS OF UI-6
+//   * the EDIT of the metadata of a document - the row is there and the day of
+//     the row is a day;
+//   * the ADD of a document - the row is NEW and the object is uploaded;
+//   * the REPLACEMENT of a document - the row is NEW and the object is
+//     uploaded.
+//
+// THE VARIANTS
+//   * no other field was typed - the day is the only thing that the reader
+//     touched;
+//   * another field was typed - the reader typed a field of the document as
+//     well and the write that must not go out would carry that field too.
+//
+// THE RED OF THIS BLOCK
+//   The FIRST Save after the repaint is NOT refused: the EDIT writes a NULL
+//   over the day of the row and the ADD and the REPLACEMENT write a NEW row
+//   with NO day and upload its object.  The day that the reader typed in half
+//   is forgotten when the screen is painted again.
+// ---------------------------------------------------------------------------
+
+/**
+ * Saves a form and waits for the app to settle.
+ *
+ * THE BARRIER OF THE SAVE
+ *   The click of the Save is the trigger and the wait is over when the log of
+ *   the fake stands still for two rounds: a write that went out is IN the log
+ *   before the test reads it.  A test that looked at the log right after the
+ *   click could look at a log that the write has not reached yet - and it
+ *   would prove nothing.
+ *
+ *   The refusal of the Save paints the screen again and the paint reads the
+ *   fake: the wait covers that read as well.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ * @param form  the form of the reader
+ */
+async function saveAndWait(page: Page, state: MockState, form: Locator): Promise<void> {
+  await waitForTheQuiet(page, () => state.requests.length, async () => {
+    await form.getByRole('button', { name: /^save$/i }).click();
+  });
+}
+
+/**
+ * Marks the control of the day that is on the screen NOW.
+ *
+ * THE MARK IS THE PROOF OF THE REPAINT
+ *   The mark is an attribute of the element that is on the screen: when the
+ *   app paints the screen again, the element that carried the mark is gone and
+ *   the control that comes is a NEW element.  A test that waits for a control
+ *   WITHOUT the mark waits for a PAINT and not for a moment of time.
+ *
+ * @param control the control of the day
+ */
+async function markTheControlOfTheDay(control: Locator): Promise<void> {
+  await control.evaluate((node) => {
+    node.setAttribute('data-pr22-old-day', 'marked');
+  });
+}
+
+/**
+ * Waits for the control of the day that the paint of the screen brought - a
+ * control that is NOT the control that the reader typed in half.
+ *
+ * @param form the form of the reader
+ * @param name the name of the control of the day
+ * @returns the control that the paint brought
+ */
+async function theControlOfTheDayAfterTheRepaint(form: Locator, name: string): Promise<Locator> {
+  const replacement = form.locator(`input[name="${name}"]:not([data-pr22-old-day])`);
+
+  await expect(
+    replacement,
+    'the screen was NOT painted again - the control of the day is the old one',
+  ).toHaveCount(1);
+
+  return replacement;
+}
+
+/**
+ * Proves that a day that was typed in half SURVIVES the repaint of the
+ * screen that the tab switch caused.
+ *
+ * THE REPAINT IS NOT A SAVE
+ *   The tab goes away and comes back and the SDK of Supabase paints the screen
+ *   again - and the paint builds the control of the day again: the control
+ *   that comes knows NOTHING of the day that the reader typed in half.  The
+ *   evidence of that day was in the control that went away - and the first
+ *   Save after the repaint is the save that may NOT write the NULL that the
+ *   reader never asked for.
+ *
+ * @param page   the page of the browser
+ * @param state  the state of the fake
+ * @param form   the form of the reader
+ * @param day    the name of the control of the day
+ * @param writes the writes of the documents that went out
+ */
+async function theDayIsRefusedAfterTheRepaintOfTheTab(
+  page: Page,
+  state: MockState,
+  form: Locator,
+  day: string,
+  writes: () => unknown[],
+): Promise<void> {
+  // THE MARK OF THE CONTROL THAT IS ON THE SCREEN NOW.
+  await markTheControlOfTheDay(form.locator(`input[name="${day}"]`));
+
+  // THE READS OF THE FAKE - the paint of the screen reads the screen again.
+  const reads = state.requests.length;
+
+  // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save.
+  await switchTab(page);
+
+  // THE CONTROL THAT THE PAINT BROUGHT - it is NOT the control that the
+  // reader typed in half and it says NOTHING that is wrong.
+  const replacement = await theControlOfTheDayAfterTheRepaint(form, day);
+
+  await expect(replacement).toHaveValue('');
+
+  expect(
+    await replacement.evaluate((node) => (node as HTMLInputElement).validity.badInput),
+    'the control that the paint brought still says that it has the bad input',
+  ).toBe(false);
+
+  // THE PAINT WAS A REAL PAINT - the app read the screen again.
+  expect(
+    state.requests.length,
+    'the tab switch did NOT paint the screen again',
+  ).toBeGreaterThan(reads);
+
+  // THE FIRST SAVE AFTER THE REPAINT IS REFUSED - and NOTHING goes out.
+  await saveAndWait(page, state, form);
+
+  expect(
+    writes(),
+    'the FIRST Save after the repaint of the tab sent a write that the reader never asked for',
+  ).toEqual([]);
+
+  await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+  await expect(form).toBeVisible();
+
+  // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+  await saveAgainAndWait(page, state, form);
+
+  expect(
+    writes(),
+    'the SECOND Save after the repaint of the tab sent a write that the reader never asked for',
+  ).toEqual([]);
+
+  await expect(page.getByRole('alert').filter({ hasText: EXPIRY_REFUSAL })).toHaveCount(1);
+  await expect(form).toBeVisible();
+}
+
+test.describe('PR22-D10: a day that was typed in half survives the repaint of the tab (UI-6)', () => {
+  test.use({ locale: 'en-US' });
+
+  test('PR22-D10: the metadata of the document that is EDITED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the document.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'expiry_date',
+      () => theUpdatesOfTheDocuments(state),
+    );
+
+    // NOTHING WENT OUT AT ALL - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theUpdatesOfTheDocuments(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theUpdatesOfTheDocuments(state)[0]);
+
+    // THE UPDATE IS THE DAY THAT THE READER WROTE.
+    expect(body.expiry_date).toBe('2028-02-02');
+  });
+
+  test('PR22-D10: the metadata of the document that is EDITED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+
+    const form = theFormOfTheEdit(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // ANOTHER FIELD OF THE DOCUMENT - the reader typed it as well.
+    await form.locator('[name="document_type"]').fill('E2E UI6 Roadworthy certificate PAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the document.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'expiry_date',
+      () => theUpdatesOfTheDocuments(state),
+    );
+
+    // NOTHING WENT OUT AT ALL - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).document_type).toBe(
+      'E2E UI6 Roadworthy certificate',
+    );
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theUpdatesOfTheDocuments(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theUpdatesOfTheDocuments(state)[0]);
+
+    // THE UPDATE IS THE DAY THAT THE READER WROTE AND THE FIELD THAT HE TYPED.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(body.document_type).toBe('E2E UI6 Roadworthy certificate PAINTED');
+  });
+
+  test('PR22-D10: the document that is ADDED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await form.locator('[name="document_type"]').fill('E2E UI6 Repainted Expiry');
+    await form.locator('[name="association"]').selectOption({ label: 'Transporter' });
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with NO day and upload its object.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'expiry_date',
+      () => theInsertsOfTheDocuments(state),
+    );
+
+    // NOTHING WENT OUT AT ALL - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the row
+    // that is written is a NEW row with a NEW id.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+
+  test('PR22-D10: the document that is ADDED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    await page.getByRole('button', { name: /^add document$/i }).click();
+
+    const form = theFormOfTheAdd(page);
+
+    await expect(form).toBeVisible();
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await form.locator('[name="document_type"]').fill('E2E UI6 Repainted Expiry');
+    await form.locator('[name="association"]').selectOption({ label: 'Transporter' });
+    await chooseTheFile(form, PDF_OF_UI6);
+
+    // ANOTHER FIELD OF THE DOCUMENT - the reader typed it as well.
+    await form.locator('[name="original_filename"]').fill('e2e-ui6-painted.pdf');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control was empty
+    // and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), false);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with NO day and upload its object.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'expiry_date',
+      () => theInsertsOfTheDocuments(state),
+    );
+
+    // NOTHING WENT OUT AT ALL - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the row
+    // that is written is a NEW row with a NEW id and the name that he typed.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(body.original_filename).toBe('e2e-ui6-painted.pdf');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+
+  test('PR22-D10: the REPLACEMENT of a document (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const rowsBefore = state.complianceDocuments.length;
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^replace document$/i }).click();
+
+    const form = theFormOfTheReplace(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await fillTheDocument(form, 'E2E UI6 Roadworthy certificate Replaced', 'Transporter', '');
+    await chooseTheFile(form, PDF_OF_UI6_TWO);
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with NO day and upload its object.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'expiry_date',
+      () => theInsertsOfTheDocuments(state),
+    );
+
+    // NOTHING WENT OUT AT ALL - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE OLD ROW IS STILL THE ROW THAT IT WAS - with its own day.
+    expect(state.complianceDocuments.length).toBe(rowsBefore);
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the row
+    // that is written is a NEW row with a NEW id.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+
+  test('PR22-D10: the REPLACEMENT of a document (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi6Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTheSection(page);
+
+    const rowsBefore = state.complianceDocuments.length;
+
+    const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
+
+    await onScreen.getByRole('button', { name: /^replace document$/i }).click();
+
+    const form = theFormOfTheReplace(page, DOCUMENT_UI6_ONE.id);
+
+    await expect(form).toBeVisible();
+
+    // THE FIELDS THAT THE FORM NEEDS TO BE GOOD.
+    await fillTheDocument(form, 'E2E UI6 Roadworthy certificate Replaced', 'Transporter', '');
+    await chooseTheFile(form, PDF_OF_UI6_TWO);
+
+    // ANOTHER FIELD OF THE DOCUMENT - the reader typed it as well.
+    await form.locator('[name="original_filename"]').fill('e2e-ui6-replacement-painted.pdf');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="expiry_date"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a row with NO day and upload its object.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'expiry_date',
+      () => theInsertsOfTheDocuments(state),
+    );
+
+    // NOTHING WENT OUT AT ALL - not a row and not an object.
+    expect(theInsertsOfTheDocuments(state)).toEqual([]);
+    expect(theUpdatesOfTheDocuments(state)).toEqual([]);
+    expect(storageUploadCallsOf(state)).toEqual([]);
+
+    // THE OLD ROW IS STILL THE ROW THAT IT WAS - with its own day.
+    expect(state.complianceDocuments.length).toBe(rowsBefore);
+    expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="expiry_date"]').fill('2028-02-02');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => theInsertsOfTheDocuments(state).length).toBe(1);
+    await expect.poll(() => storageUploadCallsOf(state).length).toBe(1);
+
+    const body = theRowOfTheBody(theInsertsOfTheDocuments(state)[0]);
+
+    // THE DAY THAT THE READER WROTE IS THE DAY THAT WENT OUT - and the row
+    // that is written is a NEW row with a NEW id and the name that he typed.
+    expect(body.expiry_date).toBe('2028-02-02');
+    expect(body.original_filename).toBe('e2e-ui6-replacement-painted.pdf');
+    expect(String(body.id)).not.toBe(DOCUMENT_UI6_ONE.id);
+  });
+});

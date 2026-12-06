@@ -135,6 +135,9 @@ const SEED_REGISTRATION_PLUS31 = `E2E UI5 ${theKeyOfTheDay()} GIT PLUS31`;
 /** The words of the refusal of the insert of a reader. */
 const REFUSAL_OF_THE_INSERT = 'new row violates row-level security policy for table';
 
+/** The refusal of a day that was typed in half - the words of the interface. */
+const BAD_INPUT_DATE = 'Enter the date in full, or clear the field.';
+
 /**
  * The credentials of a role.
  *
@@ -376,6 +379,129 @@ async function theIdOfTheTransporterOfTheSeed(page: Page): Promise<string> {
   expect(rows).toHaveLength(1);
 
   return String(rows[0].id);
+}
+
+// ---------------------------------------------------------------------------
+// THE LOG OF THE REQUESTS - THE WRITES OF THE PROJECT
+// ---------------------------------------------------------------------------
+
+/** A request of the page that went to the project. */
+interface WatchedRequest {
+  /** The moment of the request - the order of the log. */
+  order: number;
+  /** The method of the request. */
+  method: string;
+  /** The path of the address, WITHOUT its query. */
+  path: string;
+  /** The table of a call of PostgREST - '' when the request is not one. */
+  table: string;
+  /** The body of a call of PostgREST - null when it carries none. */
+  body: unknown;
+}
+
+/**
+ * Watches the requests that the page sends to the project.
+ *
+ *   Only the requests of the address of the project are kept and only their
+ *   method, their path without the query and the body of a call of PostgREST
+ *   are kept.  No header is kept - the header of the authorization carries
+ *   the token - and no query is kept.
+ *
+ * @param page the page of the browser
+ * @param log  the log that the requests go into
+ */
+function watchTheRequests(page: Page, log: WatchedRequest[]): void {
+  const project = new URL(process.env.E2E_SUPABASE_URL as string);
+
+  page.on('request', (request) => {
+    const address = new URL(request.url());
+
+    if (address.origin !== project.origin) return;
+
+    const table = /^\/rest\/v1\/([a-z_]+)/.exec(address.pathname)?.[1] ?? '';
+
+    if (table === '') return;
+
+    let body: unknown = null;
+
+    const sent = request.postData();
+
+    if (sent !== null && sent !== '') {
+      try {
+        body = JSON.parse(sent);
+      } catch {
+        body = null;
+      }
+    }
+
+    log.push({
+      order: log.length,
+      method: request.method(),
+      path: address.pathname,
+      table,
+      body,
+    });
+  });
+}
+
+/**
+ * The calls of one method to one table of the log.
+ *
+ * @param log    the log of the requests
+ * @param table  the table of the calls
+ * @param method the method of the calls
+ * @returns the calls
+ */
+function theCallsOfTheTable(
+  log: WatchedRequest[],
+  table: string,
+  method: string,
+): WatchedRequest[] {
+  return log.filter((call) => call.table === table && call.method === method);
+}
+
+/**
+ * Makes the day of a control a day that is PARTIAL - the way a READER makes
+ * it.
+ *
+ * THE MEASURED WORD OF CHROMIUM
+ *   A day that is WRITTEN into the control (fill()) is never the bad input of
+ *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
+ *   very same empty control with NO bad input at all.  Only the keyboard makes
+ *   the control say that it has the bad input - and the bad input is the only
+ *   thing that tells a PARTIAL day from a day that the reader cleared on
+ *   purpose.
+ *
+ *   THIS IS THE SAME WORD AS THE MOCKED U5-PARTIAL-DATE
+ *     The refusal of the interface (web/src/main.ts) is asked of the control
+ *     of the browser: the flag of the bad input of the control is the only
+ *     thing that the interface asks for.
+ *
+ * @param page    the page of the browser
+ * @param control the control of the day
+ * @param day     the day that the reader types first
+ */
+async function partialDay(page: Page, control: Locator, day: string): Promise<void> {
+  // THE CONTROL IS THE DAY OF THE BROWSER - and NOT a text.
+  await expect(
+    control,
+    'the control of the day is NOT the date control of the browser',
+  ).toHaveAttribute('type', 'date');
+
+  // A DAY THAT IS A DAY ...
+  await control.fill(day);
+
+  // ... AND THEN ONE PART OF IT IS BACKSPACED AWAY WITH THE KEYBOARD.
+  await control.click();
+  await page.keyboard.press('Backspace');
+
+  // THE CONTROL SAYS THAT IT HAS THE BAD INPUT ...
+  await expect
+    .poll(() => control.evaluate((node) => (node as HTMLInputElement).validity.badInput))
+    .toBe(true);
+
+  // ... AND ITS VALUE IS ''.
+  await expect(control).toHaveValue('');
 }
 
 // ---------------------------------------------------------------------------
@@ -668,5 +794,115 @@ test.describe('the guard of the database', () => {
     expect(String((bodyOfTheAnswer(answer) as { message?: string }).message)).toContain(
       'approval refused: finance may only confirm the payment schedule of a transporter',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DAY THAT WAS TYPED IN HALF - THE SECOND SAVE (PR21, MF-1)
+//
+// WHAT IS PROVED HERE
+//   * a day that was typed in half is refused with the words of the interface;
+//   * the SECOND Save of the SAME form is refused with the SAME words;
+//   * NO write goes out while the refusal stands - no POST and no PATCH;
+//   * the row of the truck keeps the day that it held: a refusal never erases
+//     a day and never writes a NULL that the reader never asked for.
+//
+// THE ROW OF THE TEST
+//   The truck of this test is created through the interface with the moment
+//   of the run in its registration: the row belongs to the run and it stays
+//   there - the tests never delete anything.
+// ---------------------------------------------------------------------------
+
+test.describe('the day that was typed in half', () => {
+  test('refuses the SECOND Save of a truck that is EDITED and does not erase the day of the row', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithoutProject();
+    skipWithout('ADMINISTRATION');
+
+    const run = Date.now();
+    const log: WatchedRequest[] = [];
+
+    watchTheRequests(page, log);
+
+    await login(page, 'ADMINISTRATION');
+
+    await openTheTransporterOfTheSeed(page);
+
+    // THE TRUCK OF THE RUN - it is created through the interface with a day
+    // that is a day.
+    const registration = `E2E UI5 Repeated Save ${run}`;
+
+    await page.getByRole('button', { name: /^add truck$/i }).click();
+
+    const create = page.locator('form[data-form="truck-create"]');
+
+    await expect(create).toBeVisible();
+
+    await create.locator('input[name="registration"]').fill(registration);
+    await create.locator('input[name="git_policy_number"]').fill(`E2E-GIT-UI5-RUN-${run}`);
+    await create.locator('input[name="git_expiry"]').fill('2027-12-01');
+
+    await create.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(create).toHaveCount(0);
+
+    // THE ROW OF THE TRUCK - read with the session of the reader.
+    const transporterId = await theIdOfTheTransporterOfTheSeed(page);
+
+    const rows = await rowsOfTheDatabase(
+      page,
+      'transporter_vehicles',
+      `?transporter_id=eq.${transporterId}` +
+        `&registration=eq.${encodeURIComponent(registration)}&select=id,git_expiry`,
+    );
+
+    expect(rows).toHaveLength(1);
+
+    const id = String(rows[0].id);
+    const expiry = String(rows[0].git_expiry);
+
+    expect(expiry).toBe('2027-12-01');
+
+    // THE EDIT OF THE TRUCK - the day is typed in HALF.
+    await page
+      .getByRole('row')
+      .filter({ hasText: registration })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(`form[data-form="truck-edit:${id}"]`);
+
+    await expect(form).toBeVisible();
+
+    await partialDay(page, form.locator('input[name="git_expiry"]'), '2027-12-01');
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE SECOND SAVE IS REFUSED AGAIN - with the SAME words.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // NO NEW WRITE - the ONE POST of the create and NO PATCH at all.
+    expect(theCallsOfTheTable(log, 'transporter_vehicles', 'POST')).toHaveLength(1);
+    expect(theCallsOfTheTable(log, 'transporter_vehicles', 'PATCH')).toEqual([]);
+
+    // THE ROW IS THE ROW THAT IT WAS - the same id and the same day.
+    const after = await rowsOfTheDatabase(
+      page,
+      'transporter_vehicles',
+      `?id=eq.${id}&select=id,git_expiry`,
+    );
+
+    expect(after).toHaveLength(1);
+    expect(String(after[0].id)).toBe(id);
+    expect(String(after[0].git_expiry)).toBe(expiry);
   });
 });

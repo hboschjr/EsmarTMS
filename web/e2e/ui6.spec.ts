@@ -2104,9 +2104,119 @@ test.describe('the validation of the form', () => {
     expect(theCallsOfTheTable(log, 'compliance_documents', 'PATCH')).toEqual([]);
     expect(theUploadsOfTheBucket(log)).toEqual([]);
 
+    // THE SECOND SAVE - THE SAME REFUSAL AND NOTHING AT ALL (PR21, MF-1)
+    //   The reader did not change anything and he saves again: the refusal
+    //   comes back with the SAME words, the form stays open and NOTHING goes
+    //   out - no row, no update and no object.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    expect(theCallsOfTheTable(log, 'compliance_documents', 'POST')).toEqual([]);
+    expect(theCallsOfTheTable(log, 'compliance_documents', 'PATCH')).toEqual([]);
+    expect(theUploadsOfTheBucket(log)).toEqual([]);
+
     const rowsAfter = await theRowsOfTheDocuments(page);
 
     expect(rowsAfter).toEqual(rowsBefore);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE DAY THAT WAS TYPED IN HALF - THE METADATA OF A DOCUMENT (PR21, MF-1)
+//
+// WHAT IS PROVED HERE
+//   * a day that was typed in half is refused with the words of the interface;
+//   * the SECOND Save of the SAME form is refused with the SAME words;
+//   * NO write goes out while the refusal stands - no PATCH of the metadata
+//     and no object in the bucket;
+//   * the row of the document keeps the day that it held: a refusal never
+//     erases a day and never writes a NULL that the reader never asked for.
+//
+// THE ROW OF THE TEST
+//   The document of this test is created through the interface with the
+//   moment of the run in its type and in its filename: the row belongs to the
+//   run and it stays there - the tests never delete anything.
+// ---------------------------------------------------------------------------
+
+test.describe('the day that was typed in half - the metadata of a document', () => {
+  test('refuses the SECOND Save of the metadata and does not erase the day of the row', async ({
+    page,
+  }) => {
+    skipWithoutPreview();
+    skipWithoutProject();
+    skipWithout('ADMINISTRATION');
+
+    const run = Date.now();
+    const log: WatchedRequest[] = [];
+
+    watchTheRequests(page, log);
+
+    await login(page, 'ADMINISTRATION');
+
+    await openTheTransporterOfTheSeed(page);
+
+    // THE DOCUMENT OF THE RUN - it is created through the interface with a
+    // day that is a day and with a file that is a few bytes long.
+    const documentType = `E2E UI6 Repeated Save ${run}`;
+    const file = theFileOfTheRun(run, 'repeated-save', 'pdf');
+
+    await addADocument(page, {
+      documentType,
+      association: 'Transporter',
+      expiry: '2028-02-02',
+      file,
+    });
+
+    const row = await theRowOfTheDocumentOfTheRun(page, documentType);
+
+    const id = String(row.id);
+    const expiry = String(row.expiry_date);
+
+    expect(expiry).toBe('2028-02-02');
+
+    // THE COUNTS OF THE SETUP - the POST of the create and the upload of the
+    // object of the run are the writes that the setup made.
+    const postsOfTheSetup = theCallsOfTheTable(log, 'compliance_documents', 'POST').length;
+    const uploadsOfTheSetup = theUploadsOfTheBucket(log).length;
+
+    expect(postsOfTheSetup).toBe(1);
+    expect(uploadsOfTheSetup).toBe(1);
+
+    // THE EDIT OF THE METADATA - the day is typed in HALF.
+    await theRowOfTheDocument(page, file.name)
+      .getByRole('button', { name: /^edit metadata$/i })
+      .click();
+
+    const form = theFormOfTheEdit(page, id);
+
+    await expect(form).toBeVisible();
+
+    await partialDay(page, form.locator('input[name="expiry_date"]'), '2028-02-02');
+
+    // THE FIRST SAVE IS REFUSED.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // THE SECOND SAVE IS REFUSED AGAIN - with the SAME words.
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect(page.getByRole('alert').filter({ hasText: DAY_REFUSAL })).toHaveCount(1);
+    await expect(form).toBeVisible();
+
+    // NO NEW WRITE - the ONE POST of the setup and NO PATCH at all.
+    expect(theCallsOfTheTable(log, 'compliance_documents', 'POST')).toHaveLength(postsOfTheSetup);
+    expect(theCallsOfTheTable(log, 'compliance_documents', 'PATCH')).toEqual([]);
+    expect(theUploadsOfTheBucket(log)).toHaveLength(uploadsOfTheSetup);
+
+    // THE ROW IS THE ROW THAT IT WAS - the same id and the same day.
+    const after = await theRowOfTheDocumentById(page, id);
+
+    expect(String(after.id)).toBe(id);
+    expect(String(after.expiry_date)).toBe(expiry);
   });
 });
 

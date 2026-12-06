@@ -347,6 +347,29 @@ async function saveAgainAndWait(page: Page, state: MockState, form: Locator): Pr
 }
 
 /**
+ * Saves a form - with nothing changed - and waits for the app to settle.
+ *
+ * THE BARRIER OF THE SAVE
+ *   The click of the Save is the trigger and the wait is over when the log of
+ *   the fake stands still for two rounds: a write that went out is IN the log
+ *   before the test reads it.  A test that looked at the log right after the
+ *   click could look at a log that the write has not reached yet - and it
+ *   would prove nothing.
+ *
+ *   The refusal of the Save paints the screen again and the paint reads the
+ *   fake: the wait covers that read as well.
+ *
+ * @param page  the page of the browser
+ * @param state the state of the fake
+ * @param form  the form of the reader
+ */
+async function saveAndWait(page: Page, state: MockState, form: Locator): Promise<void> {
+  await waitForTheQuiet(page, () => state.requests.length, async () => {
+    await form.getByRole('button', { name: /^save$/i }).click();
+  });
+}
+
+/**
  * The truck of the fake that a test looks for - the row with its day.
  *
  * @param state the state of the fake
@@ -6687,5 +6710,510 @@ test.describe('SF-B: the repaint of the page may not commit a day over the refus
     } finally {
       await restoreThePrototypes(page);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR22-D7 (SF-1): A DAY THAT WAS TYPED IN HALF SURVIVES THE REPAINT OF THE
+// TAB - THE FORMS OF THE EDIT OF UI-5.
+//
+// WHAT IS PROVED HERE
+//   * a day that was typed in half into an EMPTY control of the browser is
+//     STILL REFUSED after the tab went away and came back;
+//   * the repaint of the tab really happened and it really built the control
+//     of the day again - the control that comes knows NOTHING of the day that
+//     the reader typed in half;
+//   * the FIRST Save after that repaint is refused and NOT ONE write goes out;
+//   * the SECOND Save after that repaint is refused as well - the refusal is
+//     not a moment of the screen;
+//   * the row of the truck and the row of the driver keep the day that they
+//     held: a repaint never writes a NULL that the reader never asked for;
+//   * a day that is written IN FULL after the refusal is written - the refusal
+//     is never stuck.
+//
+// THE DAY OF THE TAB
+//   The SDK of Supabase listens for "visibilitychange" and paints the screen
+//   again when the tab comes back: the reader did NOTHING and the screen was
+//   painted without him.  The paint builds the control of the day again and
+//   the control that comes has NO bad input any more - the evidence of the
+//   day that was typed in half was in the control that went away.
+//
+// THE VARIANTS
+//   * no other field was typed - the day is the only thing that the reader
+//     touched;
+//   * another field was typed - the reader typed a field of the business as
+//     well and the write that must not go out would carry that field too.
+//
+// THE RED OF THIS BLOCK
+//   The FIRST Save after the repaint is NOT refused and it writes a NULL over
+//   the day of the row: the day that the reader typed in half is forgotten
+//   when the screen is painted again.
+// ---------------------------------------------------------------------------
+
+/**
+ * Marks the control of the day that is on the screen NOW.
+ *
+ * THE MARK IS THE PROOF OF THE REPAINT
+ *   The mark is an attribute of the element that is on the screen: when the
+ *   app paints the screen again, the element that carried the mark is gone
+ *   and the control that comes is a NEW element.  A test that waits for a
+ *   control WITHOUT the mark waits for a PAINT and not for a moment of time.
+ *
+ * @param control the control of the day
+ */
+async function markTheControlOfTheDay(control: Locator): Promise<void> {
+  await control.evaluate((node) => {
+    node.setAttribute('data-pr22-old-day', 'marked');
+  });
+}
+
+/**
+ * Waits for the control of the day that the paint of the screen brought - a
+ * control that is NOT the control that the reader typed in half.
+ *
+ * @param page the page of the browser
+ * @param name the name of the control of the day
+ * @returns the control that the paint brought
+ */
+async function theControlOfTheDayAfterTheRepaint(page: Page, name: string): Promise<Locator> {
+  const replacement = page.locator(`input[name="${name}"]:not([data-pr22-old-day])`);
+
+  await expect(
+    replacement,
+    'the screen was NOT painted again - the control of the day is the old one',
+  ).toHaveCount(1);
+
+  return replacement;
+}
+
+/**
+ * Proves that a day that was typed in half SURVIVES the repaint of the
+ * screen that the tab switch caused.
+ *
+ * THE REPAINT IS NOT A SAVE
+ *   The tab goes away and comes back and the SDK of Supabase paints the
+ *   screen again - and the paint builds the control of the day again: the
+ *   control that comes knows NOTHING of the day that the reader typed in
+ *   half.  The evidence of that day was in the control that went away - and
+ *   the first Save after the repaint is the save that may NOT write the NULL
+ *   that the reader never asked for.
+ *
+ * @param page   the page of the browser
+ * @param state  the state of the fake
+ * @param form   the form of the reader
+ * @param day    the name of the control of the day
+ * @param writes the writes of the table of the day that went out
+ */
+async function theDayIsRefusedAfterTheRepaintOfTheTab(
+  page: Page,
+  state: MockState,
+  form: Locator,
+  day: string,
+  writes: () => unknown[],
+): Promise<void> {
+  // THE MARK OF THE CONTROL THAT IS ON THE SCREEN NOW.
+  await markTheControlOfTheDay(form.locator(`input[name="${day}"]`));
+
+  // THE READS OF THE FAKE - the paint of the screen reads the screen again.
+  const reads = state.requests.length;
+
+  // THE TAB GOES AWAY AND COMES BACK - the paint is NOT a Save.
+  await switchTab(page);
+
+  // THE CONTROL THAT THE PAINT BROUGHT - it is NOT the control that the
+  // reader typed in half and it says NOTHING that is wrong.
+  const replacement = await theControlOfTheDayAfterTheRepaint(page, day);
+
+  await expect(replacement).toHaveValue('');
+
+  expect(
+    await replacement.evaluate((node) => (node as HTMLInputElement).validity.badInput),
+    'the control that the paint brought still says that it has the bad input',
+  ).toBe(false);
+
+  // THE PAINT WAS A REAL PAINT - the app read the screen again.
+  expect(
+    state.requests.length,
+    'the tab switch did NOT paint the screen again',
+  ).toBeGreaterThan(reads);
+
+  // THE FIRST SAVE AFTER THE REPAINT IS REFUSED - and NOTHING goes out.
+  await saveAndWait(page, state, form);
+
+  expect(
+    writes(),
+    'the FIRST Save after the repaint of the tab sent a write that the reader never asked for',
+  ).toEqual([]);
+
+  await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+  await expect(form).toBeVisible();
+
+  // THE SECOND SAVE - THE SAME REFUSAL AND NOT ONE WRITE.
+  await saveAgainAndWait(page, state, form);
+
+  expect(
+    writes(),
+    'the SECOND Save after the repaint of the tab sent a write that the reader never asked for',
+  ).toEqual([]);
+
+  await expect(page.getByRole('alert').filter({ hasText: BAD_INPUT_DATE })).toHaveCount(1);
+  await expect(form).toBeVisible();
+}
+
+test.describe('PR22-D7: a day that was typed in half survives the repaint of the tab (the forms of the EDIT)', () => {
+  test.use({ locale: 'en-US' });
+
+  test('PR22-D7: the GIT expiry of the truck that is EDITED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the truck.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_expiry',
+      () => patchCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and nothing else.
+    expect(body).toEqual({ git_expiry: '2026-12-20' });
+  });
+
+  test('PR22-D7: the GIT expiry of the truck that is EDITED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // ANOTHER FIELD OF THE BUSINESS - the reader typed it as well.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK 01 PAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_expiry"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the truck.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_expiry',
+      () => patchCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_expiry).toBe('2026-12-10');
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).registration).toBe('E2E UI5 TRUCK 01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and the field that he typed and nothing else.
+    expect(body).toEqual({ registration: 'E2E UI5 TRUCK 01 PAINTED', git_expiry: '2026-12-20' });
+  });
+
+  test('PR22-D7: the CONTINGENT expiry of the truck that is EDITED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_contingent_expiry"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the truck.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_contingent_expiry',
+      () => patchCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_contingent_expiry).toBe('2027-01-09');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_contingent_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and nothing else.
+    expect(body).toEqual({ git_contingent_expiry: '2026-12-20' });
+  });
+
+  test('PR22-D7: the CONTINGENT expiry of the truck that is EDITED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E UI5 TRUCK 01' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(truckEditForm(TRUCK_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // ANOTHER FIELD OF THE BUSINESS - the reader typed it as well.
+    await form.locator('input[name="registration"]').fill('E2E UI5 TRUCK 01 PAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="git_contingent_expiry"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the truck.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'git_contingent_expiry',
+      () => patchCallsOf(state, 'transporter_vehicles'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_contingent_expiry).toBe('2027-01-09');
+    expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).registration).toBe('E2E UI5 TRUCK 01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="git_contingent_expiry"]').fill('2026-12-20');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_vehicles').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_vehicles')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and the field that he typed and nothing else.
+    expect(body).toEqual({ registration: 'E2E UI5 TRUCK 01 PAINTED', git_contingent_expiry: '2026-12-20' });
+  });
+
+  test('PR22-D7: the expiry of the licence of the driver that is EDITED (no other field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the licence.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'licence_expiry',
+      () => patchCallsOf(state, 'transporter_drivers'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and nothing else.
+    expect(body).toEqual({ licence_expiry: '2027-07-01' });
+  });
+
+  test('PR22-D7: the expiry of the licence of the driver that is EDITED (another field was typed)', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi5Rows(freshState());
+
+    state.role = 'administration';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+    await page
+      .getByRole('row')
+      .filter({ hasText: 'E2E-LIC-UI5-001' })
+      .getByRole('button', { name: /^edit$/i })
+      .click();
+
+    const form = page.locator(driverEditForm(DRIVER_UI5_ONE.id));
+
+    await expect(form).toHaveCount(1);
+
+    // ANOTHER FIELD OF THE BUSINESS - the reader typed it as well.
+    await form.locator('input[name="full_name"]').fill('E2E UI5 Driver Alpha PAINTED');
+
+    // THE DAY IS TYPED IN HALF INTO THE EMPTY CONTROL - the control is cleared
+    // first and ONE digit is typed: the browser fires NO input event for it.
+    await partialDayFromEmpty(page, form.locator('input[name="licence_expiry"]'), true);
+
+    // THE TAB GOES AWAY AND COMES BACK - the screen is painted again and the
+    // first Save may NOT write a NULL over the day of the licence.
+    await theDayIsRefusedAfterTheRepaintOfTheTab(
+      page,
+      state,
+      form,
+      'licence_expiry',
+      () => patchCallsOf(state, 'transporter_drivers'),
+    );
+
+    // NOTHING WENT OUT AT ALL.
+    expect(businessWrites(state)).toEqual([]);
+
+    // THE ROW OF THE FAKE STILL HOLDS THE DAY THAT IT HELD.
+    expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
+    expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).full_name).toBe('E2E UI5 Driver Alpha');
+
+    // THE CONTROL OF THE CONTINUATION - the reader writes the day IN FULL.
+    await form.locator('input[name="licence_expiry"]').fill('2027-07-01');
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    await expect.poll(() => patchCallsOf(state, 'transporter_drivers').length).toBe(1);
+
+    const body = patchCallsOf(state, 'transporter_drivers')[0].body as Record<string, unknown>;
+
+    // THE PATCH IS THE PATCH THAT THE READER ASKED FOR - the day that he
+    // wrote and the field that he typed and nothing else.
+    expect(body).toEqual({ full_name: 'E2E UI5 Driver Alpha PAINTED', licence_expiry: '2027-07-01' });
   });
 });

@@ -2028,3 +2028,189 @@ test.describe('PR22-D2: the CANCELLED form of the edit of a load writes NOTHING'
     await expect(form).toHaveCount(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR22-D3: THE CANCEL OF THE FORMS OF THE TIMELINE INVALIDATES THE FORMS.
+//
+// WHAT IS PROVED HERE
+//   The Cancel of the form of a new milestone and the Cancel of the form of
+//   the edit of a milestone throw their forms away - NOTHING is written.  The
+//   paint of the Cancel asks the server for the load and for its legs again
+//   and THOSE answers are HELD in this test: the paint cannot land and the
+//   cancelled form is STILL on the screen, with its values and with its Save.
+//
+//   The Save of such a form must write NOTHING: the form was thrown away, so
+//   there is no milestone to add and no milestone to change, and the reader
+//   must be told exactly "No change was saved.".
+//
+//   THE RED OF THESE TESTS ON THE PRODUCT CODE OF MAIN
+//     The Save of the cancelled form POSTs the milestones and the Save of the
+//     cancelled form of the edit PATCHs them: the write goes out and the tests
+//     fail on the assertion about the write.
+//
+//   THE GUARD OF THE FIX MUST CARRY THE IDENTITY
+//     The guard of the fix compares the id of the leg (or of the milestone)
+//     that the Save carries with the id of the form that is open: a guard
+//     that only asks whether a form is open at all would let the form of
+//     ANOTHER row write.
+// ---------------------------------------------------------------------------
+
+test.describe('PR22-D3: the CANCELLED forms of the timeline write NOTHING', () => {
+  test('PR22-D3: the CANCELLED form of a new milestone sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await page.getByRole('button', { name: /^add milestone$/i }).first().click();
+
+    const form = page.locator(FORM.milestoneAdd);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of the type or of the
+    // moment may never hide the defect that is proved here.
+    await form.locator('select[name="milestone_type"]').selectOption('border_post');
+    await form.locator('input[name="occurred_at"]').fill('2030-01-02T10:30');
+    await form.locator('input[name="comment"]').fill('E2E test cancelled milestone');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the Cancel cannot land
+    // and the cancelled form stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE CANCEL OF THAT FORM.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of the new milestone is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'leg_milestones');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the CANCELLED form of a new milestone sent a write of the milestones',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the milestones.
+      expect(insertCallsOf(state, 'leg_milestones'), 'the CANCELLED form of a new milestone wrote to the database').toEqual([]);
+      expect(patchCallsOf(state, 'leg_milestones'), 'the CANCELLED form of a new milestone wrote to the database').toEqual([]);
+
+      // THE ROWS OF THE FAKE ARE UNCHANGED.
+      expect(state.milestones).toHaveLength(1);
+      expect(state.milestones[0].id).toBe(MILESTONE_ONE.id);
+      expect(state.milestones[0].comment).toBe('E2E mocked milestone');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
+  });
+
+  test('PR22-D3: the CANCELLED form of the edit of a milestone sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    // THE TIMELINE OF THE LEG OF THIS LOAD - the milestone of the fake hangs
+    // on the leg of the ACTIVE load, so the leg of the draft load had no
+    // milestone at all and the form of the edit could never exist.
+    state.milestones = [{ ...MILESTONE_ONE, leg_id: LEG_TWO.id }];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await page.getByRole('button', { name: /^edit$/i }).last().click();
+
+    const form = page.locator(FORM.milestoneEdit);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of the type or of the
+    // moment may never hide the defect that is proved here.
+    await form.locator('input[name="comment"]').fill('E2E edited cancelled milestone');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the Cancel cannot land
+    // and the cancelled form stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE CANCEL OF THAT FORM.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of the edit of the milestone is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'leg_milestones');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the CANCELLED form of the edit of a milestone sent a write of the milestones',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the milestones.
+      expect(insertCallsOf(state, 'leg_milestones'), 'the CANCELLED form of the edit of a milestone wrote to the database').toEqual([]);
+      expect(patchCallsOf(state, 'leg_milestones'), 'the CANCELLED form of the edit of a milestone wrote to the database').toEqual([]);
+
+      // THE ROW OF THE FAKE IS UNCHANGED.
+      expect(state.milestones).toHaveLength(1);
+      expect(state.milestones[0].comment).toBe('E2E mocked milestone');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
+  });
+});

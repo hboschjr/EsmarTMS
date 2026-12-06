@@ -36,11 +36,15 @@
 #
 #   PHASE 3 - the fixtures that AGE
 #    11. drops and creates the database again, stubs and migrations again
-#    12. applies web/e2e/seed.sql and then AGES the fixtures of the two GIT
-#        scenarios the way the server leaves them when the days pass
-#    13. applies web/e2e/seed.sql a SECOND time and checks that the dates of
-#        the scenarios hold relative to TODAY, that the refusals of the GIT
-#        are the ones that the scenarios promise and that no row went away
+#    12. chooses a zone whose day is guaranteed to be ANOTHER day than the day
+#        of Johannesburg, asserts that precondition and applies
+#        web/e2e/seed.sql in a session of that zone, then AGES the fixtures of
+#        the two GIT scenarios the way the server leaves them when the days
+#        pass
+#    13. applies web/e2e/seed.sql a SECOND time in the SAME zone and checks
+#        that the dates of the scenarios hold relative to TODAY, that the
+#        refusals of the GIT are the ones that the scenarios promise and that
+#        no row went away
 #
 # WHY THE SECOND PHASE
 #   The seed of the browser tests runs on the build database, and that
@@ -88,7 +92,7 @@ export PGHOST PGPORT PGUSER
 
 PSQL=(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -v ON_ERROR_STOP=1 -q -X)
 
-planned=210
+planned=211
 passed=0
 failed=0
 number=0
@@ -190,19 +194,32 @@ build_database() {
   done
 }
 
-# apply_seed <label> - the seed of the browser tests; the ERROR of a seed that
-# does not apply is printed as it is: the reason belongs in the report
+# apply_seed <label> [the zone of the session] - the seed of the browser
+# tests; the ERROR of a seed that does not apply is printed as it is: the
+# reason belongs in the report
 #
 # A SEED THAT DOES NOT APPLY IS A FAILURE OF THE PLAN - the exit status of the
 # apply is checked here and the plan grows with the failure, so that the
 # summary tells the truth about what was checked.  A scenario whose seed does
 # not apply may never be reported as a success.
+#
+# THE ZONE OF THE SESSION
+#   The seed reads current_date - the day of the SESSION of the database - and
+#   a phase may apply it in a session whose zone is NOT the zone of the
+#   server.  The zone is given to the psql client as a SESSION option
+#   (PGOPTIONS) and it is never a parameter of the seed: the seed of the
+#   browser tests stays the seed of the browser tests.
 apply_seed() {
   local label="$1"
+  local zone="${2:-}"
   local err
   err="$(mktemp)"
   local status=0
-  "${PSQL[@]}" -d "$PGDATABASE" -f web/e2e/seed.sql >/dev/null 2>"$err" || status=$?
+  if [ -n "$zone" ]; then
+    PGOPTIONS="-c timezone=$zone" "${PSQL[@]}" -d "$PGDATABASE" -f web/e2e/seed.sql >/dev/null 2>"$err" || status=$?
+  else
+    "${PSQL[@]}" -d "$PGDATABASE" -f web/e2e/seed.sql >/dev/null 2>"$err" || status=$?
+  fi
   if [ "$status" -ne 0 ]; then
     echo
     echo "!! the seed did NOT apply ($label):"
@@ -215,6 +232,42 @@ apply_seed() {
   fi
   rm -f "$err"
   return $status
+}
+
+# THE ZONE OF THE SESSION OF THE SEED
+#
+# WHY A ZONE AT ALL
+#   The seed writes the expiry of the low-cover truck of UI-3 with
+#   current_date - the day of the SESSION of the database - while the key of
+#   the truck is the day of Johannesburg.  The two days are the same for the
+#   whole of the day, except for the two hours around the midnight of
+#   Johannesburg, and a suite that only ever runs in the afternoon would
+#   never see the difference.
+#
+# THE ZONE THAT IS CHOSEN
+#   The zone is chosen so that the day of the session is guaranteed to be
+#   ANOTHER day than the day of Johannesburg:
+#
+#     - before noon in Johannesburg: the zone of UTC-12 ('Etc/GMT+12'), whose
+#       day is the day BEFORE the day of Johannesburg;
+#     - from noon in Johannesburg: the zone of UTC+14
+#       ('Pacific/Kiritimati'), whose day is the day AFTER the day of
+#       Johannesburg.
+#
+#   The choice is made from the CURRENT timestamp of the database - the hour
+#   of Johannesburg - and the precondition is ASSERTED before the seed runs:
+#   a zone whose day is the day of Johannesburg would prove nothing.
+SEED_TZ=""
+choose_seed_zone() {
+  local hour
+  hour="$("${PSQL[@]}" -At -d "$PGDATABASE" \
+    -c "select extract(hour from now() at time zone 'Africa/Johannesburg')::int" \
+    | tr -d '[:space:]')"
+  if [ "$hour" -lt 12 ]; then
+    SEED_TZ="Etc/GMT+12"
+  else
+    SEED_TZ="Pacific/Kiritimati"
+  fi
 }
 
 # --- the fixtures of UI-5 ----------------------------------------------------
@@ -1034,6 +1087,26 @@ check_ui7_repeat "after the second apply on the database of the old seed" "$ui7_
 
 build_database
 
+# --- the zone of the session of the seed ---------------------------------------
+#
+# THE DAY OF THE SESSION AND THE DAY OF JOHANNESBURG
+#   The seed writes some of its dates with current_date - the day of the
+#   SESSION of the database - and the keys of its scenarios with the day of
+#   Johannesburg.  The two are the same day for the whole of the day, except
+#   for the two hours around the midnight of Johannesburg.
+#
+#   The phase therefore applies the seed in a session whose zone is chosen so
+#   that the day of the session is ANOTHER day than the day of Johannesburg -
+#   and the precondition is asserted HERE, before the seed runs, so that the
+#   checks of the phase cannot pass by accident.
+echo
+echo "-- choosing the zone of the session of the seed"
+choose_seed_zone
+echo "   zone: $SEED_TZ"
+
+check_number "the day of the zone of the session differs from the day of Johannesburg" "t" \
+  "$(is_of "(now() at time zone '$SEED_TZ')::date <> (now() at time zone 'Africa/Johannesburg')::date")"
+
 # --- the fixtures of YESTERDAY ------------------------------------------------
 #
 # THE ROWS THAT ARE ALREADY THERE
@@ -1105,8 +1178,8 @@ commit;
 PRIOR_DAY_FIXTURES
 
 echo
-echo "-- applying web/e2e/seed.sql (the first time)"
-apply_seed "the first apply on a fresh database"
+echo "-- applying web/e2e/seed.sql (the first time - in the zone of the session)"
+apply_seed "the first apply on a fresh database" "$SEED_TZ"
 
 # --- the truck of UI-3 of YESTERDAY -------------------------------------------
 #
@@ -1266,7 +1339,7 @@ ui7_others_before="$(other_scenario_counts)"
 echo
 echo "-- applying web/e2e/seed.sql (the second time - the seed must top up and REFRESH the dates)"
 seed_status=0
-apply_seed "the second apply after the days have passed" || seed_status=$?
+apply_seed "the second apply after the days have passed" "$SEED_TZ" || seed_status=$?
 
 echo
 echo "-- the checks after the second apply"
@@ -1339,8 +1412,15 @@ check_number "the seed wrote no 'E2E ui3 over-cover' load" "0" \
 #   of today writes the truck of today and the seed of tomorrow writes the
 #   truck of tomorrow.  A truck whose key has NO day in it would be found by
 #   a test of every day that ever ran.
+#
+# THE EXPIRY FOLLOWS THE KEY OF THE DAY
+#   The expiry of the truck is the day of Johannesburg of the key plus 365 -
+#   the SAME day that the registration carries.  A seed that writes the expiry
+#   with the day of the SESSION of the database (current_date) writes another
+#   day whenever the session runs in another zone - and the session of this
+#   phase DOES run in another zone (see the zone of the session above).
 check_number "the low-cover truck of UI-3 of TODAY carries the key of the day and holds the day plus 365" "1" \
-  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2E-TR-001' and v.registration = ('E2E-UI3-01-' || (now() at time zone 'Africa/Johannesburg')::date::text) and v.git_expiry = current_date + 365")"
+  "$(count_of "select count(*) from public.transporter_vehicles v join public.transporters t on t.id = v.transporter_id where t.sage_code = 'E2E-TR-001' and v.registration = ('E2E-UI3-01-' || (now() at time zone 'Africa/Johannesburg')::date::text) and v.git_expiry = (now() at time zone 'Africa/Johannesburg')::date + 365")"
 
 # THE TRUCK OF YESTERDAY IS STILL THE TRUCK OF YESTERDAY
 #   The top-up of the seed refreshes the days of the CURRENT SET and it may

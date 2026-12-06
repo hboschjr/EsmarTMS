@@ -52,6 +52,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
   fillLogin,
   freshState,
+  holdTable,
   insertCallsOf,
   installMock,
   LEG_TWO,
@@ -61,6 +62,7 @@ import {
   patchCallsOf,
   STORAGE_KEY,
   type MockMilestone,
+  type MockState,
   USER_EMAIL,
   USER_EMAIL_TWO,
   USER_ID,
@@ -1883,5 +1885,146 @@ test.describe('the timeline of a leg', () => {
 
     await expect(page.getByRole('button', { name: /^delete$/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^remove$/i })).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR22-D2: THE CANCEL OF THE FORM OF THE EDIT OF A LOAD INVALIDATES THE FORM.
+//
+// WHAT IS PROVED HERE
+//   The Cancel of the form of the fields of BE-1 throws the form away - NOTHING
+//   is written.  The paint of the Cancel asks the server for the load and for
+//   its legs again and THOSE answers are HELD in this test: the paint cannot
+//   land and the cancelled form is STILL on the screen, with its values and
+//   with its Save.
+//
+//   The Save of that form must write NOTHING: the form was thrown away, so
+//   there are no fields to change and the reader must be told exactly
+//   "No change was saved.".
+//
+//   THE RED OF THIS TEST ON THE PRODUCT CODE OF MAIN
+//     The Save of the cancelled form PATCHs the loads: the write goes out and
+//     the test fails on the assertion about the write.
+// ---------------------------------------------------------------------------
+
+/**
+ * The number of the requests of one method to one table of the fake - the
+ * requests are in the log BEFORE the answer is held, so a held read is counted
+ * here and not in the counters of the answers.
+ *
+ * @param state  the state of the fake
+ * @param table  the table
+ * @param method the method of the request
+ * @returns the number of the requests
+ */
+function requestsToTheTable(state: MockState, table: string, method: string): number {
+  return state.requests.filter(
+    (request) => request.table === table && request.method === method,
+  ).length;
+}
+
+/**
+ * Waits for a write of the browser to a table of the fake and tells whether it
+ * came.  A red run fails fast: the write of the defect arrives at once and the
+ * answer of the fake is the barrier of the log that is read afterwards.
+ *
+ * @param page    the page of the browser
+ * @param table   the table of the write
+ * @param timeout how long the barrier waits for a write that must never come
+ * @returns true when a POST or a PATCH of the table came
+ */
+function aWriteCameTo(page: Page, table: string, timeout = 4000): Promise<boolean> {
+  return page
+    .waitForResponse(
+      (answer) =>
+        answer.url().includes(`/rest/v1/${table}`) &&
+        ['POST', 'PATCH'].includes(answer.request().method()),
+      { timeout },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+test.describe('PR22-D2: the CANCELLED form of the edit of a load writes NOTHING', () => {
+  test('PR22-D2: the CANCELLED form of the edit of a load sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.loadEdit);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never hide
+    // the defect that is proved here.
+    await form.locator('input[name="customer_reference"]').fill('E2E-CANCELLED-REF');
+    await form.locator('input[name="depot"]').fill('E2E Cancelled Depot');
+    await form.locator('input[name="controller"]').fill('E2E Cancelled Controller');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the Cancel cannot land
+    // and the cancelled form stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE CANCEL OF THAT FORM.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of the edit of the load is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'loads');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the CANCELLED form of the edit of a load sent a write of the loads',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the loads.
+      expect(insertCallsOf(state, 'loads'), 'the CANCELLED form of the edit of a load wrote to the database').toEqual([]);
+      expect(patchCallsOf(state, 'loads'), 'the CANCELLED form of the edit of a load wrote to the database').toEqual([]);
+
+      // THE ROW OF THE FAKE IS UNCHANGED.
+      const row = state.loads.find((load) => load.id === LOAD_DRAFT.id);
+
+      expect(row?.customer_reference).toBe('E2E-REF-001');
+      expect(row?.depot).toBe('E2E Test Depot');
+      expect(row?.controller).toBe('E2E Test Controller');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
   });
 });

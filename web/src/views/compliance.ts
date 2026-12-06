@@ -31,6 +31,7 @@
 // ---------------------------------------------------------------------------
 
 import { el } from '../dom';
+import { carriesTheEvidenceOfAClear } from '../date-input';
 import { EMPTY_VALUE } from '../format';
 import type { ComplianceDocumentRow } from '../api';
 import type { ComplianceFileState, ComplianceValues } from '../compliance';
@@ -266,6 +267,8 @@ export interface ComplianceContext {
     touched: Set<string>,
     field: string,
     badInput: boolean,
+    value: string,
+    trusted: boolean,
   ) => void;
   onFile: (file: File | null, values: ComplianceValues, touched: Set<string>) => void;
   onSave: (form: HTMLFormElement, button: HTMLButtonElement) => void;
@@ -426,9 +429,18 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
 
     // THE FLAG OF THE BROWSER - the control of the day says itself: a native
     // date control whose value was typed in half has an EMPTY value and a
-    // RAISED flag of badInput.  The form says WHICH field it was and what the
-    // flag of the browser was - the form NEVER guesses.
-    context.onTyped(complianceValuesOf(form), touched, target.name, target.validity.badInput);
+    // RAISED flag of badInput.  The form says WHICH field it was, what the
+    // flag of the browser was, what the value of the control is and whether
+    // the event carries the evidence of a deliberate clear - the form NEVER
+    // guesses.
+    context.onTyped(
+      complianceValuesOf(form),
+      touched,
+      target.name,
+      target.validity.badInput,
+      target.value,
+      carriesTheEvidenceOfAClear(event),
+    );
   });
 
   form.addEventListener('change', (event) => {
@@ -456,17 +468,33 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
 
     if (target instanceof HTMLSelectElement) {
       touched.add(target.name);
-      context.onTyped(complianceValuesOf(form), touched, target.name, false);
+      context.onTyped(
+        complianceValuesOf(form),
+        touched,
+        target.name,
+        false,
+        target.value,
+        carriesTheEvidenceOfAClear(event),
+      );
 
       return;
     }
 
     // THE CHANGE OF A DAY - the browser says the day again when it commits it:
     // the control of the day is a native date control and the flag of the
-    // browser comes with the change.
+    // browser comes with the change.  The change is also the evidence of a
+    // deliberate clear: a day that the reader cleared on purpose is committed
+    // EMPTY.
     if (target instanceof HTMLInputElement) {
       touched.add(target.name);
-      context.onTyped(complianceValuesOf(form), touched, target.name, target.validity.badInput);
+      context.onTyped(
+        complianceValuesOf(form),
+        touched,
+        target.name,
+        target.validity.badInput,
+        target.value,
+        carriesTheEvidenceOfAClear(event),
+      );
     }
   });
 

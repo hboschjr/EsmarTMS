@@ -134,6 +134,7 @@ import {
   validatePodItem,
 } from './customers';
 import type { ContactValues, CustomerValues, PodItemValues } from './customers';
+import { captureTheBadInput, isFullDay, rememberTheBadInput } from './date-input';
 import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
@@ -4197,34 +4198,11 @@ const DRIVER_DAYS: readonly string[] = ['licence_expiry'];
 const COMPLIANCE_DAYS: readonly string[] = ['expiry_date'];
 
 /**
- * Remembers the flag of the bad input of ONE day of a form.
- *
- * THE FLAG BELONGS TO THE DAY THAT CARRIES IT
- *   A day that was typed in half keeps its flag until THAT day is typed in
- *   again - with a whole day or with an empty field.  The typing of another
- *   field and the typing of another day of the same form never clear it.
- *
- * @param flags    the flags of the form
- * @param days     the days of the form
- * @param field    the field that was typed in
- * @param badInput the flag of the browser of that control
+ * The rule of the flag of the bad input of ONE day of a form - and the day of
+ * the calendar - live in web/src/date-input.ts: the rule is the same rule for
+ * a truck, for a driver and for a document and the tests of it need no
+ * browser.
  */
-function rememberTheBadInput(
-  flags: Set<string>,
-  days: readonly string[],
-  field: string,
-  badInput: boolean,
-): void {
-  if (days.includes(field) !== true) return;
-
-  if (badInput) {
-    flags.add(field);
-
-    return;
-  }
-
-  flags.delete(field);
-}
 
 /** The transporter that is on the screen - the id of it is the id of the writes. */
 let transporterOfTheScreen: TransporterDetailRow | null = null;
@@ -4380,30 +4358,6 @@ function holdTheControlsOfTheForm(button: HTMLButtonElement): () => void {
   };
 }
 
-/** The days of the calendar - a day of the office is 'YYYY-MM-DD'. */
-const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/**
- * Whether a day of the form is a day of the calendar.
- *
- * THE DAY THAT WAS TYPED IN HALF
- *   A day that is not a day is refused in front of the reader: a day that was
- *   CLEARED ON PURPOSE is a NULL that the contract of the database allows and
- *   a day that was typed in half is a day that nobody may read.
- *
- * @param value the value of the control of the day
- * @returns true when the value is a day of the calendar
- */
-function isFullDay(value: string): boolean {
-  if (FULL_DAY.test(value) !== true) return false;
-
-  const moment = Date.parse(`${value}T00:00:00Z`);
-
-  if (Number.isFinite(moment) !== true) return false;
-
-  return new Date(moment).toISOString().slice(0, 10) === value;
-}
-
 /**
  * Whether one of the controls of the form of the button is in the state of
  * the browser that says that its value is not a day.
@@ -4429,6 +4383,46 @@ function aControlIsInBadInput(button: HTMLButtonElement, names: readonly string[
   }
 
   return false;
+}
+
+/**
+ * Reads every control of a day of the form of the button and remembers what
+ * the browser says about it - BEFORE any paint of a refusal.
+ *
+ * THE READING OF THE SAVE
+ *   Chromium fires NO input event when one segment of a day is typed into an
+ *   EMPTY control: the value of the control stays '' and the flag of the
+ *   browser is the only evidence of the day that was typed in half.  The Save
+ *   reads that evidence itself - and it reads it BEFORE the first branch that
+ *   may paint, because the paint builds the control again and the control
+ *   that comes has NO bad input any more.
+ *
+ * THE READING IS NOT A CLEAR
+ *   A Save never throws the flag of a day away: the value of a control is NOT
+ *   the writing of the reader - the browser commits a whole day into a
+ *   control that goes away - and the guard of the paint may not be defeated by
+ *   the reading of the Save.
+ *
+ * @param button the button that saved the form
+ * @param days   the days of the form
+ * @param flags  the flags of the form
+ */
+function captureTheBadInputOfTheDays(
+  button: HTMLButtonElement,
+  days: readonly string[],
+  flags: Set<string>,
+): void {
+  const form = button.closest('form');
+
+  if (form === null) return;
+
+  for (const name of days) {
+    const control = form.elements.namedItem(name);
+
+    if (!(control instanceof HTMLInputElement)) continue;
+
+    captureTheBadInput(flags, days, name, control.validity.badInput);
+  }
 }
 
 /**
@@ -4923,12 +4917,16 @@ function handleComplianceCancel(): void {
  * @param touched the fields that the reader touched
  * @param field   the field that was typed in
  * @param badInput the flag of the browser of that control
+ * @param value   the value of the control of that field
+ * @param trusted whether the event carries the evidence of a deliberate clear
  */
 function handleComplianceTyped(
   values: ComplianceValues,
   touched: Set<string>,
   field: string,
   badInput = false,
+  value = '',
+  trusted = false,
 ): void {
   // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
   // whole day back into the control that went away.  That is NOT the typing of
@@ -4939,7 +4937,7 @@ function handleComplianceTyped(
   complianceTouched = touched;
 
   // THE FLAG OF THE DAY - it belongs to THAT day.
-  rememberTheBadInput(complianceBadInput, COMPLIANCE_DAYS, field, badInput);
+  rememberTheBadInput(complianceBadInput, COMPLIANCE_DAYS, field, value, badInput, trusted);
 
   // THE FORM IS ARMED AGAIN - the reader changed something in it.
   armTheFormOfComplianceAgain();
@@ -5152,7 +5150,13 @@ async function saveComplianceMetadata(
     const body = complianceUpdate(values, touched);
 
     // NO CHANGE - NO WRITE: an untouched form sends nothing at all.
-    if (Object.keys(body).length === 0) {
+    //
+    // THE DAY THAT WAS TYPED IN HALF IS A CHANGE
+    //   A form in which the reader typed half of a day did NOT stay untouched:
+    //   the day is the change that he must NOT have, and the branch of the
+    //   no change may never hide the refusal of the day.  Only a form that is
+    //   clean and untouched says that nothing changed.
+    if (Object.keys(body).length === 0 && complianceBadInput.has('expiry_date') !== true) {
       complianceFormMessage = { scope, text: NO_CHANGE };
 
       await render();
@@ -5402,6 +5406,12 @@ async function handleComplianceSave(
   }
 
   if (writing) return;
+
+  // THE READING OF THE DAY - the reader may type half of a day into an EMPTY
+  // control and the browser fires NO input event for it: the evidence of the
+  // day is read HERE, once, before the dispatch to the path of the form - so
+  // that EVERY path of UI-6 captures before its own helper may paint.
+  captureTheBadInputOfTheDays(button, COMPLIANCE_DAYS, complianceBadInput);
 
   const scope = form.getAttribute('data-form') ?? '';
   const values = complianceValuesOf(form);
@@ -6713,12 +6723,16 @@ function handleTruckCancel(): void {
  * @param touched the fields that the reader typed in
  * @param field   the field that was typed in
  * @param badInput the flag of the browser of that control
+ * @param value   the value of the control of that field
+ * @param trusted whether the event carries the evidence of a deliberate clear
  */
 function handleTruckTyped(
   values: TruckValues,
   touched: Set<string>,
   field: string,
   badInput = false,
+  value = '',
+  trusted = false,
 ): void {
   // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
   // whole day back into the control that went away.  That is NOT the typing of
@@ -6729,7 +6743,7 @@ function handleTruckTyped(
   truckTouched = touched;
 
   // THE FLAG OF THE DAY - it belongs to THAT day.
-  rememberTheBadInput(truckBadInput, TRUCK_DAYS, field, badInput);
+  rememberTheBadInput(truckBadInput, TRUCK_DAYS, field, value, badInput, trusted);
 
   // THE FORM IS ARMED AGAIN - the reader changed something in it.
   submittedFormsOfUi5.delete(truckForm?.scope ?? TRUCK_CREATE_SCOPE);
@@ -6779,6 +6793,11 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
   const truckId = truckForm?.id ?? null;
 
   try {
+    // THE READING OF THE DAYS - the reader may type half of a day into an
+    // EMPTY control and the browser fires NO input event for it: the evidence
+    // of the day is read HERE, before the first branch that may paint.
+    captureTheBadInputOfTheDays(button, TRUCK_DAYS, truckBadInput);
+
     // THE REGISTRATION AND THE POLICY NUMBER - the rules of the client,
     // refused here in front of the reader: NOTHING is written.
     const refusal = validateTruck(values);
@@ -6955,12 +6974,16 @@ function handleDriverCancel(): void {
  * @param touched the fields that the reader typed in
  * @param field   the field that was typed in
  * @param badInput the flag of the browser of that control
+ * @param value   the value of the control of that field
+ * @param trusted whether the event carries the evidence of a deliberate clear
  */
 function handleDriverTyped(
   values: DriverValues,
   touched: Set<string>,
   field: string,
   badInput = false,
+  value = '',
+  trusted = false,
 ): void {
   // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote a
   // whole day back into the control that went away.  That is NOT the typing of
@@ -6971,7 +6994,7 @@ function handleDriverTyped(
   driverTouched = touched;
 
   // THE FLAG OF THE DAY - it belongs to THAT day.
-  rememberTheBadInput(driverBadInput, DRIVER_DAYS, field, badInput);
+  rememberTheBadInput(driverBadInput, DRIVER_DAYS, field, value, badInput, trusted);
 
   // THE FORM IS ARMED AGAIN - the reader changed something in it.
   submittedFormsOfUi5.delete(driverForm?.scope ?? DRIVER_CREATE_SCOPE);
@@ -7021,6 +7044,11 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
   const driverId = driverForm?.id ?? null;
 
   try {
+    // THE READING OF THE DAYS - the reader may type half of a day into an
+    // EMPTY control and the browser fires NO input event for it: the evidence
+    // of the day is read HERE, before the first branch that may paint.
+    captureTheBadInputOfTheDays(button, DRIVER_DAYS, driverBadInput);
+
     // THE FULL NAME - the rule of the client, refused here in front of the
     // reader: NOTHING is written.
     const refusal = validateDriver(values);

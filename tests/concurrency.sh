@@ -151,7 +151,16 @@ finish_the_race() {
 
   echo "SUMMARY: planned=$PLANNED_RESULTS passed=$results_ok failed=$failed"
 
-  if [ "$results_reported" -eq "$PLANNED_RESULTS" ] && [ "$results_not_ok" -eq 0 ]; then
+  # THE VERDICT IS THE COUNT OF THE FAILURES
+  #   The count of the failures is the ONLY source of the verdict: a result
+  #   that says 'not ok', a result that is MISSING and a result that is
+  #   UNEXPECTED are failures of the same kind, and the summary and the
+  #   verdict can therefore never disagree with each other.
+  #
+  #   The plan was met when there is no failure at all: the sixteen results
+  #   were reported, every one of them says 'ok' and nothing was missing and
+  #   nothing was unexpected.
+  if [ "$failed" -eq 0 ]; then
     echo "RESULT: PASS"
     exit 0
   fi

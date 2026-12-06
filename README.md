@@ -318,7 +318,7 @@ scripts/test.sh          # the suite (the database tms_test has to exist)
 bash tests/concurrency_rc.sh
 ```
 
-It prints 12 `ok - ` / `not ok - ` lines and exits non-zero unless every
+It prints 11 `ok - ` / `not ok - ` lines and exits non-zero unless every
 assertion passed.  On the unfixed script it is RED: the copy that fails
 exits with 0 and the runner passes a race that failed.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# plan: 12
+# plan: 11
 # ---------------------------------------------------------------------------
 # tests/concurrency_rc.sh - THE RETURN CODE OF tests/concurrency.sh
 #
@@ -60,7 +60,7 @@ PLANNED_RESULTS="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$RACE" \
   | sed -n 's/^#[[:space:]]*plan:[[:space:]]*\([0-9][0-9]*\)$/\1/p')"
 [ -n "$PLANNED_RESULTS" ] || PLANNED_RESULTS=16
 
-plan_count=12
+plan_count=11
 ok_count=0
 
 work="$(mktemp -d)"

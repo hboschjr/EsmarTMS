@@ -22,7 +22,7 @@
 //   the leaks that the specs are about.
 // ---------------------------------------------------------------------------
 
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * Switches the tab away and back - the switch that the SDK of Supabase
@@ -50,4 +50,53 @@ export async function switchTab(page: Page): Promise<void> {
     set('hidden');
     set('visible');
   });
+}
+
+/**
+ * Clears a STORED date with the KEYBOARD of the reader - the only clear that
+ * the app may trust.
+ *
+ * WHY IT IS MEASURED AND NOT ASSUMED
+ *   A trusted keyboard clear of a stored `type=date` / `datetime-local` fires
+ *   ONE trusted `input` + `change` pair, at the FIRST segment that is
+ *   cleared, with a value of '' and with `validity.badInput === TRUE`.  The
+ *   clearing of the remaining segments fires NO event at all, and the flag of
+ *   the browser turns false SILENTLY once every segment is empty.  So the
+ *   loop below asks the CONTROL and not the events: it stops when the
+ *   control is empty AND the browser says that the empty control is a valid
+ *   empty control.
+ *
+ *   The segments are walked with Backspace and ArrowRight: a date has three
+ *   segments and a datetime-local has six (en-US), so eight rounds are
+ *   enough for both.
+ *
+ * @param page the page of the browser
+ * @param control the control of the day
+ */
+export async function clearStoredDateWithKeyboard(page: Page, control: Locator): Promise<void> {
+  await control.focus();
+
+  for (let round = 0; round < 8; round += 1) {
+    const state = await control.evaluate((n) => {
+      const e = n as HTMLInputElement;
+      return { value: e.value, bad: e.validity.badInput };
+    });
+
+    // EVERY SEGMENT IS EMPTY - the day of the reader is really gone.
+    if (state.value === '' && !state.bad) break;
+
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('ArrowRight');
+  }
+
+  // THE READER LEAVES THE CONTROL - the clear is over.
+  await page.keyboard.press('Tab');
+
+  const after = await control.evaluate((n) => {
+    const e = n as HTMLInputElement;
+    return { value: e.value, bad: e.validity.badInput };
+  });
+
+  expect(after.value, 'the keyboard of the reader did not empty the day').toBe('');
+  expect(after.bad, 'the emptied day of the reader is still a bad input').toBe(false);
 }

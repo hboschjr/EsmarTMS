@@ -5,7 +5,7 @@ import { moneyForm, moneySection } from './support/ui2b';
 import { FORM as FORM3, LOAD_UI3_CLOSED, closedLegEditButton, closedLoadEditButton, withUi3Rows } from './support/ui3';
 import { DRIVER_UI5_ONE, driverEditForm, openTransporter, TRUCK_UI5_ONE, truckEditForm, TRANSPORTER_UI5_ONE, withUi5Rows } from './support/ui5';
 import { chooseTheFile, DOCUMENT_UI6_ONE, openTheSection, PDF_OF_UI6, theFormOfTheEdit, theFormOfTheReplace, theRowOfTheDocument, withUi6Rows } from './support/ui6';
-import { switchTab } from './support/redraw';
+import { clearStoredDateWithKeyboard, switchTab } from './support/redraw';
 import { waitForTheQuiet } from './support/paint';
 
 // ---------------------------------------------------------------------------
@@ -1120,3 +1120,324 @@ test('PR23-SM1 milestone edit occurred_at: a day typed in half into an EMPTY con
     'the reader was told that nothing changed - a moment that was typed in half is a REFUSAL of a day',
   ).not.toBe(NO_CHANGE);
 });
+
+// ---------------------------------------------------------------------------
+// PR23-R2X - THE ATTACK MATRIX OF MF-1: A SCRIPT BLANK NEVER WRITES A NULL
+// OVER A STORED DAY.
+//
+// WHAT IS PROVED HERE
+//   The date of a row that is ALREADY IN THE DATABASE may only be lost when
+//   a REAL reader really clears it with his own hands.  A SCRIPT may not
+//   clear it: a blank that arrives over a synthetic event is not a clear, it
+//   is a FORGERY of a clear, and the app may never answer a forgery with a
+//   NULL over the day that the row holds.
+//
+// THE FIVE SEQUENCES (the words of Dennis)
+//   X7   the value is blanked by the script and a STANDALONE change is
+//        dispatched - a change with no input event behind it;
+//   X9   the value is blanked by the script and NOTHING is dispatched;
+//   X10  the value is blanked by the script and an input and a change are
+//        dispatched;
+//   X11  a half typed day and the paint of the same reader and then the
+//        blank of the script with an input and a change;
+//   X12  a half typed day and then the blank of the script with an input and
+//        a change - and NO paint between them.
+//
+// EVERY SEQUENCE IS A SCRIPT
+//   The value is blanked by the script itself (the value property of the
+//   control) and the events are dispatched by the script itself.  The reader
+//   NEVER presses a key for the blank - the keyboard is only used for the
+//   half typed day of X11 and of X12, and for the trusted clear of the
+//   controls below.
+//
+// WHAT MUST HAPPEN
+//   The Save may NOT write a NULL and may not write a blank for the day, and
+//   the reader must be told why nothing was saved.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+// THE BLANK OF THE SCRIPT - the value property is set and NO event comes
+// out of it: a script cannot pretend to be a reader.
+const blankTheValueByScript = async (ctl: Locator): Promise<void> => {
+  await ctl.evaluate((n) => {
+    (n as HTMLInputElement).value = '';
+  });
+};
+
+// THE EVENT OF THE SCRIPT - an event that the browser did not make.
+const dispatchTheEventOfTheScript = async (
+  ctl: Locator,
+  type: 'input' | 'change',
+): Promise<void> => {
+  await ctl.evaluate((n, t) => {
+    n.dispatchEvent(new Event(t, { bubbles: true }));
+  }, type);
+};
+
+type Attack = {
+  id: string;
+  name: string;
+  // THE ATTACK ITSELF - it gives back the control that the attack was made
+  // on, because the paint of the same reader may have built the control
+  // again.
+  run: (k: K, page: Page, cs: C) => Promise<Locator>;
+};
+
+const ATTACKS: Attack[] = [
+  {
+    id: 'X7',
+    name: 'a script blank and a standalone change',
+    run: async (k) => {
+      const ctl = ctlOf(k);
+
+      await blankTheValueByScript(ctl);
+      await dispatchTheEventOfTheScript(ctl, 'change');
+
+      return ctl;
+    },
+  },
+  {
+    id: 'X9',
+    name: 'a script blank and no event at all',
+    run: async (k) => {
+      const ctl = ctlOf(k);
+
+      await blankTheValueByScript(ctl);
+
+      return ctl;
+    },
+  },
+  {
+    id: 'X10',
+    name: 'a script blank with an input and a change',
+    run: async (k) => {
+      const ctl = ctlOf(k);
+
+      await blankTheValueByScript(ctl);
+      await dispatchTheEventOfTheScript(ctl, 'input');
+      await dispatchTheEventOfTheScript(ctl, 'change');
+
+      return ctl;
+    },
+  },
+  {
+    id: 'X11',
+    name: 'a half typed day, the paint of the same reader and a script blank with an input and a change',
+    run: async (k, page, cs) => {
+      const fresh = await partialDayAndRepaint(k, page, cs);
+
+      await blankTheValueByScript(fresh);
+      await dispatchTheEventOfTheScript(fresh, 'input');
+      await dispatchTheEventOfTheScript(fresh, 'change');
+
+      return fresh;
+    },
+  },
+  {
+    id: 'X12',
+    name: 'a half typed day and a script blank with an input and a change, with no paint',
+    run: async (k, page) => {
+      const ctl = ctlOf(k);
+
+      // THE DAY IS EMPTIED AND THE DAY IS TYPED IN HALF - the browser itself
+      // says that "1" is not a day.
+      await ctl.fill('');
+      await ctl.focus();
+      await page.keyboard.press('1');
+
+      await expect.poll(() => badInputOf(ctl), { timeout: 5000 }).toBe(true);
+
+      await blankTheValueByScript(ctl);
+      await dispatchTheEventOfTheScript(ctl, 'input');
+      await dispatchTheEventOfTheScript(ctl, 'change');
+
+      return ctl;
+    },
+  },
+];
+
+// THE ATTACK, THE SAVE AND THE ANSWER OF THE SCREEN - the same words for
+// every family and for every sequence.
+const theAttackAndTheSave = async (
+  page: Page,
+  k: K,
+  field: string,
+  uploads: boolean,
+  save: () => Promise<void>,
+): Promise<void> => {
+  const before = writesOf(k.s, k.table).length;
+  const uploadsBefore = storageUploadCallsOf(k.s).length;
+
+  // THE SAVE OF THE READER - the screen answers with a write or with a
+  // refusal, and both of them are an answer.
+  await save();
+
+  const sent = writesOf(k.s, k.table).slice(before);
+
+  // NOT ONE WRITE MAY CARRY A NULL OR A BLANK FOR THE DAY.
+  expect(
+    sent.filter((w) => {
+      const v = theDayOfTheWrite(w, field);
+      return v === null || v === '';
+    }).length,
+    'a NULL/blank day was sent to the database - the script blank overwrote the stored day',
+  ).toBe(0);
+
+  // AND THE OBJECT OF THE REPLACEMENT MAY NOT GO OUT.
+  if (uploads) {
+    expect(
+      storageUploadCallsOf(k.s).length - uploadsBefore,
+      'the replacement uploaded its object although the day was refused',
+    ).toBe(0);
+  }
+
+  // AND THE READER MUST BE TOLD WHY NOTHING WAS SAVED - the WORDS of the
+  // refusal are the words of the family, so the text itself is not pinned
+  // here: a refusal with words is a refusal.
+  const alert = await theAnswerOfTheScreen(page, k.form);
+  await expect(alert, 'the reader was NOT told why nothing was saved').toBeVisible();
+  expect((await alert.innerText()).trim(), 'the reader was told nothing at all').not.toBe('');
+};
+
+// THE MATRIX OVER THE SIX FAMILIES OF THE OLDER FORMS.
+for (const cs of CASES) {
+  for (const at of ATTACKS) {
+    test(`PR23-R2X ${at.id} ${cs.id} ${cs.name}: a script blank never writes NULL over the stored day`, async ({ context, page }) => {
+      const k = await cs.open(context, page);
+      await expect(k.form).toBeVisible();
+
+      const ctl = ctlOf(k);
+
+      // THE STORED DAY IS ON THE SCREEN - this is the day that must survive.
+      expect(
+        (await ctl.inputValue()).trim(),
+        'the stored day is not shown in the control of the day',
+      ).not.toBe('');
+
+      // THE ATTACK OF THE SCRIPT.
+      const attacked = await at.run(k, page, cs);
+
+      expect(
+        await attacked.inputValue(),
+        'the script did not blank the day of the reader',
+      ).toBe('');
+
+      const before = writesOf(k.s, k.table).length;
+
+      await theAttackAndTheSave(page, k, k.field, false, async () => {
+        await saveAndWait(k, before);
+      });
+    });
+  }
+}
+
+// THE MATRIX OVER THE FIVE FAMILIES OF UI-5 AND OF UI-6.
+for (const fam of FAMILIES) {
+  for (const at of ATTACKS) {
+    test(`PR23-R2X ${at.id} ${fam.id} ${fam.name}: a script blank never writes NULL over the stored day`, async ({ context, page }) => {
+      const k = await fam.open(context, page);
+      await expect(k.form).toBeVisible();
+
+      const ctl = ctlOf(k);
+
+      // THE STORED DAY IS ON THE SCREEN - this is the day that must survive.
+      expect(
+        (await ctl.inputValue()).trim(),
+        'the stored day is not shown in the control of the day',
+      ).not.toBe('');
+
+      // THE ATTACK OF THE SCRIPT.
+      const attacked = await at.run(k, page, fam);
+
+      expect(
+        await attacked.inputValue(),
+        'the script did not blank the day of the reader',
+      ).toBe('');
+
+      const before = writesOf(k.s, fam.table).length;
+
+      await theAttackAndTheSave(page, k, fam.field, fam.uploads, async () => {
+        await saveAndWaitOfTheFamily(page, k, before);
+      });
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// PR23-R2K - THE CONTROL OF THE TRUSTED KEYBOARD CLEAR.
+//
+// WHAT IS PROVED HERE
+//   The fix of MF-1 must not close the door on the REAL reader: a reader who
+//   empties the stored day with his own keyboard really clears the day, and
+//   a real clear may still save the NULL.
+//
+// EVERY ONE OF THE ELEVEN FAMILIES
+//   The clear is done by the keyboard of the reader (the helper of
+//   support/redraw.ts), the Save is the Save of the form, and the write that
+//   goes out must be ONE write that carries the NULL of the day.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+for (const cs of CASES) {
+  test(`PR23-R2K ${cs.id} ${cs.name}: a trusted keyboard clear of the stored day still saves the NULL`, async ({ context, page }) => {
+    const k = await cs.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    const ctl = ctlOf(k);
+
+    // THE STORED DAY IS ON THE SCREEN.
+    expect(
+      (await ctl.inputValue()).trim(),
+      'the stored day is not shown in the control of the day',
+    ).not.toBe('');
+
+    // THE REAL CLEAR - the keyboard of the reader.
+    await clearStoredDateWithKeyboard(page, ctl);
+
+    const before = writesOf(k.s, k.table).length;
+
+    await saveAndWait(k, before);
+
+    const sent = writesOf(k.s, k.table).slice(before);
+
+    expect(sent.length, 'the trusted keyboard clear was not saved at all').toBe(1);
+    expect(
+      theDayOfTheWrite(sent[0], k.field),
+      'the trusted keyboard clear did not save the NULL',
+    ).toBeNull();
+  });
+}
+
+for (const fam of FAMILIES) {
+  test(`PR23-R2K ${fam.id} ${fam.name}: a trusted keyboard clear of the stored day still saves the NULL`, async ({ context, page }) => {
+    const k = await fam.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    const ctl = ctlOf(k);
+
+    // THE STORED DAY IS ON THE SCREEN.
+    expect(
+      (await ctl.inputValue()).trim(),
+      'the stored day is not shown in the control of the day',
+    ).not.toBe('');
+
+    // THE REAL CLEAR - the keyboard of the reader.
+    await clearStoredDateWithKeyboard(page, ctl);
+
+    const before = writesOf(k.s, fam.table).length;
+
+    await saveAndWaitOfTheFamily(page, k, before);
+
+    const sent = writesOf(k.s, fam.table).slice(before);
+
+    expect(sent.length, 'the trusted keyboard clear was not saved at all').toBe(1);
+    expect(
+      theDayOfTheWrite(sent[0], fam.field),
+      'the trusted keyboard clear did not save the NULL',
+    ).toBeNull();
+  });
+}

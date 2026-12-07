@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { clearStoredDateWithKeyboard } from './support/redraw';
 
 import {
   SUPABASE_ORIGIN,
@@ -2809,11 +2810,11 @@ test.describe('the token of an open form (E12)', () => {
  *
  * THE MEASURED WORD OF CHROMIUM
  *   A day that is WRITTEN into the control (fill()) is never the bad input of
- *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
- *   very same empty control with NO bad input at all.  Only the keyboard makes
- *   the control say that it has the bad input - and the bad input is the only
- *   thing that tells a PARTIAL day from a day that the reader cleared on
- *   purpose.
+ *   the control - and a control that was CLEARED ON PURPOSE with the KEYBOARD
+ *   of the reader is the very same empty control with NO bad input at all.
+ *   Only the keyboard makes the control say that it has the bad input - and
+ *   the bad input is the only thing that tells a PARTIAL day from a day that
+ *   the reader cleared on purpose.
  *
  * @param page    the page of the browser
  * @param control the control of the day
@@ -3720,7 +3721,8 @@ test.describe('U6-EMPTY-DAY: a day that was typed into an EMPTY control of the b
     await openTheSection(page);
 
     // THE DAY IS CLEARED ON PURPOSE - the reader empties the control of the day
-    // and he saves: the row holds NO day at all.
+    // with the KEYBOARD of the reader and he saves: the row holds NO day at
+    // all.
     const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
 
     await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
@@ -3729,7 +3731,7 @@ test.describe('U6-EMPTY-DAY: a day that was typed into an EMPTY control of the b
 
     await expect(form).toBeVisible();
 
-    await form.locator('input[name="expiry_date"]').fill('');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="expiry_date"]'));
 
     await form.getByRole('button', { name: /^save$/i }).click();
 

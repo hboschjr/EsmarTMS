@@ -201,11 +201,11 @@ function gitListRequests(state: MockState): string[] {
  *
  * THE MEASURED WORD OF CHROMIUM
  *   A day that is WRITTEN into the control (fill()) is never the bad input of
- *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
- *   very same empty control with NO bad input at all.  Only the keyboard makes
- *   the control say that it has the bad input - and the bad input is the only
- *   thing that tells a PARTIAL day from a day that the reader cleared on
- *   purpose.
+ *   the control - and a control that was CLEARED ON PURPOSE with the KEYBOARD
+ *   of the reader is the very same empty control with NO bad input at all.
+ *   Only the keyboard makes the control say that it has the bad input - and
+ *   the bad input is the only thing that tells a PARTIAL day from a day that
+ *   the reader cleared on purpose.
  *
  * @param page    the page of the browser
  * @param control the control of the day

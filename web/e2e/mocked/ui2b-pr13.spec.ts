@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { clearStoredDateWithKeyboard } from './support/redraw';
 
 // ---------------------------------------------------------------------------
 // THE MONEY OF A LEG - PR13 (the tests of clean-up 3 and of the should-fixes
@@ -132,11 +133,11 @@ async function repaint(page: Page): Promise<void> {
  * THE MEASURED WORD OF CHROMIUM
  *   A day that is WRITTEN into the control (fill()) is never the bad input of
  *   the control: the control throws the text away, its value becomes '' and
- *   it says NOTHING - and a control that was CLEARED ON PURPOSE (fill(''))
- *   is the very same empty control with NO bad input at all.  Only the
- *   keyboard makes the control say that it has the bad input - and the bad
- *   input is the only thing that tells a PARTIAL day from a day that the
- *   reader cleared on purpose.
+ *   it says NOTHING - and a control that was CLEARED ON PURPOSE with the
+ *   KEYBOARD of the reader is the very same empty control with NO bad input
+ *   at all.  Only the keyboard makes the control say that it has the bad
+ *   input - and the bad input is the only thing that tells a PARTIAL day from
+ *   a day that the reader cleared on purpose.
  *
  * @param page the page of the browser
  * @param form the form of the money
@@ -176,8 +177,8 @@ test.describe('PR13 - the money of a leg', () => {
   //     IT away with the keyboard - and the control of the browser then says
   //     that it has the bad input.  A day that is WRITTEN into the control
   //     (fill()) is never the bad input of the control - and a control that
-  //     was cleared on purpose (fill('')) is the very same empty control with
-  //     NO bad input at all.
+  //     was cleared on purpose with the KEYBOARD of the reader is the very
+  //     same empty control with NO bad input at all.
   // -------------------------------------------------------------------------
   test('B1: a rate date that is PARTIAL is refused by the Edit of the money and NOTHING is written', async ({
     context,
@@ -297,9 +298,11 @@ test.describe('PR13 - the money of a leg', () => {
     await expect(form.locator('input[name="rate_date"]')).toHaveValue('2030-01-01');
 
     // AND THE READER CLEARS THEM ON PURPOSE - the control of the day is EMPTY
-    // and it carries NO bad input: a clear is not a partial day.
+    // and it carries NO bad input: a clear is not a partial day.  The DAY is
+    // cleared with the KEYBOARD of the reader - the rate is a number and it
+    // is cleared as a number.
     await form.locator('input[name="usd_zar_rate"]').fill('');
-    await form.locator('input[name="rate_date"]').fill('');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="rate_date"]'));
 
     await expect(form.locator('input[name="rate_date"]')).toHaveValue('');
     expect(

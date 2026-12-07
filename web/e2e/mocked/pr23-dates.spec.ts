@@ -3,7 +3,7 @@ import { CUSTOMER_ONE, freshState, insertCallsOf, installMock, LOAD_DRAFT, LOAD_
 import { addLegButton, createLoadButton, FORM, loadEditButton, signIn } from './support/ui2a';
 import { moneyForm, moneySection } from './support/ui2b';
 import { FORM as FORM3, LOAD_UI3_CLOSED, closedLegEditButton, closedLoadEditButton, withUi3Rows } from './support/ui3';
-import { switchTab } from './support/redraw';
+import { clearStoredDateWithKeyboard, switchTab } from './support/redraw';
 
 // ---------------------------------------------------------------------------
 // PR23-T1a/T1b - SF-f: THE PARTLY TYPED DAY OF THE OLDER DATE FORMS.
@@ -212,7 +212,12 @@ test('PR23-C1 closed-leg: a deliberate clear still saves NULL', async ({ context
   const ctl = k.form.locator(`input[name="${k.field}"]`);
 
   // THE DAY IS EMPTIED ON PURPOSE - no digit, no paint, no half day.
-  await ctl.fill('');
+  //
+  //   THE KEYBOARD OF THE READER
+  //     The day that is on the screen is a day of the ROW, and a day of a row
+  //     may only be lost when the reader himself clears it: the clear of the
+  //     reader is the clear of the KEYBOARD of the reader.
+  await clearStoredDateWithKeyboard(page, ctl);
 
   await k.form.getByRole('button', { name: /^save$/i }).click();
 

@@ -350,7 +350,13 @@ for (const cs of CASES) {
     const ctl = ctlOf(k);
 
     // THE DAY IS EMPTIED ON PURPOSE - no digit, no paint, no half day.
-    await ctl.fill('');
+    //
+    //   THE KEYBOARD OF THE READER
+    //     The day that is on the screen is a day of the ROW, and a day of a row
+    //     may only be lost when the reader himself clears it: the clear of the
+    //     reader is the clear of the KEYBOARD of the reader (the helper of
+    //     support/redraw.ts).  A clear that a SCRIPT makes is not a clear.
+    await clearStoredDateWithKeyboard(page, ctl);
 
     await k.form.getByRole('button', { name: /^save$/i }).click();
 
@@ -381,9 +387,24 @@ for (const cs of CASES) {
       });
     });
 
-    // THE CLEAR ON PURPOSE on the new control - an untrusted input and an
-    // untrusted change, and the value stays empty.
-    await fresh.fill('');
+    // THE CLEAR ON PURPOSE on the new control.
+    //
+    //   THE DAY CAME BACK OR THE DAY IS GONE
+    //     The paint of the same reader either gives the day of the row BACK
+    //     (the load-edit) or takes it AWAY (the other forms).  A day that is
+    //     ON THE SCREEN is a day of the row and only the keyboard of the
+    //     reader may clear it.  A day that is NOT there any more is not a day
+    //     that anybody may clear: the control is EMPTY and the browser fires
+    //     NO event at all for an empty control (measured) - so the fill of the
+    //     empty control stays as it is.
+    const theDayIsOnTheScreen = cs.afterPaint.value !== '';
+
+    if (theDayIsOnTheScreen) {
+      // THE REAL CLEAR - the keyboard of the reader.
+      await clearStoredDateWithKeyboard(page, fresh);
+    } else {
+      await fresh.fill('');
+    }
 
     expect(
       await fresh.evaluate((n) => (n as unknown as { __inputs?: number }).__inputs),
@@ -392,8 +413,8 @@ for (const cs of CASES) {
 
     expect(
       await fresh.evaluate((n) => (n as unknown as { __trusted?: boolean }).__trusted),
-      'the deliberate clear was not an untrusted input event',
-    ).toBe(false);
+      'the deliberate clear was not the event of the reader',
+    ).toBe(theDayIsOnTheScreen);
 
     expect(
       await fresh.evaluate((n) => (n as HTMLInputElement).value),
@@ -738,7 +759,13 @@ for (const fam of FAMILIES) {
     const ctl = ctlOf(k);
 
     // THE DAY IS EMPTIED ON PURPOSE - no digit, no paint, no half day.
-    await ctl.fill('');
+    //
+    //   THE KEYBOARD OF THE READER
+    //     The day that is on the screen is a day of the ROW, and a day of a row
+    //     may only be lost when the reader himself clears it: the clear of the
+    //     reader is the clear of the KEYBOARD of the reader (the helper of
+    //     support/redraw.ts).  A clear that a SCRIPT makes is not a clear.
+    await clearStoredDateWithKeyboard(page, ctl);
 
     const before = writesOf(k.s, fam.table).length;
 
@@ -772,9 +799,23 @@ for (const fam of FAMILIES) {
       });
     });
 
-    // THE CLEAR ON PURPOSE on the new control - an untrusted input and an
-    // untrusted change, and the value stays empty.
-    await fresh.fill('');
+    // THE CLEAR ON PURPOSE on the new control.
+    //
+    //   THE DAY CAME BACK OR THE DAY IS GONE
+    //     The paint of the same reader either gives the day of the row BACK or
+    //     takes it AWAY.  A day that is ON THE SCREEN is a day of the row and
+    //     only the keyboard of the reader may clear it.  A day that is NOT
+    //     there any more is not a day that anybody may clear: the control is
+    //     EMPTY and the browser fires NO event at all for an empty control
+    //     (measured) - so the fill of the empty control stays as it is.
+    const theDayIsOnTheScreen = fam.afterPaint.value !== '';
+
+    if (theDayIsOnTheScreen) {
+      // THE REAL CLEAR - the keyboard of the reader.
+      await clearStoredDateWithKeyboard(page, fresh);
+    } else {
+      await fresh.fill('');
+    }
 
     expect(
       await fresh.evaluate((n) => (n as unknown as { __inputs?: number }).__inputs),
@@ -783,8 +824,8 @@ for (const fam of FAMILIES) {
 
     expect(
       await fresh.evaluate((n) => (n as unknown as { __trusted?: boolean }).__trusted),
-      'the deliberate clear was not an untrusted input event',
-    ).toBe(false);
+      'the deliberate clear was not the event of the reader',
+    ).toBe(theDayIsOnTheScreen);
 
     expect(
       await fresh.evaluate((n) => (n as HTMLInputElement).value),

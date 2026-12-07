@@ -552,4 +552,101 @@ test.describe('PR22-D5: the CANCELLED forms of the edit of a closed row write NO
     // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
     await expect(form).toHaveCount(0);
   });
+
+  test('PR22-D22: the edit form of closed leg A sends NO write once closed leg B opened its own edit', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    // THE SECOND CLOSED LEG OF THE CLOSED LOAD - the fake has ONE closed leg
+    // and the form of the closed leg A may only be closed by the form of the
+    // closed leg B: a second closed leg is put into the state here.
+    state.legs = [
+      ...state.legs,
+      { ...LEG_UI3_CLOSED, id: '22222222-2222-4222-8222-000000000099', seq: 2 },
+    ];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_UI3_CLOSED.id}`);
+
+    // THE EDIT OF THE FIRST CLOSED LEG.
+    await closedLegEditButton(page, 1).click();
+
+    const form = page.locator(FORM.lockedLeg).first();
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of the reason may never
+    // hide the defect that is proved here.
+    await form.locator('input[name="offloading_address"]').fill('E2E ui3 port of the closed leg A');
+    await form.locator('[name="edit_reason"]').fill(REASON);
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the second form cannot
+    // land and the form of the closed leg A stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE EDIT OF THE OTHER CLOSED LEG - the variable of the app points at
+      // the closed leg B now while the form of the closed leg A is still on
+      // the screen.
+      await closedLegEditButton(page, 2).click();
+
+      // THE PAINT THAT THE SECOND FORM ASKED FOR IS HELD: the form of the
+      // closed leg A is STILL on the screen and the window of the stale save
+      // exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the form of the edit of the closed leg A is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'legs');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the form of the edit of the closed leg A sent a write of the legs',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the legs.
+      expect(
+        insertCallsOf(state, 'legs'),
+        'the form of the edit of the closed leg A wrote to the database',
+      ).toEqual([]);
+      expect(
+        patchCallsOf(state, 'legs'),
+        'the form of the edit of the closed leg A wrote to the database',
+      ).toEqual([]);
+
+      // THE CLOSED ROW OF THE FAKE IS UNCHANGED.
+      const row = state.legs.find((leg) => leg.id === LEG_UI3_CLOSED.id);
+
+      expect(row?.offloading_address).toBe('E2E ui3 closed offloading address');
+      expect(row?.loading_address).toBe('E2E ui3 closed loading address');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText(NO_CHANGE);
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE FORM OF THE CLOSED LEG A IS GONE - the form of the closed leg B
+    // took its place once the paint of the second form landed.
+    await expect(page.locator(FORM.lockedLeg)).toHaveCount(1);
+  });
 });

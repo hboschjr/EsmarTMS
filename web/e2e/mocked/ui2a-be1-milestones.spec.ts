@@ -2213,4 +2213,201 @@ test.describe('PR22-D3: the CANCELLED forms of the timeline write NOTHING', () =
     // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
     await expect(form).toHaveCount(0);
   });
+
+  test('PR22-D22: the form of a new milestone of leg A sends NO write once leg B opened its own form', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    // THE SECOND LEG OF THE DRAFT LOAD - the fake has ONE leg of the draft
+    // load and the form of the leg A may only be closed by the form of the leg
+    // B: a second leg of the draft load is put into the state here.
+    state.legs = [
+      ...state.legs,
+      { ...LEG_TWO, id: '22222222-2222-4222-8222-000000000042', seq: 2 },
+    ];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    // THE FORM OF THE NEW MILESTONE OF THE LEG A - the FIRST button of the
+    // screen is the one of the leg A.
+    await page.getByRole('button', { name: /^add milestone$/i }).first().click();
+
+    const form = page.locator(FORM.milestoneAdd).first();
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of the type or of the
+    // moment may never hide the defect that is proved here.
+    await form.locator('select[name="milestone_type"]').selectOption('border_post');
+    await form.locator('input[name="occurred_at"]').fill('2030-01-02T10:30');
+    await form.locator('input[name="comment"]').fill('E2E test milestone of the leg A');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the second form cannot
+    // land and the form of the leg A stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE FORM OF THE NEW MILESTONE OF THE LEG B - the variable of the app
+      // points at the leg B now while the form of the leg A is still on the
+      // screen.
+      await page.getByRole('button', { name: /^add milestone$/i }).nth(1).click();
+
+      // THE PAINT THAT THE SECOND FORM ASKED FOR IS HELD: the form of the leg
+      // A is STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the form of the new milestone of the leg A is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'leg_milestones');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the form of the new milestone of the leg A sent a write of the milestones',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the milestones.
+      expect(
+        insertCallsOf(state, 'leg_milestones'),
+        'the form of the new milestone of the leg A wrote to the database',
+      ).toEqual([]);
+      expect(
+        patchCallsOf(state, 'leg_milestones'),
+        'the form of the new milestone of the leg A wrote to the database',
+      ).toEqual([]);
+
+      // THE ROWS OF THE FAKE ARE UNCHANGED.
+      expect(state.milestones).toHaveLength(1);
+      expect(state.milestones[0].id).toBe(MILESTONE_ONE.id);
+      expect(state.milestones[0].comment).toBe('E2E mocked milestone');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE FORM OF THE LEG A IS GONE - the form of the leg B took its place
+    // once the paint of the second form landed.
+    await expect(page.locator(FORM.milestoneAdd)).toHaveCount(1);
+  });
+
+  test('PR22-D22: the edit form of milestone 1 sends NO write once milestone 2 opened its own edit', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    // THE TIMELINE OF THE LEG OF THIS LOAD - the milestone of the fake hangs
+    // on the leg of the ACTIVE load, so the leg of the draft load had no
+    // milestone at all and the form of the edit could never exist.  There are
+    // TWO milestones now: the form of the edit of the first one may only be
+    // closed by the form of the edit of the second one.
+    state.milestones = [{ ...MILESTONE_ONE, leg_id: LEG_TWO.id }, MILESTONE_EARLY];
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    // THE BUTTONS OF THE ROWS OF THE TIMELINE - the rows carry the id of the
+    // milestone and the buttons are in the order of the reader.
+    const editButtons = page.locator('tr[data-id]').getByRole('button', { name: /^edit$/i });
+
+    // THE EDIT OF THE FIRST MILESTONE.
+    await editButtons.first().click();
+
+    const form = page.locator(FORM.milestoneEdit).first();
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of the type or of the
+    // moment may never hide the defect that is proved here.
+    await form.locator('input[name="comment"]').fill('E2E edited milestone of the first form');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the second form cannot
+    // land and the form of the first milestone stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE EDIT OF THE SECOND MILESTONE - the variable of the app points at
+      // the second milestone now while the form of the first one is still on
+      // the screen.
+      await editButtons.nth(1).click();
+
+      // THE PAINT THAT THE SECOND FORM ASKED FOR IS HELD: the form of the
+      // first milestone is STILL on the screen and the window of the stale
+      // save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the form of the edit of the first milestone is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'leg_milestones');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the form of the edit of the first milestone sent a write of the milestones',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the milestones.
+      expect(
+        insertCallsOf(state, 'leg_milestones'),
+        'the form of the edit of the first milestone wrote to the database',
+      ).toEqual([]);
+      expect(
+        patchCallsOf(state, 'leg_milestones'),
+        'the form of the edit of the first milestone wrote to the database',
+      ).toEqual([]);
+
+      // THE ROWS OF THE FAKE ARE UNCHANGED.
+      expect(state.milestones).toHaveLength(2);
+      expect(state.milestones[0].id).toBe(MILESTONE_ONE.id);
+      expect(state.milestones[0].comment).toBe('E2E mocked milestone');
+      expect(state.milestones[1].id).toBe(MILESTONE_EARLY.id);
+      expect(state.milestones[1].comment).toBe('E2E mocked earlier milestone');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE FORM OF THE FIRST MILESTONE IS GONE - the form of the second
+    // milestone took its place once the paint of the second form landed.
+    await expect(page.locator(FORM.milestoneEdit)).toHaveCount(1);
+  });
 });

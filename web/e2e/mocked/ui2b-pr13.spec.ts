@@ -484,6 +484,10 @@ test.describe('PR13 - the money of a leg', () => {
 
     await moneyForm(page, 1, 'edit').getByRole('button', { name: /^save$/i }).click();
 
+    // THE PATCH IS ON ITS WAY WHEN THE CLICK RETURNS - the log of the fake is
+    // waited for before the log is read.
+    await expect.poll(() => patchCallsOf(state, 'leg_financials').length).toBe(1);
+
     // THE VALUE THAT WAS TYPED WENT OUT
     const calls = patchCallsOf(state, 'leg_financials');
 

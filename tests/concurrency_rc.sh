@@ -28,7 +28,9 @@
 #      exit code 1.
 #   2. MISSING - the LAST result of the script (the "no milestone was stored
 #      under the load that was locked") is not printed at all - every branch
-#      of it is gone.  The contract demands: 15 results and the exit code 1
+#      of it is gone AND the marker of the normal end that follows it is gone
+#      with it: the copy is truncated and it never reaches `race_completed`.
+#      The contract demands: 15 results and the exit code 1
 #      - a result that is MISSING is a failure too.
 #   3. DUPLICATE - the LAST result of the script is printed a SECOND time,
 #      after the script has finished its work normally.  Every one of the
@@ -238,8 +240,11 @@ check "$( [ "$rc_not_ok" = "1" ] && echo yes || echo no )" \
 # CASE 2 - MISSING
 #
 #   The LAST result of the script is gone: every branch that prints it is
-#   gone and the script runs to its end.  The result that is MISSING is a
-#   failure too - and the exit code has to say so.
+#   gone AND the marker of the normal end that follows it is gone too - the
+#   copy is truncated BEFORE the end of the file and it never reaches
+#   `race_completed=true`.  The result that is MISSING is a failure too - and
+#   the exit code has to say so.  Only the case SHORT below reaches the
+#   marker of the normal end.
 # ---------------------------------------------------------------------------
 copy_missing="$work/concurrency_missing.sh"
 cp "$RACE" "$copy_missing"
@@ -248,7 +253,9 @@ phrase='CL3-S1: no milestone was stored under the load that was locked'
 
 # THE LAST BLOCK OF THE SCRIPT - the block that prints the last result is the
 # last block that the script has and it is removed WHOLE: every branch of it
-# is gone and the script still runs to its end.
+# is gone AND the marker of the normal end (`race_completed=true`) that
+# follows it is gone with it - the copy is truncated there and it does NOT
+# run to its end.  Only the case SHORT below still reaches the marker.
 last_if="$(grep -n '^if ' "$copy_missing" | tail -n 1 | cut -d: -f1)"
 
 matched_missing="$(grep -Fc "$phrase" "$copy_missing" || true)"

@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { liveSuffix, makeAndActivateOpenLoad, makeReadyDraftLoad } from './support/live-load';
+
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-2A.
 //
@@ -276,7 +278,11 @@ test.describe('the create and the activation of a load - UI-2A', () => {
     skipWithout('OPERATIONS');
 
     await login(page, 'OPERATIONS');
-    await openLoad(page, NOTES.validLc);
+
+    // THE SEEDED READY DRAFT IS SINGLE-USE AND THE SEED IS INSERT-ONLY, SO
+    // THE TEST MAKES ITS OWN READY DRAFT THROUGH THE REAL INTERFACE.
+    const notes = `E2E ui2a ready ${liveSuffix()}`;
+    await makeReadyDraftLoad(page, notes);
 
     await page.getByRole('button', { name: /^activate$/i }).click();
 
@@ -379,9 +385,18 @@ test.describe('the fields of BE-1 and the timeline - UI-2A', () => {
     skipWithout('OPERATIONS');
 
     await login(page, 'OPERATIONS');
-    await openLoad(page, NOTES.open);
 
-    await expect(page.getByText('E2E-REF-001')).toBeVisible();
+    // THE EDIT CONSUMES THE SEEDED REFERENCE, SO EVERY RUN MAKES ITS OWN
+    // LOAD AND ITS OWN REFERENCE.
+    const suffix = liveSuffix();
+    const notes = `E2E ui2a be1 ${suffix}`;
+    const first = `E2E-REF-PR22-${suffix}`;
+    const second = `E2E-REF-PR22-${suffix}-B`;
+
+    await makeAndActivateOpenLoad(page, notes, first);
+    await openLoad(page, notes);
+
+    await expect(page.getByText(first)).toBeVisible();
 
     await page.getByRole('button', { name: /^edit$/i }).first().click();
 
@@ -389,20 +404,20 @@ test.describe('the fields of BE-1 and the timeline - UI-2A', () => {
 
     await expect(form.getByText(/up to 200 characters/i)).toBeVisible();
 
-    await form.locator('input[name="customer_reference"]').fill('E2E-REF-002');
+    await form.locator('input[name="customer_reference"]').fill(second);
     await form.getByRole('button', { name: /^save$/i }).click();
 
     // THE SAVE MUST FINISH BEFORE THE RELOAD - toHaveCount(0) on the alert
     // is already true while the write is still on its way, so wait for the
     // form to close and for the new value to be on the screen first.
     await expect(page.locator('form[data-form="load-edit"]')).toHaveCount(0);
-    await expect(page.getByText('E2E-REF-002')).toBeVisible();
+    await expect(page.getByText(second)).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
 
     // THE CHANGE SURVIVES A RELOAD
     await page.reload();
 
-    await expect(page.getByText('E2E-REF-002')).toBeVisible();
+    await expect(page.getByText(second)).toBeVisible();
   });
 
   test('a text of 201 characters is refused by the database and shown unchanged', async ({ page }) => {

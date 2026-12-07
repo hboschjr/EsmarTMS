@@ -108,6 +108,10 @@ for f in tests/[0-9]*.sql; do
 done
 
 # --- 5. concurrency ---------------------------------------------------------
+#
+# The counts of the result lines are NOT the whole contract: the status the
+# child ended with is part of it too.  A child that printed all of its
+# results and then CRASHED did not pass - and the runner says so.
 echo
 # the number of expected result lines is declared in tests/concurrency.sh
 cplan="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$REPO_ROOT/tests/concurrency.sh" \
@@ -115,6 +119,7 @@ cplan="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$REPO_ROOT/tests/c
 [ -n "$cplan" ] || cplan=1
 echo "-- running tests/concurrency.sh (planned $cplan)"
 cout="$(bash tests/concurrency.sh 2>&1)"
+crc=$?
 printf '%s\n' "$cout"
 cok="$(printf '%s\n' "$cout" | grep -c '^ok ' || true)"
 cnok="$(printf '%s\n' "$cout" | grep -c '^not ok ' || true)"
@@ -127,7 +132,22 @@ total_planned=$((total_planned + cplan))
 total_ok=$((total_ok + cok))
 total_failed=$((total_failed + cnok + cmissing))
 
+# THE STATUS OF THE CHILD IS PART OF THE PLAN
+#   The counts of the result lines are not the whole contract: the status the
+#   child ended with is part of it too.  A child that CRASHED after it printed
+#   all of its results did not pass - the results that were printed before the
+#   crash do not prove that the race passed.  The status is NOT counted as a
+#   result line: the line below does not start with "ok " nor with "not ok "
+#   and the counts of the results stay exactly what they are.
+if [ "$crc" -ne 0 ]; then
+  echo "not counted - tests/concurrency.sh exited with status $crc after its results"
+  total_failed=$((total_failed + 1))
+fi
+
 # --- 6 - the UPGRADE test ----------------------------------------------------
+#
+# The status of the upgrade child is part of the plan on its own and
+# INDEPENDENTLY of the status of the race child.
 #
 # The upgrade test builds its OWN scratch databases (FIVE of them: the legacy
 # upgrade, the staged upgrade of the round 5, the clean upgrade, the expected
@@ -144,6 +164,7 @@ uplan="$(grep -m1 -E '^#[[:space:]]*plan:[[:space:]]*[0-9]+' "$REPO_ROOT/tests/u
 [ -n "$uplan" ] || uplan=1
 echo "-- running tests/upgrade.sh (planned $uplan)"
 uout="$(bash tests/upgrade.sh 2>&1)"
+urc=$?
 printf '%s\n' "$uout"
 uok="$(printf '%s\n' "$uout" | grep -c '^ok ' || true)"
 unok="$(printf '%s\n' "$uout" | grep -c '^not ok ' || true)"
@@ -155,6 +176,16 @@ fi
 total_planned=$((total_planned + uplan))
 total_ok=$((total_ok + uok))
 total_failed=$((total_failed + unok + umissing))
+
+# THE STATUS OF THE CHILD IS PART OF THE PLAN
+#   The same contract as the race child above and INDEPENDENTLY of it: the
+#   status of the upgrade child is part of the plan on its own.  The line
+#   below is not a result line - it does not start with "ok " nor with
+#   "not ok " - so the counts of the results stay exactly what they are.
+if [ "$urc" -ne 0 ]; then
+  echo "not counted - tests/upgrade.sh exited with status $urc after its results"
+  total_failed=$((total_failed + 1))
+fi
 
 # --- summary ----------------------------------------------------------------
 echo

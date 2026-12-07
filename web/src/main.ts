@@ -425,6 +425,24 @@ let editingClosedLoad = false;
 let editingClosedLeg: string | null = null;
 
 /**
+ * THE GENERATION OF EVERY OPEN FORM
+ *
+ * A CLOSE MAKES THE OPEN THAT IS ON ITS WAY STALE
+ *   An open reads the server before it paints its form, and the read takes
+ *   time: the reader may close the form in the meantime.  The generation of
+ *   the form is remembered BEFORE the read, and an open that comes late is
+ *   thrown away when the generation has moved on - a closed form may never
+ *   come back and it may never save itself.
+ *
+ *   The generation moves on when a form is CLOSED - and never when a form is
+ *   opened.
+ */
+let createOpenGeneration = 0;
+let addLegOpenGeneration = 0;
+let grantOpenGeneration = 0;
+let closedLegOpenGeneration = 0;
+
+/**
  * THE REFUSAL OF THE EDIT OF A CLOSED ROW THAT IS HELD
  *
  * THE GRANT CARRIES THE REFUSAL THAT BROUGHT THE READER HERE
@@ -525,10 +543,13 @@ let lockedLegDraft: LockedLegDraft | null = null;
  *   the reader that is gone made.
  */
 function clearUi3Forms(): void {
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  grantOpenGeneration += 1;
   granting = false;
   overrideDraft = null;
   editingClosedLoad = false;
   lockedLoadDraft = null;
+  closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
 
@@ -925,6 +946,12 @@ function paint(node: HTMLElement): boolean {
   // row any more (KM1).
   if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return false;
 
+  // THE DAYS OF THE FORMS THAT ARE OPEN ARE READ HERE - the paint builds the
+  // control of the day again and the control that comes knows NOTHING of the
+  // day that the reader typed in half: the evidence is read BEFORE the old
+  // controls go away.
+  captureTheOpenDaysBeforeTheyGo(app);
+
   // THE PAGE IS REPLACED - the browser commits the controls that go away, and
   // that commit is NOT the typing of the reader.
   painting = true;
@@ -1230,10 +1257,18 @@ function wordsOf(error: unknown): string {
 async function handleCreateOpen(): Promise<void> {
   actionMessage = null;
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // customers, because the read takes time and the form may be closed while
+  // the read is on its way.
+  const generation = createOpenGeneration;
+
   try {
     const customers = await fetchCustomers();
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== createOpenGeneration) return;
 
     customersOfTheForm = customers;
     creating = true;
@@ -1252,6 +1287,8 @@ async function handleCreateOpen(): Promise<void> {
  * Throws the form of a new load away - NOTHING is written.
  */
 function handleCancelCreate(): void {
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  createOpenGeneration += 1;
   creating = false;
   createDraft = null;
   actionMessage = null;
@@ -1306,6 +1343,13 @@ const DAY_REFUSAL = 'Enter the date in full, or clear the field.';
  */
 async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!creating) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -1375,6 +1419,8 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
       return;
     }
 
+    // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    createOpenGeneration += 1;
     creating = false;
 
     // THE LOAD WAS MADE - the draft of the form is thrown away with it.
@@ -1396,10 +1442,18 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
 async function handleAddLegOpen(): Promise<void> {
   actionMessage = null;
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // transporters, because the read takes time and the form may be closed while
+  // the read is on its way.
+  const generation = addLegOpenGeneration;
+
   try {
     const transporters = await fetchTransporters();
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== addLegOpenGeneration) return;
 
     transportersOfTheForm = transporters;
     addingLeg = true;
@@ -1418,6 +1472,8 @@ async function handleAddLegOpen(): Promise<void> {
  * Throws the form of a new leg away - NOTHING is written.
  */
 function handleCancelAddLeg(): void {
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  addLegOpenGeneration += 1;
   addingLeg = false;
   actionMessage = null;
 
@@ -1441,6 +1497,13 @@ async function handleSaveLeg(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!addingLeg) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -1470,6 +1533,8 @@ async function handleSaveLeg(
       return;
     }
 
+    // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    addLegOpenGeneration += 1;
     addingLeg = false;
 
     // THE READ AGAIN - the interface never believes its own state.
@@ -1605,6 +1670,13 @@ function handleCancelEdit(): void {
 async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!editing) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -1707,6 +1779,13 @@ async function handleSaveLegEdit(
 ): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!editing) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -1806,6 +1885,13 @@ async function handleSaveMilestone(
 ): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (addingMilestoneFor !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -1862,6 +1948,13 @@ async function handleSaveMilestoneEdit(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (editingMilestone !== milestoneId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -2141,6 +2234,13 @@ async function handleSaveFinancialAdd(
 ): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (addingFinancialFor !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -2223,6 +2323,13 @@ async function handleSaveFinancialEdit(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (editingFinancialFor !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -2507,10 +2614,18 @@ async function handleGrantOpen(): Promise<void> {
   const loadId = loadOfTheScreen?.id ?? '';
   const stamp = takeScreenStamp();
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // trucks, because the read takes time and the form may be closed while the
+  // read is on its way.
+  const generation = grantOpenGeneration;
+
   try {
     await readVehiclesOfTheLegs(legsOfTheScreen);
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== grantOpenGeneration) return;
 
     // THE READER IS GONE - the page and the session of the grant are not the
     // ones of the reader any more: NOTHING is painted.
@@ -2542,6 +2657,8 @@ async function handleGrantOpen(): Promise<void> {
 function handleCancelGrant(): void {
   if (writing) return;
 
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  grantOpenGeneration += 1;
   granting = false;
   overrideDraft = null;
 
@@ -2576,6 +2693,13 @@ function handleCancelGrant(): void {
  */
 async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!granting) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -2686,6 +2810,9 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
 
     // THE GRANT WAS SAVED - the draft is thrown away with it and the grant
     // that the SERVER stamped is read again.
+    //
+    //   A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    grantOpenGeneration += 1;
     granting = false;
     overrideDraft = null;
 
@@ -2843,6 +2970,13 @@ async function handleSaveClosedLoad(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!editingClosedLoad) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -3031,12 +3165,20 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
   // answer comes.
   const stamp = takeScreenStamp();
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // trucks, because the read takes time and the form may be closed while the
+  // read is on its way.
+  const generation = closedLegOpenGeneration;
+
   try {
     const leg = legsOfTheScreen.find((candidate) => candidate.id === legId);
 
     if (leg) await readVehiclesOfTheLegs([leg]);
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== closedLegOpenGeneration) return;
 
     // THE READER IS GONE - the page and the session are not the ones of the
     // reader any more: NOTHING is painted.
@@ -3082,6 +3224,8 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 function handleCancelClosedLeg(): void {
   if (writing) return;
 
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
   actionMessage = null;
@@ -3147,6 +3291,13 @@ async function handleSaveClosedLeg(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (editingClosedLeg !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -3252,6 +3403,9 @@ async function handleSaveClosedLeg(
     // THE EDIT WAS SAVED - the form closes and the draft is thrown away with
     // it: the reason of the next edit starts empty, because the server stores
     // the reason of the last edit as NULL.
+    //
+    //   A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    closedLegOpenGeneration += 1;
     editingClosedLeg = null;
     lockedLegDraft = null;
 
@@ -4416,12 +4570,84 @@ function captureTheBadInputOfTheDays(
 
   if (form === null) return;
 
+  captureTheBadInputOfTheDaysOfAForm(form, days, flags);
+}
+
+/**
+ * Reads every day of a form and remembers what the browser says about it.
+ *
+ * THE READING IS NOT A CLEAR
+ *   The reading of a form only ADDS a flag: a day that was typed in half keeps
+ *   its flag until THAT day is typed in again, and the reading of a paint may
+ *   never throw a flag away.
+ *
+ * @param form  the form
+ * @param days  the days of the form
+ * @param flags the flags of the form
+ */
+function captureTheBadInputOfTheDaysOfAForm(
+  form: HTMLFormElement,
+  days: readonly string[],
+  flags: Set<string>,
+): void {
   for (const name of days) {
     const control = form.elements.namedItem(name);
 
     if (!(control instanceof HTMLInputElement)) continue;
 
     captureTheBadInput(flags, days, name, control.validity.badInput);
+  }
+}
+
+/**
+ * Reads the days of the forms that are OPEN before a paint takes their
+ * controls away.
+ *
+ * THE EVIDENCE OF A HALF TYPED DAY IS IN THE CONTROL THAT GOES AWAY
+ *   A repaint of the screen builds the control of the day again and the
+ *   control that comes knows NOTHING of the day that the reader typed in half:
+ *   the flag of the browser of THAT control is the only evidence of it, and the
+ *   paint takes it away.  The days of the forms that are open are therefore
+ *   read HERE, BEFORE the paint - and the reading only ADDS a flag: it never
+ *   throws a flag away.
+ *
+ * THE FORMS THAT ARE READ
+ *   Only the forms that are open are read: the form of the truck, the form of
+ *   the driver and the form of the document that is on the screen.  A form of
+ *   another open is not read, and a form that is closed is not read either.
+ *
+ * @param root the node whose forms are read
+ */
+function captureTheOpenDaysBeforeTheyGo(root: ParentNode): void {
+  for (const form of root.querySelectorAll<HTMLFormElement>('form[data-form]')) {
+    const scope = form.getAttribute('data-form') ?? '';
+
+    // THE TRUCK THAT IS OPEN.
+    if (truckForm !== null && scope === truckForm.scope && isTheFormOfTheUi5Open(form)) {
+      captureTheBadInputOfTheDaysOfAForm(form, TRUCK_DAYS, truckBadInput);
+
+      continue;
+    }
+
+    // THE DRIVER THAT IS OPEN.
+    if (driverForm !== null && scope === driverForm.scope && isTheFormOfTheUi5Open(form)) {
+      captureTheBadInputOfTheDaysOfAForm(form, DRIVER_DAYS, driverBadInput);
+
+      continue;
+    }
+
+    // THE DOCUMENT THAT IS OPEN - the scope of the form of a document is the
+    // name that the form carries, and the Save of the form knows its own form
+    // by that name.
+    //
+    //   THE TOKEN OF UI-6 IS NOT ASKED FOR - the token of the open moves with a
+    //   sign-in, and a sign-in of the SAME reader paints the screen again: the
+    //   form that is on the screen is the form of that reader and the day that
+    //   he typed in half belongs to it.  A reader that is GONE throws the forms
+    //   of UI-6 away, and then there is no form to read at all.
+    if (complianceFormOpen !== null && scope === complianceScopeOf(complianceFormOpen)) {
+      captureTheBadInputOfTheDaysOfAForm(form, COMPLIANCE_DAYS, complianceBadInput);
+    }
   }
 }
 
@@ -5593,6 +5819,11 @@ function paintTheSectionOfTheDocuments(
 
   // E12 - the forms of the section carry the token of the open of NOW.
   stampTheUi6OpenToken(section);
+
+  // THE DAYS OF THE FORM THAT IS OPEN ARE READ HERE - the section is replaced
+  // and the control of the day is built again: the evidence of the day that
+  // the reader typed in half is read BEFORE the old controls go away.
+  captureTheOpenDaysBeforeTheyGo(holder);
 
   // THE COMMIT OF THE BROWSER - the section is replaced and the browser
   // commits the controls that go away: that commit is NOT the typing of the
@@ -8383,8 +8614,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     //   screen: it carries the work of the reader that is not there any more
     //   - the values that were typed - and the next reader opens the form
     //   again with the values that HE has.
+    // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    createOpenGeneration += 1;
     creating = false;
     editing = false;
+    addLegOpenGeneration += 1;
     addingLeg = false;
     addingMilestoneFor = null;
     editingMilestone = null;
@@ -8530,11 +8764,14 @@ onRouteChange(() => {
   //   comes.  A refusal keeps the values that were typed on the form that was
   //   refused - and this is a ROUTE that changed, so the form of that page
   //   is gone and its draft goes with it.
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  createOpenGeneration += 1;
   creating = false;
   editing = false;
   createDraft = null;
   editDraft = null;
   editValueTyped = false;
+  addLegOpenGeneration += 1;
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;

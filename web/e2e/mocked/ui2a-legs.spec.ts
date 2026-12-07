@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // THE LEGS OF A LOAD - UI-2A.
@@ -30,12 +30,16 @@ import {
   DRIVER_TWO,
   freshState,
   holdPickList,
+  holdTable,
   installMock,
   insertCallsOf,
+  LEG_ONE,
+  LEG_TWO,
   LOAD_DRAFT,
   patchCallsOf,
   TRANSPORTER_ONE,
   TRANSPORTER_TWO,
+  type MockState,
   VEHICLE_ONE,
   VEHICLE_TWO,
 } from './support/supabase-mock';
@@ -513,5 +517,244 @@ test.describe('the legs of a load', () => {
     await expect(leg.getByText('E2E Test Added Loading Address', { exact: true })).toBeVisible();
     await expect(leg.getByText('E2E Test Added Offloading Address', { exact: true })).toBeVisible();
     await expect(leg.getByText('E2E Test Driver One', { exact: false })).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR22-D1: THE CANCEL OF THE FORM OF A NEW LEG INVALIDATES THE FORM.
+//
+// WHAT IS PROVED HERE
+//   The Cancel of the form of a new leg throws the form away - NOTHING is
+//   written.  The paint of the Cancel asks the server for the load and for its
+//   legs again and THOSE answers are HELD in this test: the paint cannot land
+//   and the cancelled form is STILL on the screen, with its values and with
+//   its Save.
+//
+//   The Save of that form must write NOTHING: the form was thrown away, so
+//   there is no leg to add and the reader must be told exactly
+//   "No change was saved.".
+//
+//   THE RED OF THIS TEST ON THE PRODUCT CODE OF MAIN
+//     The Save of the cancelled form POSTs the legs: the write goes out and
+//     the test fails on the assertion about the write.
+// ---------------------------------------------------------------------------
+
+/**
+ * The number of the requests of one method to one table of the fake - the
+ * requests are in the log BEFORE the answer is held, so a held read is counted
+ * here and not in the counters of the answers.
+ *
+ * @param state  the state of the fake
+ * @param table  the table
+ * @param method the method of the request
+ * @returns the number of the requests
+ */
+function requestsToTheTable(state: MockState, table: string, method: string): number {
+  return state.requests.filter(
+    (request) => request.table === table && request.method === method,
+  ).length;
+}
+
+/**
+ * Waits for a write of the browser to a table of the fake and tells whether it
+ * came.  A red run fails fast: the write of the defect arrives at once and the
+ * answer of the fake is the barrier of the log that is read afterwards.
+ *
+ * @param page    the page of the browser
+ * @param table   the table of the write
+ * @param timeout how long the barrier waits for a write that must never come
+ * @returns true when a POST or a PATCH of the table came
+ */
+function aWriteCameTo(page: Page, table: string, timeout = 4000): Promise<boolean> {
+  return page
+    .waitForResponse(
+      (answer) =>
+        answer.url().includes(`/rest/v1/${table}`) &&
+        ['POST', 'PATCH'].includes(answer.request().method()),
+      { timeout },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+test.describe('PR22-D1: the CANCELLED form of a new leg writes NOTHING', () => {
+  test('PR22-D1: the CANCELLED form of a new leg sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    await addLegButton(page).click();
+
+    const form = page.locator(FORM.legAdd);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never hide
+    // the defect that is proved here.
+    await form.locator('select[name="transporter_id"]').selectOption(TRANSPORTER_ONE.id);
+    await form.locator('select[name="vehicle_id"]').selectOption(VEHICLE_ONE.id);
+    await form.locator('input[name="delivery_date"]').fill('2030-02-02');
+    await form.locator('input[name="loading_address"]').fill('E2E Test Cancelled Depot');
+    await form.locator('input[name="offloading_address"]').fill('E2E Test Cancelled Port');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the Cancel cannot land
+    // and the cancelled form stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE CANCEL OF THAT FORM.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of the new leg is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'legs');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(await wrote, 'the CANCELLED form of a new leg sent a write of the legs').toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the legs.
+      expect(insertCallsOf(state, 'legs'), 'the CANCELLED form of a new leg wrote to the database').toEqual([]);
+      expect(patchCallsOf(state, 'legs'), 'the CANCELLED form of a new leg wrote to the database').toEqual([]);
+
+      // THE ROWS OF THE FAKE ARE UNCHANGED.
+      expect(state.legs).toHaveLength(2);
+      expect(state.legs.map((leg) => leg.id)).toEqual([LEG_ONE.id, LEG_TWO.id]);
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR22-D2: THE CANCEL OF THE FORM OF THE EDIT OF A LEG INVALIDATES THE FORM.
+//
+// WHAT IS PROVED HERE
+//   The Cancel of the form of the addresses and the driver of a leg throws the
+//   form away - NOTHING is written.  The paint of the Cancel asks the server
+//   for the load and for its legs again and THOSE answers are HELD in this
+//   test: the paint cannot land and the cancelled form is STILL on the screen,
+//   with its values and with its Save.
+//
+//   The Save of that form must write NOTHING: the form was thrown away, so
+//   there is no leg to change and the reader must be told exactly
+//   "No change was saved.".
+//
+//   THE RED OF THIS TEST ON THE PRODUCT CODE OF MAIN
+//     The Save of the cancelled form PATCHs the legs: the write goes out and
+//     the test fails on the assertion about the write.
+// ---------------------------------------------------------------------------
+
+test.describe('PR22-D2: the CANCELLED form of the edit of a leg writes NOTHING', () => {
+  test('PR22-D2: the CANCELLED form of the edit of a leg sends NO write when Save is pressed again', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    // THE EDIT OF THE LOAD OPENS THE FORM OF THE LEG AS WELL - the flag of
+    // the screen is one - and the form that is filled below is the form of the
+    // leg, NOT the form of the load.
+    await loadEditButton(page).click();
+
+    const form = page.locator(FORM.legEdit);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never hide
+    // the defect that is proved here.
+    await form.locator('input[name="loading_address"]').fill('E2E Cancelled Loading Address');
+    await form.locator('input[name="offloading_address"]').fill('E2E Cancelled Offloading Address');
+
+    // THE READS OF THE DETAIL ARE HELD - the paint of the Cancel cannot land
+    // and the cancelled form stays on the screen.
+    const releaseLoads = holdTable(state, 'loads');
+    const releaseLegs = holdTable(state, 'legs');
+
+    try {
+      const readsBefore = requestsToTheTable(state, 'loads', 'GET');
+
+      // THE CANCEL OF THAT FORM.
+      await form.getByRole('button', { name: /^cancel$/i }).click();
+
+      // THE PAINT THAT THE CANCEL ASKED FOR IS HELD: the cancelled form is
+      // STILL on the screen and the window of the stale save exists.
+      await expect
+        .poll(() => requestsToTheTable(state, 'loads', 'GET'))
+        .toBeGreaterThan(readsBefore);
+
+      await expect(
+        form,
+        'the cancelled form of the edit of the leg is NOT on the screen any more - the window of the stale save does not exist',
+      ).toBeVisible();
+
+      // THE BARRIER OF THE NOTHING - a write that must never come.
+      const wrote = aWriteCameTo(page, 'legs');
+
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      expect(
+        await wrote,
+        'the CANCELLED form of the edit of a leg sent a write of the legs',
+      ).toBe(false);
+
+      // NOTHING WAS WRITTEN - no INSERT and no PATCH of the legs.
+      expect(insertCallsOf(state, 'legs'), 'the CANCELLED form of the edit of a leg wrote to the database').toEqual([]);
+      expect(patchCallsOf(state, 'legs'), 'the CANCELLED form of the edit of a leg wrote to the database').toEqual([]);
+
+      // THE ROW OF THE FAKE IS UNCHANGED.
+      const row = state.legs.find((leg) => leg.id === LEG_TWO.id);
+
+      expect(row?.loading_address).toBe('E2E Test Loading Address');
+      expect(row?.offloading_address).toBe('E2E Test Port');
+
+      // AND THE READER IS TOLD THAT NOTHING WAS SAVED.
+      await expect(form.locator('[role="alert"]')).toHaveCount(1);
+      await expect(form.locator('[role="alert"]')).toHaveText('No change was saved.');
+    } finally {
+      releaseLegs();
+      releaseLoads();
+    }
+
+    // THE CANCELLED FORM IS GONE once the paint of the Cancel lands.
+    await expect(form).toHaveCount(0);
   });
 });

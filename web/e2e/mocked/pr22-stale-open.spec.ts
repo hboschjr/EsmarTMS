@@ -998,4 +998,118 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
       release();
     }
   });
+
+  test('PR22-D26: a new load form whose Open was still pending is not opened after the reader returned to the list', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE OPEN IS HELD - the read of the form is still pending.
+    const base = gets(state, 'customers');
+
+    const release = once(holdTable(state, 'customers'));
+
+    try {
+      await createLoadButton(page).click();
+
+      // THE OPEN IS REALLY PENDING - this is a HARD expectation.
+      await expect.poll(() => gets(state, 'customers')).toBe(base + 1);
+
+      // THE PAGE IS LEFT IN-APP - the reader goes to another screen.
+      const urlBefore = page.url();
+
+      await page.getByRole('link', { name: /transporters/i }).first().click();
+
+      await expect
+        .poll(() => page.url(), 'the reader did not leave the page of the loads')
+        .not.toBe(urlBefore);
+
+      // THE READER COMES BACK FIRST - to the list of the loads.
+      await page.getByRole('link', { name: /^loads$/i }).first().click();
+
+      await expect.poll(() => page.url()).toContain('/loads');
+
+      // THE LIST OF THE LOADS IS REALLY THERE.
+      await expect(createLoadButton(page)).toBeVisible();
+
+      // THE HELD READ ANSWERS LATE - on the page the reader came back to.
+      release();
+
+      await page.waitForTimeout(800);
+
+      // AND THE FORM OF THE PENDING OPEN IS NOT OPENED.
+      await expect(
+        page.locator(FORM.loadCreate),
+        'the form of a new load was opened after the reader returned to the list',
+      ).toHaveCount(0);
+    } finally {
+      release();
+    }
+  });
+
+  test('PR22-D26: a new leg form whose Open was still pending is not opened after the reader returned to the load', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    // THE OPEN IS HELD - the read of the form is still pending.
+    const base = gets(state, 'transporters');
+
+    const release = once(holdTable(state, 'transporters'));
+
+    try {
+      await addLegButton(page).click();
+
+      // THE OPEN IS REALLY PENDING - this is a HARD expectation.
+      await expect.poll(() => gets(state, 'transporters')).toBe(base + 1);
+
+      // THE PAGE IS LEFT IN-APP - the reader goes back to the list of the loads.
+      await page.getByRole('button', { name: /back to the loads/i }).click();
+
+      await expect
+        .poll(() => page.url(), 'the reader did not leave the page of the load')
+        .not.toContain(`/loads/${LOAD_DRAFT.id}`);
+
+      // THE READER COMES BACK FIRST - to the load.
+      const loadNotes = (LOAD_DRAFT as unknown as { notes?: string }).notes;
+
+      const rows = page.getByRole('row');
+
+      const rowOfTheLoad =
+        typeof loadNotes === 'string' && loadNotes.length > 0
+          ? rows.filter({ hasText: loadNotes }).first()
+          : rows.nth(1);
+
+      await rowOfTheLoad.click();
+
+      await expect.poll(() => page.url()).toContain(`/loads/${LOAD_DRAFT.id}`);
+
+      // THE HELD READ ANSWERS LATE - on the page the reader came back to.
+      release();
+
+      await page.waitForTimeout(800);
+
+      // AND THE FORM OF THE PENDING OPEN IS NOT OPENED.
+      await expect(
+        page.locator(FORM.legAdd),
+        'the form of a new leg was opened after the reader returned to the load',
+      ).toHaveCount(0);
+    } finally {
+      release();
+    }
+  });
 });

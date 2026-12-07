@@ -134,7 +134,12 @@ import {
   validatePodItem,
 } from './customers';
 import type { ContactValues, CustomerValues, PodItemValues } from './customers';
-import { captureTheBadInput, isFullDay, rememberTheBadInput } from './date-input';
+import {
+  captureTheBadInput,
+  carriesTheEvidenceOfAClear,
+  isFullDay,
+  rememberTheBadInput,
+} from './date-input';
 import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
@@ -277,6 +282,14 @@ if (!root) {
 }
 
 const app = root as HTMLElement;
+
+// THE LISTENER OF THE DAYS OF THE FOUR FORMS - it is registered ONCE, on the
+// root of the application, and it hears the typing of EVERY form: the form
+// says which days it has and the state of the screen says which leg it is.
+// The listener is in the CAPTURE phase, so it hears the event of a day before
+// the form itself hears it.
+app.addEventListener('input', rememberTheBadInputOfTheDaysOfTheForms, true);
+app.addEventListener('change', rememberTheBadInputOfTheDaysOfTheForms, true);
 
 /** The session of the browser - null when nobody is signed in. */
 let session: Session | null = null;
@@ -552,6 +565,9 @@ function clearUi3Forms(): void {
   closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
+
+  // THE FLAGS OF THE DAYS OF THE FOUR FORMS - they die with the forms.
+  dayFlagsOfTheForms.clear();
 
   // THE REFUSAL THAT WAS HELD - it is the refusal of a reader that is gone.
   heldRefusal = null;
@@ -2025,6 +2041,10 @@ function handleAddFinancialOpen(legId: string): void {
   financialEditDraft = null;
   financialAddTouched.clear();
   financialEditTouched.clear();
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2043,6 +2063,10 @@ function handleCancelFinancialAdd(): void {
   addingFinancialFor = null;
   financialAddDraft = null;
   financialAddTouched.clear();
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2081,6 +2105,10 @@ function handleEditFinancialOpen(legId: string): void {
   financialEditDraft = null;
   financialAddTouched.clear();
   financialEditTouched.clear();
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2099,6 +2127,10 @@ function handleCancelFinancialEdit(): void {
   editingFinancialFor = null;
   financialEditDraft = null;
   financialEditTouched.clear();
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2173,6 +2205,7 @@ function clearFinancialDrafts(): void {
   financialEditDraft = null;
   financialAddTouched.clear();
   financialEditTouched.clear();
+  dayFlagsOfTheForms.clear();
 }
 
 /**
@@ -2251,8 +2284,22 @@ async function handleSaveFinancialAdd(
     // refused HERE, in front of the reader, and NOTHING goes out - a write
     // that carries rate_date NULL clears the day of the row without the
     // reader ever asking for it.
-    if (financialAddDraft?.legId === legId && financialAddDraft.rateDateBadInput) {
-      actionMessage = { scope: `financial-add:${legId}`, text: RATE_DATE_REFUSAL };
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheMoney = `financial-add:${legId}`;
+    const daysOfTheMoney = daysOfTheForm(scopeOfTheMoney);
+    const formOfTheMoney = button.closest('form');
+
+    if (formOfTheMoney !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheMoney, daysOfTheMoney, flagsOf(scopeOfTheMoney));
+    }
+
+    if (flagsOf(scopeOfTheMoney).has('rate_date')) {
+      actionMessage = { scope: scopeOfTheMoney, text: RATE_DATE_REFUSAL };
 
       await render();
 
@@ -2341,8 +2388,22 @@ async function handleSaveFinancialEdit(
     // refused HERE, in front of the reader, and NOTHING goes out - a write
     // that carries rate_date NULL clears the day of the row without the
     // reader ever asking for it.
-    if (financialEditDraft?.legId === legId && financialEditDraft.rateDateBadInput) {
-      actionMessage = { scope: `financial-edit:${legId}`, text: RATE_DATE_REFUSAL };
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheMoney = `financial-edit:${legId}`;
+    const daysOfTheMoney = daysOfTheForm(scopeOfTheMoney);
+    const formOfTheMoney = button.closest('form');
+
+    if (formOfTheMoney !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheMoney, daysOfTheMoney, flagsOf(scopeOfTheMoney));
+    }
+
+    if (flagsOf(scopeOfTheMoney).has('rate_date')) {
+      actionMessage = { scope: scopeOfTheMoney, text: RATE_DATE_REFUSAL };
 
       await render();
 
@@ -2883,6 +2944,9 @@ function handleEditClosedLoad(): void {
 
   editingClosedLoad = true;
 
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  dayFlagsOfTheForms.clear();
+
   void render();
 }
 
@@ -2898,6 +2962,10 @@ function handleCancelClosedLoad(): void {
 
   editingClosedLoad = false;
   lockedLoadDraft = null;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the refusal belonged to
@@ -3027,8 +3095,30 @@ async function handleSaveClosedLoad(
     //   THE READER IS TOLD AT ONCE - nothing was written, so the page that is on
     //   the screen knows its own data already: the reader reads the refusal
     //   without waiting for a read of the server.
-    if ([...lockedLoadDraft.badInput].some((field) => touched.has(field))) {
-      actionMessage = { scope: 'load-locked-edit', text: DATE_REFUSAL };
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheClosedLoad = 'load-locked-edit';
+    const daysOfTheClosedLoad = daysOfTheForm(scopeOfTheClosedLoad);
+    const formOfTheClosedLoad = button.closest('form');
+
+    if (formOfTheClosedLoad !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheClosedLoad,
+        daysOfTheClosedLoad,
+        flagsOf(scopeOfTheClosedLoad),
+      );
+    }
+
+    if (
+      daysOfTheClosedLoad.some(
+        (field) => touched.has(field) && flagsOf(scopeOfTheClosedLoad).has(field),
+      )
+    ) {
+      actionMessage = { scope: scopeOfTheClosedLoad, text: DATE_REFUSAL };
 
       paintTheLoadOnTheScreen();
 
@@ -3123,6 +3213,9 @@ async function handleSaveClosedLoad(
     editingClosedLoad = false;
     lockedLoadDraft = null;
 
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    dayFlagsOfTheForms.clear();
+
     // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the edit that brought it
     // is saved and it is not there any more.
     heldRefusal = null;
@@ -3194,6 +3287,9 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 
     editingClosedLeg = legId;
 
+    // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+    dayFlagsOfTheForms.clear();
+
     // THE REFUSAL THAT WAS HELD BELONGS TO THE EDIT THAT BROUGHT IT - the
     // refusal of the closed leg A is not the refusal of the closed leg B: the
     // grant that is still open may not show the refusal of an edit that is
@@ -3228,6 +3324,10 @@ function handleCancelClosedLeg(): void {
   closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the refusal belonged to
@@ -3341,7 +3441,29 @@ async function handleSaveClosedLeg(
     //   THE READER IS TOLD AT ONCE - nothing was written, so the page that is on
     //   the screen knows its own data already: the reader reads the refusal
     //   without waiting for a read of the server.
-    if ([...lockedLegDraft.badInput].some((field) => touched.has(field))) {
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheClosedLeg = scope;
+    const daysOfTheClosedLeg = daysOfTheForm(scopeOfTheClosedLeg);
+    const formOfTheClosedLeg = button.closest('form');
+
+    if (formOfTheClosedLeg !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheClosedLeg,
+        daysOfTheClosedLeg,
+        flagsOf(scopeOfTheClosedLeg),
+      );
+    }
+
+    if (
+      daysOfTheClosedLeg.some(
+        (field) => touched.has(field) && flagsOf(scopeOfTheClosedLeg).has(field),
+      )
+    ) {
       actionMessage = { scope, text: DAY_REFUSAL };
 
       paintTheLoadOnTheScreen();
@@ -3408,6 +3530,9 @@ async function handleSaveClosedLeg(
     closedLegOpenGeneration += 1;
     editingClosedLeg = null;
     lockedLegDraft = null;
+
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    dayFlagsOfTheForms.clear();
 
     // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the edit that brought it
     // is saved and it is not there any more.
@@ -4352,6 +4477,159 @@ const DRIVER_DAYS: readonly string[] = ['licence_expiry'];
 const COMPLIANCE_DAYS: readonly string[] = ['expiry_date'];
 
 /**
+ * THE FLAGS OF THE DAYS OF THE FOUR FORMS - the days that were typed in half
+ * and the flag of every one of them.
+ *
+ * THE FLAG SURVIVES THE PAINT
+ *   A paint of the form builds the control of the day again and the control
+ *   that comes knows NOTHING of the day that the reader typed in half: the
+ *   flag of the browser of THAT control is the only evidence of it, and the
+ *   paint takes it away.  The flags of the days therefore live HERE, outside
+ *   the DOM, and the Save of the form reads them.
+ *
+ * THE SCOPE OF A FORM
+ *   The scope is the name of the form with the leg of it: the money of the
+ *   leg A and the money of the leg B are two forms and their days are two
+ *   sets of flags.
+ */
+const dayFlagsOfTheForms = new Map<string, Set<string>>();
+
+/** The day of the money of a leg - the day of the rate. */
+const DAYS_OF_THE_MONEY: readonly string[] = ['rate_date'];
+
+/**
+ * The days of a form - by the scope of the form.
+ *
+ * @param scope the scope of the form
+ * @returns the names of the days of that form
+ */
+function daysOfTheForm(scope: string): readonly string[] {
+  if (scope.startsWith('financial-add:') || scope.startsWith('financial-edit:')) return DAYS_OF_THE_MONEY;
+
+  if (scope === 'load-locked-edit') return LOCKED_LOAD_MOMENTS;
+
+  if (scope.startsWith('leg-locked-edit:')) return LOCKED_LEG_MOMENTS;
+
+  return [];
+}
+
+/**
+ * The scope of a form that is on the screen - null when the form is not one
+ * of the four forms of the days.
+ *
+ * THE LEG OF THE FORM
+ *   The name of the form carries the KIND of the form and the state of the
+ *   screen carries the LEG of it: the form of the money that is open belongs
+ *   to the leg that is being added to, and the form of the edit of a closed
+ *   leg belongs to the leg that is being edited.
+ *
+ * @param form the form
+ * @returns the scope of the form - null when the form has no days
+ */
+function scopeOfTheForm(form: HTMLFormElement): string | null {
+  const name = form.getAttribute('data-form') ?? '';
+
+  if (name === 'financial-add') {
+    return addingFinancialFor === null ? null : `financial-add:${addingFinancialFor}`;
+  }
+
+  if (name === 'financial-edit') {
+    return editingFinancialFor === null ? null : `financial-edit:${editingFinancialFor}`;
+  }
+
+  if (name === 'load-locked-edit') return 'load-locked-edit';
+
+  if (name === 'leg-locked-edit') {
+    return editingClosedLeg === null ? null : `leg-locked-edit:${editingClosedLeg}`;
+  }
+
+  return null;
+}
+
+/**
+ * The flags of the days of a form - the set that belongs to the scope.
+ *
+ * @param scope the scope of the form
+ * @returns the flags of the days of that form
+ */
+function flagsOf(scope: string): Set<string> {
+  const known = dayFlagsOfTheForms.get(scope);
+
+  if (known !== undefined) return known;
+
+  const fresh = new Set<string>();
+
+  dayFlagsOfTheForms.set(scope, fresh);
+
+  return fresh;
+}
+
+/**
+ * The typing of the reader in one of the four forms of the days.
+ *
+ * THE EVENT IS THE EVIDENCE
+ *   The flag of a day that was typed in half is thrown away only by the day
+ *   itself: a whole day, or a day that the reader cleared on purpose.  A
+ *   change that stands ALONE - a change that a script made and that carries
+ *   no input behind it - is NOT the evidence of a clear and it may never
+ *   throw the flag away.
+ *
+ * THE EVENT NEVER RAISES THE FLAG
+ *   The flag of a day is raised by the READING of the control - the mark of
+ *   the browser - at the paint and at the Save, and the event of the reader
+ *   only throws it away.  The mark of the browser is NOT given to the reading
+ *   of the event here: a control that the reader is emptying still carries
+ *   the mark - the day is not a day WHILE the reader deletes it - and the
+ *   mark would leave the flag of the day standing: the honest clear of a
+ *   real reader was then refused, and a real reader may clear a day.
+ *
+ * @param event the event of the control of a day
+ */
+function rememberTheBadInputOfTheDaysOfTheForms(event: Event): void {
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote
+  // a whole day back into the control that went away.  That is NOT the typing
+  // of the reader and it may never throw the work of the reader away.
+  if (painting) return;
+
+  const target = event.target;
+
+  if (!(target instanceof HTMLInputElement)) return;
+
+  const form = target.closest('form');
+
+  if (!(form instanceof HTMLFormElement)) return;
+
+  const scope = scopeOfTheForm(form);
+
+  if (scope === null) return;
+
+  const days = daysOfTheForm(scope);
+
+  if (days.length === 0) return;
+  if (days.includes(target.name) !== true) return;
+
+  const flags = flagsOf(scope);
+
+  rememberTheBadInput(
+    flags,
+    days,
+    target.name,
+    target.value,
+    false,
+    carriesTheEvidenceOfAClear(event),
+  );
+
+  // THE MOMENT OF A CLOSED ROW IS NOT A DAY
+  //   A datetime-local holds a moment of the day and not the day itself, and
+  //   the value of such a control is whole when it is not empty and the
+  //   browser does not call it bad: the moment that the reader typed in full
+  //   throws the flag of the moment away.
+  if (target.value !== '' && target.validity.badInput !== true) {
+    flags.delete(target.name);
+  }
+}
+
+/**
  * The rule of the flag of the bad input of ONE day of a form - and the day of
  * the calendar - live in web/src/date-input.ts: the rule is the same rule for
  * a truck, for a driver and for a document and the tests of it need no
@@ -4647,6 +4925,20 @@ function captureTheOpenDaysBeforeTheyGo(root: ParentNode): void {
     //   of UI-6 away, and then there is no form to read at all.
     if (complianceFormOpen !== null && scope === complianceScopeOf(complianceFormOpen)) {
       captureTheBadInputOfTheDaysOfAForm(form, COMPLIANCE_DAYS, complianceBadInput);
+    }
+
+    // THE DAYS OF THE MONEY AND OF THE CLOSED ROWS - the form of the money
+    // and the forms of the closed rows carry their own scope, and the scope
+    // says which days the form has.  The reading of a paint only ADDS a flag:
+    // it never throws a flag away.
+    const scopeOfTheDays = scopeOfTheForm(form);
+
+    if (scopeOfTheDays !== null) {
+      const days = daysOfTheForm(scopeOfTheDays);
+
+      if (days.length > 0) {
+        captureTheBadInputOfTheDaysOfAForm(form, days, flagsOf(scopeOfTheDays));
+      }
     }
   }
 }

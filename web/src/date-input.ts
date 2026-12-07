@@ -36,10 +36,14 @@
 //   that carried it was trusted: the reader wrote a whole day.
 //
 //   AN EMPTY DAY clears the flag ONLY when the reader cleared it on purpose:
-//   the browser says so with a TRUSTED event, or with a CHANGE event - the
-//   event in which the browser commits the value of the control.  An input
+//   the browser says so with a TRUSTED event, or with a CHANGE event that
+//   commits an EMPTY control - and a change is the evidence of a clear only
+//   when an EMPTY INPUT came first on that SAME control: the input is the
+//   writing of the reader and the change is the committing of it.  An input
 //   event that a script made and that carries nothing is NOT the evidence of a
-//   clear: the control is blank and nobody wrote anything.
+//   clear: the control is blank and nobody wrote anything, and a change that
+//   comes without that empty input is NOT the evidence either: nothing was
+//   written and nothing was cleared.
 //
 //   ANYTHING ELSE leaves the flag alone: a value that is not a whole day of
 //   the calendar, an empty control without the evidence of a clear, a field
@@ -49,12 +53,35 @@
 //   It reads no DOM and it writes no DOM: the state of the flag of a day is a
 //   function of the flag, of the days of the form, of the field, of the value
 //   of the control, of the flag of the browser and of the evidence of a
-//   deliberate clear - and nothing else.  The web/tests/date-input.test.ts
-//   proves the rule without a browser.
+//   deliberate clear - and nothing else.  The only thing that is remembered
+//   between two calls is the memory of the events that it has already read.
+//   The web/tests/date-input.test.ts proves the rule without a browser.
 // ---------------------------------------------------------------------------
 
 /** The days of the calendar - a day of the office is 'YYYY-MM-DD'. */
 const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The marks of the EMPTY INPUTS that the browser has already given.
+ *
+ * THE MARK BELONGS TO THE CONTROL THAT CARRIES IT
+ *   A control whose value became '' is marked, and the mark is the writing
+ *   of the reader that a change commits later on.  The mark of a control is
+ *   consumed by the FIRST reading of the change of that control: the
+ *   evidence of a clear is used once and once only.
+ */
+const emptyInputSeen = new WeakSet<object>();
+
+/**
+ * The verdicts of the events that have already been read.
+ *
+ * THE SAME EVENT ASKED TWICE
+ *   The function is called by more than one listener for the SAME event and
+ *   the answer must be THE SAME ANSWER both times: the verdict of an event
+ *   is remembered here, so that the second listener hears what the first one
+ *   heard and the mark of the empty input is not spent twice.
+ */
+const verdicts = new WeakMap<object, boolean>();
 
 /**
  * Whether a day of the form is a day of the calendar.
@@ -82,16 +109,76 @@ export function isFullDay(value: string): boolean {
  *
  * THE EVIDENCE OF A CLEAR
  *   The reader clears a day on purpose and the browser says so: the event of
- *   the browser is TRUSTED, or the browser COMMITS the value of the control
- *   with a CHANGE event.  An input event that a script made and that carries
- *   nothing is NOT the evidence of anything: the control is blank and nobody
- *   wrote anything.
+ *   the browser is TRUSTED, or the browser COMMITS an EMPTY control with a
+ *   CHANGE event that follows an EMPTY INPUT of that same control - the
+ *   input is the writing and the change is the committing of it.  An input
+ *   event that a script made and that carries nothing is NOT the evidence of
+ *   anything: the control is blank and nobody wrote anything, and a change
+ *   that comes without that empty input is NOT the evidence either.
+ *
+ * THE SAME ANSWER TWICE
+ *   The function is called by more than one listener for the SAME event: the
+ *   verdict of an event is remembered and the mark of the empty input is
+ *   consumed by the FIRST reading of the change that follows it.
  *
  * @param event the event of the control of a day
  * @returns true when the event carries the evidence of a deliberate clear
  */
-export function carriesTheEvidenceOfAClear(event: { isTrusted: boolean; type: string }): boolean {
-  return event.isTrusted === true || event.type === 'change';
+export function carriesTheEvidenceOfAClear(event: {
+  isTrusted: boolean;
+  type: string;
+  target?: unknown;
+}): boolean {
+  // THE TRUSTED EVENT - the reader did it and the browser says so.
+  if (event.isTrusted === true) return true;
+
+  const raw: unknown = event;
+
+  // THE EVENT IS NOT AN OBJECT - there is nothing to remember about it.
+  if (typeof raw !== 'object' || raw === null) return false;
+
+  // THE SAME EVENT ASKED TWICE - the same answer both times.
+  const known = verdicts.get(raw);
+
+  if (known !== undefined) return known;
+
+  const target = event.target;
+
+  // THE EMPTY INPUT - the control was emptied and the browser said so: the
+  // mark of the control is raised, and a control that is NOT empty loses the
+  // mark that it had.
+  if (event.type === 'input') {
+    if (typeof target === 'object' && target !== null) {
+      const value = (target as { value?: unknown }).value;
+
+      if (value === '') emptyInputSeen.add(target);
+      else emptyInputSeen.delete(target);
+    }
+
+    verdicts.set(raw, false);
+
+    return false;
+  }
+
+  // THE CHANGE - it carries the evidence only when an EMPTY INPUT came
+  // first on that SAME control, and the mark is spent here.
+  if (event.type === 'change') {
+    let verdict = false;
+
+    if (typeof target === 'object' && target !== null) {
+      verdict = emptyInputSeen.has(target);
+      emptyInputSeen.delete(target);
+    }
+
+    verdicts.set(raw, verdict);
+
+    return verdict;
+  }
+
+  // ANY OTHER EVENT - it says nothing about a clear.
+  verdicts.set(raw, false);
+
+  return false;
 }
 
 /**

@@ -11,6 +11,30 @@ import { describe, expect, it } from 'vitest';
 //     the text is 'YYYY-MM-DD' and the day is a day that the calendar knows.
 //     The predicate is the one of web/src/main.ts, moved and NOT changed.
 //
+//   carriesTheEvidenceOfAClear(
+//     event: { isTrusted: boolean; type: string; target?: unknown },
+//   ) -> boolean
+//
+//     Whether the event carries the evidence of a DELIBERATE CLEAR.
+//
+//     THE EVIDENCE IS CARRIED
+//       * a TRUSTED event - the reader did it and the browser says so;
+//       * an untrusted CHANGE that commits an EMPTY input of the SAME
+//         control: the input is the writing of the reader and the change is
+//         the committing of it.
+//
+//     THE EVIDENCE IS NOT CARRIED
+//       * a change that stands alone: nothing was written and nothing was
+//         cleared;
+//       * an input that a script made and that carries nothing;
+//       * an input of a control that is NOT empty;
+//       * an event of another kind.
+//
+//     THE SAME ANSWER TWICE
+//       The function is called by more than one listener for the SAME event:
+//       the verdict of an event is remembered, and the mark of an empty input
+//       is consumed by the FIRST reading of the change that follows it.
+//
 //   rememberTheBadInput(
 //     flags: Set<string>,
 //     days: readonly string[],
@@ -30,8 +54,8 @@ import { describe, expect, it } from 'vitest';
 //       * a COMPLETE day of the calendar with NO bad input - and it does not
 //         matter whether the event that carried it was trusted: the reader
 //         wrote a whole day;
-//       * an EMPTY control with NO bad input and a TRUSTED event - the
-//         reader cleared the day on purpose.
+//       * an EMPTY control with NO bad input and an event that CARRIES THE
+//         EVIDENCE OF A CLEAR - the reader cleared the day on purpose.
 //
 //     THE FLAG STAYS
 //       * an empty control with NO bad input and an event that was NOT
@@ -198,6 +222,95 @@ describe('the flag of the bad input of a day', () => {
     rememberTheBadInput(flags, DAYS_OF_A_TRUCK, 'git_expiry', '', true, false);
 
     expect([...flags]).toEqual(['git_expiry']);
+  });
+});
+
+describe('the evidence of a deliberate clear', () => {
+  it('is CARRIED by a trusted event of any kind', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const event = { isTrusted: true, type: 'input', target: { value: '' } };
+
+    expect(carriesTheEvidenceOfAClear(event)).toBe(true);
+  });
+
+  it('is NOT carried by a change that stands alone', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const event = { isTrusted: false, type: 'change', target: { value: '' } };
+
+    expect(carriesTheEvidenceOfAClear(event)).toBe(false);
+  });
+
+  it('is CARRIED by a change that commits an empty input of the SAME control', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const target = { value: '' };
+    const input = { isTrusted: false, type: 'input', target };
+    const change = { isTrusted: false, type: 'change', target };
+
+    expect(carriesTheEvidenceOfAClear(input)).toBe(false);
+    expect(carriesTheEvidenceOfAClear(change)).toBe(true);
+  });
+
+  it('is NOT carried by a second change of the SAME control', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const target = { value: '' };
+    const input = { isTrusted: false, type: 'input', target };
+    const change = { isTrusted: false, type: 'change', target };
+    const secondChange = { isTrusted: false, type: 'change', target };
+
+    carriesTheEvidenceOfAClear(input);
+    carriesTheEvidenceOfAClear(change);
+
+    // THE MARK OF THE EMPTY INPUT IS USED ONCE - the second change commits
+    // nothing that was written.
+    expect(carriesTheEvidenceOfAClear(secondChange)).toBe(false);
+  });
+
+  it('is THE SAME ANSWER when the same event is asked twice', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const target = { value: '' };
+    const input = { isTrusted: false, type: 'input', target };
+    const change = { isTrusted: false, type: 'change', target };
+
+    carriesTheEvidenceOfAClear(input);
+
+    expect(carriesTheEvidenceOfAClear(change)).toBe(true);
+    expect(carriesTheEvidenceOfAClear(change)).toBe(true);
+  });
+
+  it('is NOT carried by a change that follows an input that was NOT empty', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const target = { value: '2026-12-20' };
+    const input = { isTrusted: false, type: 'input', target };
+    const change = { isTrusted: false, type: 'change', target };
+
+    expect(carriesTheEvidenceOfAClear(input)).toBe(false);
+    expect(carriesTheEvidenceOfAClear(change)).toBe(false);
+  });
+
+  it('is NOT carried by a change of ANOTHER control', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const targetOfTheEmptyInput = { value: '' };
+    const targetOfTheChange = { value: '' };
+    const input = { isTrusted: false, type: 'input', target: targetOfTheEmptyInput };
+    const change = { isTrusted: false, type: 'change', target: targetOfTheChange };
+
+    expect(carriesTheEvidenceOfAClear(input)).toBe(false);
+    expect(carriesTheEvidenceOfAClear(change)).toBe(false);
+  });
+
+  it('is NOT carried by a script input that carries nothing', async () => {
+    const { carriesTheEvidenceOfAClear } = await moduleOfTheDateInput();
+
+    const event = { isTrusted: false, type: 'input' };
+
+    expect(carriesTheEvidenceOfAClear(event)).toBe(false);
   });
 });
 

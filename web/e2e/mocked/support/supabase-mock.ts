@@ -1029,6 +1029,11 @@ export interface MockState {
    */
   customerReads: number;
   /**
+   * The number of the reads of the transporters that the fake ANSWERED - a
+   * read that waited for its release is counted when it goes out.
+   */
+  transporterReads: number;
+  /**
    * The number of the reads of the contacts that the fake ANSWERED - a read
    * that waited for its release is counted when it goes out.
    */
@@ -1569,6 +1574,7 @@ export function freshState(): MockState {
     loadReads: 0,
     vehicleReads: 0,
     customerReads: 0,
+    transporterReads: 0,
     contactReads: 0,
     podItemReads: 0,
     holdLoads: null,
@@ -3001,6 +3007,13 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     );
 
     await json(route, 200, rows);
+
+    // THE COUNT IS THE COUNT OF THE ANSWERED READS
+    //   The read of the transporters is counted when its answer has LEFT the
+    //   server and not when it was asked for: a test that waits for the count
+    //   and that looks at the screen after it looks at the screen of THAT
+    //   answer - and not at the screen that was there before it.
+    state.transporterReads += 1;
 
     return;
   }

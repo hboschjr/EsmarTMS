@@ -153,10 +153,17 @@ test.describe('PR22-D23: a stale Open may NOT revive a cancelled form', () => {
       // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'loads');
 
+      // THE NUMBER OF THE ANSWERED READS OF THE CUSTOMERS - the count of the
+      // fake before the release of the stale read.
+      const answeredBefore = state.customerReads;
+
       // THE STALE READ ANSWERS - it must NOT revive the cancelled form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.customerReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVE OF THE CANCELLED FORM - the form is the one of the locator
       // that was captured before the Cancel.
@@ -256,10 +263,17 @@ test.describe('PR22-D23: a stale Open may NOT revive a cancelled form', () => {
       // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'legs');
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRANSPORTERS - the count of
+      // the fake before the release of the stale read.
+      const answeredBefore = state.transporterReads;
+
       // THE STALE READ ANSWERS - it must NOT revive the cancelled form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.transporterReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVE OF THE CANCELLED FORM - the form is the one of the locator
       // that was captured before the Cancel.
@@ -369,10 +383,17 @@ test.describe('PR22-D23: a stale Open may NOT revive a cancelled form', () => {
       // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'git_overrides');
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRUCKS - the count of the fake
+      // before the release of the stale read.
+      const answeredBefore = state.vehicleReads;
+
       // THE STALE READ ANSWERS - it must NOT revive the cancelled form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.vehicleReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVE OF THE CANCELLED FORM - the form is the one of the locator
       // that was captured before the Cancel.
@@ -473,10 +494,17 @@ test.describe('PR22-D23: a stale Open may NOT revive a cancelled form', () => {
       // THE BARRIER OF THE NOTHING - a write that must never come.
       const wrote = aWriteCameTo(page, 'legs');
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRUCKS - the count of the fake
+      // before the release of the stale read.
+      const answeredBefore = state.vehicleReads;
+
       // THE STALE READ ANSWERS - it must NOT revive the cancelled form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.vehicleReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVE OF THE CANCELLED FORM - the form is the one of the locator
       // that was captured before the Cancel.
@@ -612,10 +640,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
       await expect.poll(() => insertCallsOf(state, 'loads').length).toBe(1);
       await expect(form).toHaveCount(0);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE CUSTOMERS - the count of the
+      // fake before the release of the stale read.
+      const answeredBefore = state.customerReads;
+
       // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.customerReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVED FORM IS NOT BACK.
       await expect(
@@ -690,10 +725,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
       await expect.poll(() => insertCallsOf(state, 'legs').length).toBe(1);
       await expect(form).toHaveCount(0);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRANSPORTERS - the count of
+      // the fake before the release of the stale read.
+      const answeredBefore = state.transporterReads;
+
       // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.transporterReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVED FORM IS NOT BACK.
       await expect(
@@ -782,10 +824,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
       await expect.poll(() => insertCallsOf(state, 'git_overrides').length).toBe(1);
       await expect(form).toHaveCount(0);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRUCKS - the count of the fake
+      // before the release of the stale read.
+      const answeredBefore = state.vehicleReads;
+
       // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.vehicleReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVED FORM IS NOT BACK.
       await expect(
@@ -859,10 +908,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
       await expect.poll(() => patchCallsOf(state, 'legs').length).toBe(1);
       await expect(form).toHaveCount(0);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRUCKS - the count of the fake
+      // before the release of the stale read.
+      const answeredBefore = state.vehicleReads;
+
       // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
       releaseSecond();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.vehicleReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE SAVED FORM IS NOT BACK.
       await expect(
@@ -916,10 +972,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
         .poll(() => page.url(), 'the reader did not leave the page of the loads')
         .not.toBe(urlBefore);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE CUSTOMERS - the count of the
+      // fake before the release of the stale read.
+      const answeredBefore = state.customerReads;
+
       // THE HELD READ ANSWERS LATE - on another page.
       release();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.customerReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE READER COMES BACK TO THE LIST OF THE LOADS.
       await page.getByRole('link', { name: /^loads$/i }).first().click();
@@ -970,10 +1033,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
         .poll(() => page.url(), 'the reader did not leave the page of the load')
         .not.toContain(`/loads/${LOAD_DRAFT.id}`);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRANSPORTERS - the count of
+      // the fake before the release of the stale read.
+      const answeredBefore = state.transporterReads;
+
       // THE HELD READ ANSWERS LATE - on another page.
       release();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.transporterReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // THE READER COMES BACK TO THE LOAD.
       const loadNotes = (LOAD_DRAFT as unknown as { notes?: string }).notes;
@@ -1038,10 +1108,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
       // THE LIST OF THE LOADS IS REALLY THERE.
       await expect(createLoadButton(page)).toBeVisible();
 
+      // THE NUMBER OF THE ANSWERED READS OF THE CUSTOMERS - the count of the
+      // fake before the release of the stale read.
+      const answeredBefore = state.customerReads;
+
       // THE HELD READ ANSWERS LATE - on the page the reader came back to.
       release();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.customerReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // AND THE FORM OF THE PENDING OPEN IS NOT OPENED.
       await expect(
@@ -1098,10 +1175,17 @@ test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by s
 
       await expect.poll(() => page.url()).toContain(`/loads/${LOAD_DRAFT.id}`);
 
+      // THE NUMBER OF THE ANSWERED READS OF THE TRANSPORTERS - the count of
+      // the fake before the release of the stale read.
+      const answeredBefore = state.transporterReads;
+
       // THE HELD READ ANSWERS LATE - on the page the reader came back to.
       release();
 
-      await page.waitForTimeout(800);
+      // THE BARRIER - the answer of the stale read is OUT: the fake counted it
+      // when it went out.  There is NO sleep here: the wait ends when the
+      // answer of the server has been sent.
+      await expect.poll(() => state.transporterReads).toBeGreaterThanOrEqual(answeredBefore + 1);
 
       // AND THE FORM OF THE PENDING OPEN IS NOT OPENED.
       await expect(

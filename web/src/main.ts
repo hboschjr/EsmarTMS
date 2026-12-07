@@ -1340,6 +1340,10 @@ async function handleCreateOpen(): Promise<void> {
   } catch (error) {
     if (session === null) return;
 
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== createOpenGeneration) return;
+
     actionMessage = { scope: 'page', text: wordsOf(error) };
 
     await render();
@@ -1576,6 +1580,10 @@ async function handleAddLegOpen(): Promise<void> {
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== addLegOpenGeneration) return;
 
     actionMessage = { scope: 'page', text: wordsOf(error) };
 
@@ -2904,9 +2912,17 @@ const GRANT_DAY_REFUSAL = 'The delivery date of the grant is required - choose t
  *   before the form is painted, so that the reader may choose the truck that
  *   is meant without waiting for the screen.
  *
+ * THE CACHE IS NOT TOUCHED HERE
+ *   The read belongs to the form that asked for it and to nothing else: the
+ *   trucks are returned to the caller and the caller puts them into the cache
+ *   of the form ONLY when the reader of the form is still the reader of the
+ *   page.  A read that comes late may never replace the trucks of a form that
+ *   is fresh.
+ *
  * @param legs the legs
+ * @returns the trucks of the transporters of the legs
  */
-async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
+async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<Map<string, VehicleRow[]>> {
   const transporters = new Set<string>();
 
   for (const leg of legs) {
@@ -2915,11 +2931,15 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
     }
   }
 
+  const trucks = new Map<string, VehicleRow[]>();
+
   for (const transporterId of transporters) {
     const vehicles = await fetchVehicles(transporterId);
 
-    vehiclesOfTheForm.set(transporterId, vehicles);
+    trucks.set(transporterId, vehicles);
   }
+
+  return trucks;
 }
 
 /**
@@ -3005,7 +3025,7 @@ async function handleGrantOpen(): Promise<void> {
   const generation = grantOpenGeneration;
 
   try {
-    await readVehiclesOfTheLegs(legsOfTheScreen);
+    const read = await readVehiclesOfTheLegs(legsOfTheScreen);
 
     if (session === null) return;
 
@@ -3016,11 +3036,20 @@ async function handleGrantOpen(): Promise<void> {
     // ones of the reader any more: NOTHING is painted.
     if (!grantBelongsToThePage(loadId, stamp)) return;
 
+    // THE TRUCKS OF THE FORM - the read is put into the cache ONLY now that
+    // the reader of the form is still the reader of this page: a read that
+    // comes late may never take the trucks of a form that is fresh.
+    for (const [transporterId, vehicles] of read) vehiclesOfTheForm.set(transporterId, vehicles);
+
     granting = true;
 
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== grantOpenGeneration) return;
 
     // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
     // that is gone is not the refusal of the reader that is here.
@@ -3590,7 +3619,7 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
   try {
     const leg = legsOfTheScreen.find((candidate) => candidate.id === legId);
 
-    if (leg) await readVehiclesOfTheLegs([leg]);
+    const read = leg ? await readVehiclesOfTheLegs([leg]) : new Map<string, VehicleRow[]>();
 
     if (session === null) return;
 
@@ -3600,6 +3629,11 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
     // THE READER IS GONE - the page and the session are not the ones of the
     // reader any more: NOTHING is painted.
     if (screenMoved(stamp)) return;
+
+    // THE TRUCKS OF THE FORM - the read is put into the cache ONLY now that
+    // the reader of the form is still the reader of this page: a read that
+    // comes late may never take the trucks of a form that is fresh.
+    for (const [transporterId, vehicles] of read) vehiclesOfTheForm.set(transporterId, vehicles);
 
     lockedLegDraft = {
       loadId: loadOfTheScreen?.id ?? '',
@@ -3623,6 +3657,10 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== closedLegOpenGeneration) return;
 
     // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
     // that is gone is not the refusal of the reader that is here.

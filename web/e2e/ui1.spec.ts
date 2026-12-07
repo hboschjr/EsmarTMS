@@ -705,7 +705,16 @@ test.describe('the closing of a leg', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    await openLoad(page, 'E2E leg-deliver');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the delivery of the leg is single-use (the test that
+    // answers "yes" closes it) and the seed is insert-only, and a load
+    // cannot be inserted active - so the test makes its own load and gives
+    // it the notes of the run, and the row of that load is the row it opens.
+    const notes = `E2E ui1 leg-deliver ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    await openLoad(page, notes);
 
     const leg = await legRow(page);
 
@@ -743,7 +752,16 @@ test.describe('the closing of a leg', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    await openLoad(page, 'E2E leg-cancel');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the cancellation of the leg is single-use (the test
+    // that answers "yes" closes it) and the seed is insert-only, and a load
+    // cannot be inserted active - so the test makes its own load and gives
+    // it the notes of the run, and the row of that load is the row it opens.
+    const notes = `E2E ui1 leg-cancel ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    await openLoad(page, notes);
 
     const leg = await legRow(page);
 
@@ -784,7 +802,16 @@ test.describe('the closing of a load from the page of the detail', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    await openLoad(page, 'E2E detail-deliver');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the delivery of the load is single-use (the test
+    // that answers "yes" closes it) and the seed is insert-only, and a load
+    // cannot be inserted active - so the test makes its own load and gives
+    // it the notes of the run, and the row of that load is the row it opens.
+    const notes = `E2E ui1 detail-deliver ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    await openLoad(page, notes);
 
     await loadCloseButton(page, 'Deliver').click();
 
@@ -816,7 +843,16 @@ test.describe('the closing of a load from the page of the detail', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    await openLoad(page, 'E2E detail-cancel');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the cancellation of the load is single-use (the test
+    // that answers "yes" closes it) and the seed is insert-only, and a load
+    // cannot be inserted active - so the test makes its own load and gives
+    // it the notes of the run, and the row of that load is the row it opens.
+    const notes = `E2E ui1 detail-cancel ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    await openLoad(page, notes);
 
     await loadCloseButton(page, 'Cancel').click();
 

@@ -1834,6 +1834,13 @@ async function handleSaveMilestone(
 ): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (addingMilestoneFor !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -1890,6 +1897,13 @@ async function handleSaveMilestoneEdit(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (editingMilestone !== milestoneId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -2169,6 +2183,13 @@ async function handleSaveFinancialAdd(
 ): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (addingFinancialFor !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -2251,6 +2272,13 @@ async function handleSaveFinancialEdit(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (editingFinancialFor !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;

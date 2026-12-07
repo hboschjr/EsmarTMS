@@ -291,6 +291,10 @@ const app = root as HTMLElement;
 app.addEventListener('input', rememberTheBadInputOfTheDaysOfTheForms, true);
 app.addEventListener('change', rememberTheBadInputOfTheDaysOfTheForms, true);
 
+// THE SAVE OF A DAY THAT THE BROWSER REFUSES - the browser blocks the form
+// of the day that was typed in half and the app never hears of the Save.
+app.addEventListener('invalid', letTheSaveOfTheRefusedDayGo, true);
+
 /** The session of the browser - null when nobody is signed in. */
 let session: Session | null = null;
 
@@ -1289,6 +1293,9 @@ async function handleCreateOpen(): Promise<void> {
     customersOfTheForm = customers;
     creating = true;
 
+    // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+    clearTheFlagsOfTheDaysOfTheForm('load-create');
+
     await render();
   } catch (error) {
     if (session === null) return;
@@ -1307,6 +1314,10 @@ function handleCancelCreate(): void {
   createOpenGeneration += 1;
   creating = false;
   createDraft = null;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  clearTheFlagsOfTheDaysOfTheForm('load-create');
+
   actionMessage = null;
 
   void render();
@@ -1376,6 +1387,37 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
   createDraft = values;
 
   try {
+    // THE MOMENT OF THE LOADCON THAT IS PARTIAL (PR23 F1c): the control of
+    // the browser has the bad input and the moment is not a moment.  The
+    // moment is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the loadcon clears the moment of the
+    // load without the reader ever asking for it.
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has
+    //   no value and the browser itself says that it is a bad input.  The
+    //   flag that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheNewLoad = 'load-create';
+    const daysOfTheNewLoad = daysOfTheForm(scopeOfTheNewLoad);
+    const formOfTheNewLoad = button.closest('form');
+
+    if (formOfTheNewLoad !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheNewLoad,
+        daysOfTheNewLoad,
+        flagsOf(scopeOfTheNewLoad),
+      );
+    }
+
+    if (daysOfTheNewLoad.some((field) => flagsOf(scopeOfTheNewLoad).has(field))) {
+      actionMessage = { scope: scopeOfTheNewLoad, text: DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts.
     //   A blank goes as NULL and a plain decimal goes as the STRING that was
     //   typed.  A text that is NOT a plain decimal is NONE of the two: it is
@@ -1439,6 +1481,9 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     createOpenGeneration += 1;
     creating = false;
 
+    // THE FLAGS OF THE DAYS - the load that was made takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm('load-create');
+
     // THE LOAD WAS MADE - the draft of the form is thrown away with it.
     createDraft = null;
 
@@ -1474,6 +1519,9 @@ async function handleAddLegOpen(): Promise<void> {
     transportersOfTheForm = transporters;
     addingLeg = true;
 
+    // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+    clearTheFlagsOfTheDaysOfTheForm('leg-add');
+
     await render();
   } catch (error) {
     if (session === null) return;
@@ -1491,6 +1539,10 @@ function handleCancelAddLeg(): void {
   // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
   addLegOpenGeneration += 1;
   addingLeg = false;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  clearTheFlagsOfTheDaysOfTheForm('leg-add');
+
   actionMessage = null;
 
   void render();
@@ -1526,6 +1578,37 @@ async function handleSaveLeg(
   actionMessage = null;
 
   try {
+    // THE DAY OF THE LEG THAT IS PARTIAL (PR23 F1c): the control of the
+    // browser has the bad input and the day is not a day of the calendar.
+    // The day is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the delivery clears the day of the leg
+    // without the reader ever asking for it.
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheNewLeg = 'leg-add';
+    const daysOfTheNewLeg = daysOfTheForm(scopeOfTheNewLeg);
+    const formOfTheNewLeg = button.closest('form');
+
+    if (formOfTheNewLeg !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheNewLeg,
+        daysOfTheNewLeg,
+        flagsOf(scopeOfTheNewLeg),
+      );
+    }
+
+    if (daysOfTheNewLeg.some((field) => flagsOf(scopeOfTheNewLeg).has(field))) {
+      actionMessage = { scope: scopeOfTheNewLeg, text: DAY_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     const payload = legInsertPayload({
       loadId,
       seq: nextSeq(legsOfTheScreen),
@@ -1552,6 +1635,9 @@ async function handleSaveLeg(
     // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
     addLegOpenGeneration += 1;
     addingLeg = false;
+
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm('leg-add');
 
     // THE READ AGAIN - the interface never believes its own state.
     await render();
@@ -1609,6 +1695,10 @@ function handleEdit(): void {
   editing = !editing;
   actionMessage = null;
 
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean
+  // and a form that is closed takes its days with it.
+  clearTheFlagsOfTheDaysOfTheForm('load-edit');
+
   // THE FLAG OF THE VALUE - the form is opened with the value that the load
   // has and the reader typed NOTHING in it yet.  The form that is closed
   // takes the flag with it.
@@ -1632,10 +1722,18 @@ function handleEdit(): void {
 function handleCancelEdit(): void {
   if (writing) return;
 
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  if (editingMilestone !== null) {
+    clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${editingMilestone}`);
+  }
+
   editing = false;
   editingMilestone = null;
   editDraft = null;
   editValueTyped = false;
+
+  clearTheFlagsOfTheDaysOfTheForm('load-edit');
+
   actionMessage = null;
 
   void render();
@@ -1712,6 +1810,37 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     // cancels it, and it belongs to the load that is on the screen.
     editDraft = { loadId: load.id, values };
 
+    // THE MOMENT OF THE LOADCON THAT IS PARTIAL (PR23 F1c): the control of
+    // the browser has the bad input and the moment is not a moment.  The
+    // moment is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the loadcon clears the moment of the
+    // load without the reader ever asking for it.
+    //
+    //   THE DRAFT STAYS - a refusal may never throw the work of the reader
+    //   away (Dennis S9): the values that were typed are the defaults of the
+    //   form after the refusal.
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has
+    //   no value and the browser itself says that it is a bad input.  The
+    //   flag that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheEdit = 'load-edit';
+    const daysOfTheEdit = daysOfTheForm(scopeOfTheEdit);
+    const formOfTheEdit = button.closest('form');
+
+    if (formOfTheEdit !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheEdit, daysOfTheEdit, flagsOf(scopeOfTheEdit));
+    }
+
+    if (daysOfTheEdit.some((field) => flagsOf(scopeOfTheEdit).has(field))) {
+      actionMessage = { scope: scopeOfTheEdit, text: DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts,
     // the same rule as the create.  A text that is NOT a plain decimal is
     // refused HERE, in front of the reader: NOTHING is written, the screen
@@ -1769,6 +1898,9 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     }
 
     editing = false;
+
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm('load-edit');
 
     // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
     editDraft = null;
@@ -1869,6 +2001,10 @@ function handleCancelMilestone(): void {
 function handleEditMilestoneOpen(milestoneId: string): void {
   editingMilestone = milestoneId;
   addingMilestoneFor = null;
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${milestoneId}`);
+
   actionMessage = null;
 
   void render();
@@ -1878,6 +2014,11 @@ function handleEditMilestoneOpen(milestoneId: string): void {
  * Closes the form of the edit of a milestone - NOTHING is written.
  */
 function handleCancelMilestoneEdit(): void {
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  if (editingMilestone !== null) {
+    clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${editingMilestone}`);
+  }
+
   editingMilestone = null;
   actionMessage = null;
 
@@ -1979,6 +2120,36 @@ async function handleSaveMilestoneEdit(
   try {
     const milestone = milestonesOfTheScreen.get(milestoneId);
 
+    // THE MOMENT OF THE MILESTONE THAT IS PARTIAL (PR23 F1c): the control of
+    // the browser has the bad input and the moment is not a moment.  The
+    // moment is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the moment clears the moment of the
+    // milestone without the reader ever asking for it.
+    //
+    //   THE DAY OF A MILESTONE IS REQUIRED - there is no clear to prove: a
+    //   moment that is not a moment is a refusal and not a NULL.
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has
+    //   no value and the browser itself says that it is a bad input.  The
+    //   flag that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheEdit = `milestone-edit:${milestoneId}`;
+    const daysOfTheEdit = daysOfTheForm(scopeOfTheEdit);
+    const formOfTheEdit = button.closest('form');
+
+    if (formOfTheEdit !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheEdit, daysOfTheEdit, flagsOf(scopeOfTheEdit));
+    }
+
+    if (daysOfTheEdit.some((field) => flagsOf(scopeOfTheEdit).has(field))) {
+      actionMessage = { scope: scopeOfTheEdit, text: DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     const payload = milestoneEditPayload({
       milestoneType: values.milestoneType,
       occurredAt: values.occurredAt,
@@ -2008,6 +2179,9 @@ async function handleSaveMilestoneEdit(
     }
 
     editingMilestone = null;
+
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${milestoneId}`);
 
     await render();
   } finally {
@@ -4498,6 +4672,20 @@ const dayFlagsOfTheForms = new Map<string, Set<string>>();
 const DAYS_OF_THE_MONEY: readonly string[] = ['rate_date'];
 
 /**
+ * The day of a leg that is ADDED - the day of the delivery.
+ *
+ * THE DAY OF A LEG IS A DAY AND NOT A MOMENT
+ *   The day of a leg is a day of the calendar and not a moment of a day: a
+ *   day that was typed in half is refused with the words of a day.
+ */
+const DAYS_OF_THE_NEW_LEG: readonly string[] = ['delivery_date'];
+
+/**
+ * The moment of a milestone - the moment that it happened.
+ */
+const MOMENT_OF_THE_MILESTONE: readonly string[] = ['occurred_at'];
+
+/**
  * The days of a form - by the scope of the form.
  *
  * @param scope the scope of the form
@@ -4509,6 +4697,18 @@ function daysOfTheForm(scope: string): readonly string[] {
   if (scope === 'load-locked-edit') return LOCKED_LOAD_MOMENTS;
 
   if (scope.startsWith('leg-locked-edit:')) return LOCKED_LEG_MOMENTS;
+
+  // THE DAY OF THE LEG THAT IS ADDED - the form of the new leg carries one
+  // day: the day of the delivery.
+  if (scope === 'leg-add') return DAYS_OF_THE_NEW_LEG;
+
+  // THE MOMENTS OF THE LOADCON - the form of the edit of the load and the
+  // form of the new load carry the two moments of the loadcon.
+  if (scope === 'load-edit' || scope === 'load-create') return LOCKED_LOAD_MOMENTS;
+
+  // THE MOMENT OF A MILESTONE - the form of the edit of a milestone carries
+  // the moment that it happened.
+  if (scope.startsWith('milestone-edit:')) return MOMENT_OF_THE_MILESTONE;
 
   return [];
 }
@@ -4543,6 +4743,21 @@ function scopeOfTheForm(form: HTMLFormElement): string | null {
     return editingClosedLeg === null ? null : `leg-locked-edit:${editingClosedLeg}`;
   }
 
+  // THE FORMS OF UI-2A - the form of the new leg, the form of the edit of
+  // the load, the form of the new load and the form of the edit of a
+  // milestone.  Their scope is the name of the form - and the scope of the
+  // milestone carries the id of the milestone, so the moments of two
+  // milestones are two sets of flags.
+  if (name === 'leg-add') return 'leg-add';
+
+  if (name === 'load-edit') return 'load-edit';
+
+  if (name === 'load-create') return 'load-create';
+
+  if (name === 'milestone-edit') {
+    return editingMilestone === null ? null : `milestone-edit:${editingMilestone}`;
+  }
+
   return null;
 }
 
@@ -4562,6 +4777,19 @@ function flagsOf(scope: string): Set<string> {
   dayFlagsOfTheForms.set(scope, fresh);
 
   return fresh;
+}
+
+/**
+ * Throws the flags of the days of ONE form away.
+ *
+ * A form that OPENS is a form that starts clean, and a form that is CLOSED
+ * takes its days with it: the flag of a day that was typed in half belongs to
+ * the form that the reader typed it in.
+ *
+ * @param scope the scope of the form
+ */
+function clearTheFlagsOfTheDaysOfTheForm(scope: string): void {
+  dayFlagsOfTheForms.delete(scope);
 }
 
 /**
@@ -4627,6 +4855,93 @@ function rememberTheBadInputOfTheDaysOfTheForms(event: Event): void {
   if (target.value !== '' && target.validity.badInput !== true) {
     flags.delete(target.name);
   }
+}
+
+/**
+ * Whether a scope belongs to a form of UI-2A that carries a day.
+ *
+ * THE FORMS OF UI-2A ARE THE ONES THAT SAVE WITHOUT THE BROWSER
+ *   The forms of the money and of the closed rows have their own guard and
+ *   their own words, and the browser may block them as it always did: this
+ *   is about the forms of UI-2A alone.
+ *
+ * @param scope the scope of a form
+ * @returns true when the scope belongs to a form of UI-2A
+ */
+function isTheScopeOfTheFormOfUi2a(scope: string): boolean {
+  return (
+    scope === 'leg-add' ||
+    scope === 'load-edit' ||
+    scope === 'load-create' ||
+    scope.startsWith('milestone-edit:')
+  );
+}
+
+/**
+ * Lets the Save of a form whose day the BROWSER refuses go out.
+ *
+ * THE BROWSER BLOCKS THE FORM BEFORE THE APP HEARS OF IT
+ *   A control that the browser says is not valid blocks the submit of its
+ *   form: the submit event is never sent and the app never hears of the
+ *   Save.  The day that was typed in half is such a control - and the
+ *   browser says so with the event of the invalid control.  The app reads
+ *   that event in the CAPTURE phase: the event does not bubble, but it is
+ *   caught on the way down.
+ *
+ *   THE SAVE GOES OUT ANYWAY
+ *     The app is the one that knows the day of the reader and the app is
+ *     the one that refuses it: the browser may not block the form of the
+ *     day that the APP refuses.  The form is not validated for THIS save and
+ *     the Save of the form is asked for in the task that comes - the browser
+ *     is in the middle of its validation now and it may not be asked for a
+ *     submit in the middle of it.
+ *
+ *   THE WORK OF THE READER STAYS
+ *     The Save goes through the Save of the form and not around it: the
+ *     draft of the form is the draft of the save and the refusal of the
+ *     app is the answer of the office.
+ *
+ * @param event the event of the invalid control
+ */
+function letTheSaveOfTheRefusedDayGo(event: Event): void {
+  // A write that is on its way - the Save of the form waits for it.
+  if (writing) return;
+
+  const target = event.target;
+
+  if (!(target instanceof HTMLInputElement)) return;
+
+  // ONLY A DAY THAT WAS TYPED IN HALF - the mark of the browser is the mark
+  // of the browser and the app never guesses it.
+  if (target.validity.badInput !== true) return;
+
+  const form = target.closest('form');
+
+  if (!(form instanceof HTMLFormElement)) return;
+
+  const scope = scopeOfTheForm(form);
+
+  if (scope === null) return;
+  if (isTheScopeOfTheFormOfUi2a(scope) !== true) return;
+
+  const days = daysOfTheForm(scope);
+
+  if (days.includes(target.name) !== true) return;
+
+  // THE FLAG OF THE DAY - the browser says that the day is not a day.
+  captureTheBadInput(flagsOf(scope), days, target.name, true);
+
+  // THE SAVE GOES OUT - the browser may not block the form of the day that
+  // the APP refuses.
+  setTimeout(() => {
+    // The form that is on the screen is the form that is saved: a form that
+    // a paint has taken away is not a form any more.
+    if (form.isConnected !== true) return;
+
+    form.noValidate = true;
+    form.requestSubmit();
+    form.noValidate = false;
+  }, 0);
 }
 
 /**

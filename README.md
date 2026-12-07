@@ -236,8 +236,9 @@ assertions were RED against the head 911a9c3:
 | `docs/money.md` | the rules of the money of Herman: the rounding by the third decimal, the conversion in SQL, the display and the note of the export of Sage. |
 | `tests/race_r7.sh` | the RACES of the review round 7 (the raise of the value vs the CUT of the cover of the truck and vs the SWAP of the truck of a closed leg) with a forced interleaving of two psql sessions that run as APPLICATION roles, with fresh fixtures and a checked outcome of every session.  Every race runs in BOTH orders and the outcome DEPENDS on the order.  Rewritten in the round 8 (the should-fix S4) and in the clean-up PR 1.  It is OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `tests/concurrency.sh` | 4 parallel sessions x 25 loads -> 100 unique loadcons, the PR1 and PR2 races and the three closure races of the review round 1. |
+| `tests/test_runner_rc.sh` | the RETURN CODE of the two CHILDREN of the aggregate runner (`scripts/test.sh`): a child that CRASHES after its results has to fail the runner.  A POSITIVE control and THREE NEGATIVE cases (the race child crashes with the status 70, the upgrade child crashes on a variable that was never set, and both of them crash together), on a COPY of the runner in a temporary directory with FAKE children and PATH stubs of the database - it touches no database and it changes no real script.  OUTSIDE the fixed plan harness: `scripts/test.sh` does NOT run it. |
 | `scripts/test.sh` | the runner. |
-| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/`, `scripts/`, `web/e2e/seed.sql` or `.github/workflows/db.yml`.  It runs the FOUR suites: `scripts/test.sh`, `tests/race_r7.sh` (the races of the review round 7), `tests/concurrency_rc.sh` (the return code of the race script) and `scripts/test-seed.sh` (the seed of the suite).  There is NO secret in it and it never touches a Supabase project. |
+| `.github/workflows/db.yml` | the CI of the DATABASE: the plain-SQL suite (`scripts/test.sh`) against a PostgreSQL 17 of the runner itself - a service container with the trust authentication - on every pull request that touches `supabase/`, `tests/`, `scripts/`, `web/e2e/seed.sql` or `.github/workflows/db.yml`.  It runs the FIVE suites: `scripts/test.sh`, `tests/race_r7.sh` (the races of the review round 7), `tests/concurrency_rc.sh` (the return code of the race script), `scripts/test-seed.sh` (the seed of the suite) and `tests/test_runner_rc.sh` (the return code of the two children of the aggregate runner).  There is NO secret in it and it never touches a Supabase project. |
 
 ## Running the tests
 
@@ -258,13 +259,23 @@ of `/tmp:54329`.  There is no secret in it: the database of the test is a
 throwaway container of the runner and it holds nothing but the fixtures of the
 tests.
 
-**THE FOUR SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
-plain-SQL suite), then the three suites that `scripts/test.sh` does NOT run:
+**THE FIVE SUITES OF THE CI**: the workflow runs `scripts/test.sh` (the
+plain-SQL suite), then the four suites that `scripts/test.sh` does NOT run:
 `tests/race_r7.sh` (the races of the review round 7),
-`tests/concurrency_rc.sh` (the return code of the race script) and
-`scripts/test-seed.sh` (the seed of the suite - 211 assertions).  All of them use the
+`tests/concurrency_rc.sh` (the return code of the race script),
+`scripts/test-seed.sh` (the seed of the suite - 211 assertions) and
+`tests/test_runner_rc.sh` (the return code of the two children of the
+aggregate runner - 26 assertions).  All of them use the
 database of the runner and the env of the job, and none of them joins the
 total of the suite: the runner counts its own assertions only.
+
+**THE STATUS CONTRACT OF THE AGGREGATE RUNNER**: the runner counts the result
+lines of its children, and it ALSO reads the exit status of each of them.
+`tests/concurrency.sh` and `tests/upgrade.sh` are children of the runner, so
+a child that CRASHES after it has printed its results is a failure of the
+runner: every non-zero status of a child counts as ONE failure of the
+summary, and the runner ends with `RESULT: FAIL` and a non-zero exit code.
+The contract is proved by `tests/test_runner_rc.sh` (see below).
 
 The runner drops and recreates `tms_test`, applies the local Supabase stubs
 (`supabase/local/00_supabase_stub.sql` and, since PR3,
@@ -327,6 +338,42 @@ assertion passed.  On the unfixed script it is RED: the copy that CRASHED
 after its sixteen results exits with 0 and the runner passes a race that
 crashed, and the copy that LOST one result and still ended normally exits
 with 0 and the runner passes a race that did not say everything.
+
+### The return code of the two children of the aggregate runner
+
+`tests/test_runner_rc.sh` is NOT part of the fixed plan harness either -
+`scripts/test.sh` does not run it.  It proves the CONTRACT of the exit status
+of the TWO CHILDREN of the aggregate runner (`tests/concurrency.sh` and
+`tests/upgrade.sh`) with a POSITIVE control and THREE NEGATIVE cases:
+
+* **POSITIVE CONTROL** - both children exit 0: the aggregate exits 0, prints
+  `RESULT: PASS` and ends with `SUMMARY: planned=78 passed=78 failed=0`;
+* **CONCURRENCY CRASH** - the race child prints its sixteen results and then
+  exits with the status **70**: the aggregate has to exit non-zero, print
+  `RESULT: FAIL`, print NO `RESULT: PASS` and count the status as ONE
+  failure.  The status 70 is not the status 1 on purpose - a runner that
+  treats only the status 1 as a failure has to fail this case;
+* **UPGRADE CRASH** - the upgrade child prints its sixty-two results and then
+  crashes on a variable that was never set: the same contract, INDEPENDENTLY
+  of the concurrency case;
+* **BOTH CRASH** - the two children crash together: the aggregate has to count
+  TWO status failures - the two statuses are two failures and not one.
+
+Every case runs on a COPY of `scripts/test.sh` in a temporary directory, with
+TEMPORARY `tests/concurrency.sh` and `tests/upgrade.sh` children, with NO SQL
+and NO migration at all, and with TEMPORARY `dropdb`, `createdb` and `psql`
+STUBS on the `PATH` - the sandbox never reaches a database.  The real
+`scripts/test.sh`, `tests/concurrency.sh` and `tests/upgrade.sh` have NO
+environment switch and NO weakened assertion: their checksums are read before
+and after the cases and the two reads have to be the same.
+
+```bash
+bash tests/test_runner_rc.sh
+```
+
+It prints 26 `ok - ` / `not ok - ` lines and exits non-zero unless every
+assertion passed.  On the unfixed script it is RED: the aggregate prints
+`RESULT: PASS` and exits 0 although a child CRASHED after its results.
 
 **THE TWO RACES (the script of today, not the note of before):**
 

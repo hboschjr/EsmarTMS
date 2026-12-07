@@ -26,6 +26,7 @@ import {
   withUi3Rows,
 } from './support/ui3';
 import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
+import { switchTab } from './support/redraw';
 
 test.setTimeout(60_000);
 
@@ -417,6 +418,165 @@ for (const f of FORMS.filter((x) => x.name === 'create' || x.name === 'add-leg')
           intervals: [200, 200, 200, 200, 200],
         })
         .toBeGreaterThan(0);
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// SF-c - THE STALE READ OF THE TRUCKS MUST NOT REPLACE THE TRUCKS OF THE
+// FRESH FORM.
+//
+// THE DEFECT
+//   The Open of the grant and the Open of the edit of a closed leg read the
+//   trucks of the transporters of the legs and they write those trucks into a
+//   cache that they SHARE - and they write them BEFORE they ask whether the
+//   Open is still the Open that the reader is waiting for.  An Open that was
+//   overtaken - by a Cancel or by another Open - writes its trucks into the
+//   cache all the same, and the answer that comes late REPLACES the trucks
+//   that the fresh form of the same transporter shows.
+//
+// THE TEST
+//   The first Open answers and its form is cancelled.  The trucks of the
+//   transporter change (V1 goes away and V2 comes).  A FRESH Open answers with
+//   V2.  The SECOND Open - the stale one - answers LATE with the V1 that it
+//   read before the trucks changed, and a paint of the same screen follows.
+//   The fresh form must stay the fresh form and it must still offer V2.
+// ---------------------------------------------------------------------------
+
+/**
+ * THE CONTROL OF THE TRUCKS OF THE FORM
+ *   The grant offers the trucks in 'granted_vehicle_id' and the edit of a
+ *   closed leg offers them in 'vehicle_id'.
+ */
+const truckSelectOf = (f: F, p: Page): Locator =>
+  f.name === 'grant'
+    ? f.form(p).locator('select[name="granted_vehicle_id"]')
+    : f.form(p).locator('select[name="vehicle_id"]');
+
+/**
+ * THE TRUCK OF THE SECOND LIST
+ *   A new id and a new registration - the row of the fake of the transporter
+ *   is the row of the second list and the row of the first list is gone.
+ */
+const VEHICLE_V2 = {
+  id: '33333333-3333-4333-8333-0000000000c2',
+  registration: 'PR23 V2',
+  transporter_id: TRANSPORTER_ONE.id,
+};
+
+/**
+ * The text of an option carries the registration of the truck - and it may
+ * carry more words than that.
+ */
+const offersThe = (options: string[], registration: string): boolean =>
+  options.some((option) => option.includes(registration));
+
+for (const f of FORMS.filter((x) => x.read === 'transporter_vehicles')) {
+  test(
+    `PR23-SFc ${f.name}: a stale Open that answers late does not replace the trucks of the fresh form`,
+    async ({ context, page }) => {
+      const s = f.mkState();
+
+      await installMock(context, s);
+      await signIn(page);
+      await grantSetup(page, s, f);
+
+      const r0 = gets(s, f.read);
+
+      // THE FIRST OPEN - ITS ANSWER WAITS FOR THE RELEASE OF THE TEST
+      const relA = holdTable(s, f.hold);
+
+      await f.open(page);
+      await expect.poll(() => gets(s, f.read)).toBe(r0 + 1);
+
+      // THE SECOND OPEN - ITS ANSWER WAITS FOR A GATE OF ITS OWN
+      const relB = holdTable(s, f.hold);
+
+      await f.open(page);
+      await expect.poll(() => gets(s, f.read)).toBe(r0 + 2);
+
+      // THE FIRST ANSWER COMES - THE FORM OF THE FIRST OPEN APPEARS
+      relA();
+      await expect(f.form(page)).toBeVisible();
+
+      // THE FORM IS CANCELLED - THE SCREEN IS EMPTY AGAIN
+      await f.form(page).getByRole('button', { name: /^cancel$/i }).click();
+      await expect(f.form(page)).toHaveCount(0);
+
+      // THE TRUCKS OF THE TRANSPORTER CHANGE - the list of the fresh form and
+      // the list of the stale answer are NOT the same list any more.
+      const first = s.vehicles
+        .filter((vehicle) => vehicle.transporter_id === TRANSPORTER_ONE.id)
+        .map((vehicle) => vehicle.registration)
+        .filter((registration): registration is string => registration !== null);
+
+      expect(first.length).toBeGreaterThan(0);
+
+      s.vehicles = [
+        ...s.vehicles.filter((vehicle) => vehicle.transporter_id !== TRANSPORTER_ONE.id),
+        { ...VEHICLE_V2 },
+      ];
+
+      // THE FRESH OPEN - ITS ANSWER CARRIES THE NEW LIST
+      await f.open(page);
+      await expect(f.form(page)).toBeVisible();
+
+      // THE GRANT OFFERS THE TRUCKS OF THE LEG THAT THE READER CHOSE - the
+      // reader chooses the leg before the list of the trucks is of any use.
+      if (f.name === 'grant') {
+        await f.form(page).locator('select[name="leg_id"]').selectOption(LEG_UI3_ONE.id);
+      }
+
+      const trucks = truckSelectOf(f, page);
+
+      await expect(trucks.locator('option', { hasText: VEHICLE_V2.registration })).toHaveCount(1);
+
+      // THE STALE ANSWER COMES NOW - it carries the OLD list of the trucks
+      const answered = s.vehicleReads;
+
+      relB();
+
+      await expect.poll(() => s.vehicleReads).toBeGreaterThan(answered);
+
+      // THE SCREEN DATA MOVES - so that the paint of the reader is a REAL
+      // paint and the control of the trucks is really built again.
+      s.loads = s.loads.map((load) => ({ ...load, notes: `${load.notes ?? ''} PR23-SFc` }));
+
+      // THE MARK OF THE CONTROL - the paint builds the control of the trucks
+      // again, and the new control carries no mark.
+      await trucks.evaluate((n) => {
+        (n as unknown as { __m?: number }).__m = 1;
+      });
+
+      await switchTab(page);
+
+      // THE PAINT REALLY HAPPENED - the control on the screen is NOT the one
+      // that was on the screen before the paint.
+      await expect
+        .poll(
+          () => trucks.evaluate((n) => (n as unknown as { __m?: number }).__m === undefined),
+          { timeout: 20_000 },
+        )
+        .toBe(true);
+
+      // THE FRESH FORM IS STILL THE FRESH FORM
+      await expect(f.form(page)).toBeVisible();
+
+      // AND IT STILL OFFERS THE NEW TRUCK - the stale answer may NOT replace
+      // the trucks of the fresh form.
+      const options = await trucks.locator('option').allTextContents();
+
+      expect(
+        offersThe(options, VEHICLE_V2.registration),
+        `the fresh form does not offer the new truck any more - the options are ${JSON.stringify(options)}`,
+      ).toBe(true);
+
+      for (const registration of first) {
+        expect(
+          offersThe(options, registration),
+          `the stale answer put the truck ${registration} into the form of the fresh Open - the options are ${JSON.stringify(options)}`,
+        ).toBe(false);
+      }
     },
   );
 }

@@ -2633,6 +2633,13 @@ function handleCancelGrant(): void {
 async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!granting) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -2899,6 +2906,13 @@ async function handleSaveClosedLoad(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!editingClosedLoad) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -3203,6 +3217,13 @@ async function handleSaveClosedLeg(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (editingClosedLeg !== legId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;

@@ -800,10 +800,41 @@ const financialAddTouched = new Set<string>();
 const financialEditTouched = new Set<string>();
 
 /**
- * Whether a write of UI-2A is on its way - the buttons of the write are
- * dead while it is, and a write is never sent twice.
+ * Whether a write is on its way - the buttons of the write are dead while it
+ * is, and a write is never sent twice.
+ *
+ * THE LOCK BELONGS TO THE WRITER THAT TOOK IT
+ *   The number is the token of the writer that holds the lock: 0 means that
+ *   nobody writes and a positive number belongs to ONE writer.  The answer of
+ *   a writer that is gone may not open the lock of the writer that came
+ *   after him - so the lock is given back ONLY by the writer that owns it.
  */
-let writing = false;
+let writing = 0;
+
+/** The number of the locks that were taken - every lock takes a number of its own. */
+let writingCounter = 0;
+
+/**
+ * Takes the lock of the writes.
+ *
+ * @returns the token of the lock - the writer that took it owns it
+ */
+function acquireWriting(): number {
+  writingCounter += 1;
+  writing = writingCounter;
+
+  return writingCounter;
+}
+
+/**
+ * Gives the lock of the writes back - but ONLY when the lock is still the one
+ * of this writer.
+ *
+ * @param token the token of the lock of this writer
+ */
+function releaseWriting(token: number): void {
+  if (writing === token) writing = 0;
+}
 
 /** The message of the last password reset. */
 let forgotMessage: string | null = null;
@@ -1182,6 +1213,10 @@ async function handleClose(
   button.disabled = true;
   errors.delete(id);
 
+  // THE SCREEN OF THIS CLOSING - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
+
   // THE SESSION UNDER WHICH THE POP-UP WAS OPENED - the pop-up may not write
   // under a session that is not this one.
   const snapshot: SessionSnapshot = {
@@ -1243,6 +1278,11 @@ async function handleClose(
     // the token) may never hide a refusal of the GIT invariant or a load
     // that was delivered.
     if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
 
     if (!result.ok && result.message) {
       // The refusal of the server, unchanged, next to the record.
@@ -1378,7 +1418,13 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1459,6 +1505,11 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     // The user may have signed out while the write was on its way.
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'load-create', text: result.message ?? NO_CHANGE };
 
@@ -1491,7 +1542,7 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     // load reads it again from the server.
     navigate(`/loads/${id}`);
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1573,7 +1624,13 @@ async function handleSaveLeg(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1624,6 +1681,11 @@ async function handleSaveLeg(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'leg-add', text: result.message ?? NO_CHANGE };
 
@@ -1642,7 +1704,7 @@ async function handleSaveLeg(
     // THE READ AGAIN - the interface never believes its own state.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1660,7 +1722,13 @@ async function handleSaveLeg(
 async function handleActivate(loadId: string, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1669,6 +1737,11 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'activate', text: result.message ?? NO_CHANGE };
     }
@@ -1676,7 +1749,7 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
     // Whether the write worked or was refused, the load is read again.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1791,7 +1864,13 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1889,6 +1968,11 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'load-edit', text: result.message ?? NO_CHANGE };
 
@@ -1908,7 +1992,7 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1934,7 +2018,13 @@ async function handleSaveLegEdit(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1948,6 +2038,11 @@ async function handleSaveLegEdit(
     const result = await updateLeg(legId, payload);
 
     if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
 
     if (!result.ok) {
       actionMessage = { scope: `leg-edit:${legId}`, text: result.message ?? NO_CHANGE };
@@ -1965,7 +2060,7 @@ async function handleSaveLegEdit(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2049,7 +2144,13 @@ async function handleSaveMilestone(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2074,6 +2175,11 @@ async function handleSaveMilestone(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `milestone-add:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -2086,7 +2192,7 @@ async function handleSaveMilestone(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2113,7 +2219,13 @@ async function handleSaveMilestoneEdit(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2170,6 +2282,11 @@ async function handleSaveMilestoneEdit(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `milestone-edit:${milestoneId}`, text: result.message ?? NO_CHANGE };
 
@@ -2185,7 +2302,7 @@ async function handleSaveMilestoneEdit(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2448,7 +2565,13 @@ async function handleSaveFinancialAdd(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2505,6 +2628,11 @@ async function handleSaveFinancialAdd(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `financial-add:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -2518,7 +2646,7 @@ async function handleSaveFinancialAdd(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2552,7 +2680,13 @@ async function handleSaveFinancialEdit(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2609,6 +2743,11 @@ async function handleSaveFinancialEdit(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `financial-edit:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -2622,7 +2761,7 @@ async function handleSaveFinancialEdit(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2653,7 +2792,13 @@ async function handleLockFinancial(
 ): Promise<void> {
   if (writing) return;
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2665,6 +2810,11 @@ async function handleLockFinancial(
     const result = await updateFinancial(legId, payload);
 
     if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
 
     if (!result.ok) {
       actionMessage = { scope: `financial:${legId}`, text: result.message ?? NO_CHANGE };
@@ -2681,7 +2831,7 @@ async function handleLockFinancial(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2936,7 +3086,7 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   button.disabled = true;
   actionMessage = null;
 
@@ -3059,7 +3209,7 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -3220,7 +3370,7 @@ async function handleSaveClosedLoad(
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   button.disabled = true;
   actionMessage = null;
 
@@ -3396,7 +3546,7 @@ async function handleSaveClosedLoad(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -3573,7 +3723,7 @@ async function handleSaveClosedLeg(
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   button.disabled = true;
   actionMessage = null;
 
@@ -3714,7 +3864,7 @@ async function handleSaveClosedLeg(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -4001,7 +4151,7 @@ async function handleCustomerCreateSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -4062,7 +4212,7 @@ async function handleCustomerCreateSave(
     // of the new customer are read with it.
     await openTheCustomer(id);
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -4148,7 +4298,7 @@ async function handleCustomerEditSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -4208,7 +4358,7 @@ async function handleCustomerEditSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -4315,7 +4465,7 @@ async function handleContactSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -4383,7 +4533,7 @@ async function handleContactSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -4490,7 +4640,7 @@ async function handlePodSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -4554,7 +4704,7 @@ async function handlePodSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -5837,7 +5987,7 @@ async function saveComplianceRow(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   complianceSectionMessage = null;
 
   const screen = takeScreenStamp();
@@ -5946,7 +6096,7 @@ async function saveComplianceRow(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -5970,7 +6120,7 @@ async function saveComplianceMetadata(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   complianceFormMessage = null;
   complianceSectionMessage = null;
 
@@ -6060,7 +6210,7 @@ async function saveComplianceMetadata(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -6084,7 +6234,7 @@ async function saveComplianceRetry(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   complianceFormMessage = null;
   complianceSectionMessage = null;
 
@@ -6195,7 +6345,7 @@ async function saveComplianceRetry(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -6817,7 +6967,7 @@ async function handleApprovalCreateSave(
 
   const token = ui7OpenToken;
 
-  writing = true;
+  const writeToken = acquireWriting();
   approvalMessage = null;
 
   // THE CONTROLS OF THE FORM ARE HELD - the note, the Save and the Cancel
@@ -6884,7 +7034,7 @@ async function handleApprovalCreateSave(
 
     void render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
 
     releaseTheControls();
   }
@@ -6955,12 +7105,12 @@ async function handleApprovalDecisionSubmit(
 
   const token = ui7OpenToken;
 
-  writing = true;
+  const writeToken = acquireWriting();
   approvalMessage = null;
 
   const result = await decideApprovalRequest(id, approvalDecision(decision));
 
-  writing = false;
+  releaseWriting(writeToken);
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.
   if (token !== ui7OpenToken) return;
@@ -7132,7 +7282,7 @@ async function handleApprovalFinalWrite(
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   approvalMessage = null;
 
   const result =
@@ -7140,7 +7290,7 @@ async function handleApprovalFinalWrite(
       ? await confirmPaymentSchedule(freshTransporter.id, callerId)
       : await approveTransporter(freshTransporter.id);
 
-  writing = false;
+  releaseWriting(writeToken);
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.
   if (token !== ui7OpenToken) return;
@@ -7243,7 +7393,7 @@ async function handleTransporterCreateSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -7318,7 +7468,7 @@ async function handleTransporterCreateSave(
     // the transporter reads it again from the server.
     await openTheTransporter(id);
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -7412,7 +7562,7 @@ async function handleTransporterEditSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -7481,7 +7631,7 @@ async function handleTransporterEditSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -7623,7 +7773,7 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -7732,7 +7882,7 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -7874,7 +8024,7 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -7975,7 +8125,7 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -9197,6 +9347,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // and of the page move on together, and the answer that comes late paints
     // NOTHING for the reader that is here.
     pageGeneration += 1;
+
+    // THE LOCK OF THE WRITER THAT IS GONE IS RELEASED - the reader that is
+    // here now may write, and the answer of the writer that is gone is
+    // ignored by the stamp of the screen.
+    writing = 0;
 
     // The pop-ups of the closing die with the session: their YES may not
     // write under the next session and they may not block the sign in.

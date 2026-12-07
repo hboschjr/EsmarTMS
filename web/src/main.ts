@@ -1307,6 +1307,13 @@ const DAY_REFUSAL = 'Enter the date in full, or clear the field.';
 async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!creating) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -1441,6 +1448,13 @@ async function handleSaveLeg(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!addingLeg) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;
@@ -1605,6 +1619,13 @@ function handleCancelEdit(): void {
 async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
 
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!editing) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   writing = true;
   button.disabled = true;
   actionMessage = null;
@@ -1706,6 +1727,13 @@ async function handleSaveLegEdit(
   button: HTMLButtonElement,
 ): Promise<void> {
   if (writing) return;
+
+  // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
+  if (!editing) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
 
   writing = true;
   button.disabled = true;

@@ -425,6 +425,24 @@ let editingClosedLoad = false;
 let editingClosedLeg: string | null = null;
 
 /**
+ * THE GENERATION OF EVERY OPEN FORM
+ *
+ * A CLOSE MAKES THE OPEN THAT IS ON ITS WAY STALE
+ *   An open reads the server before it paints its form, and the read takes
+ *   time: the reader may close the form in the meantime.  The generation of
+ *   the form is remembered BEFORE the read, and an open that comes late is
+ *   thrown away when the generation has moved on - a closed form may never
+ *   come back and it may never save itself.
+ *
+ *   The generation moves on when a form is CLOSED - and never when a form is
+ *   opened.
+ */
+let createOpenGeneration = 0;
+let addLegOpenGeneration = 0;
+let grantOpenGeneration = 0;
+let closedLegOpenGeneration = 0;
+
+/**
  * THE REFUSAL OF THE EDIT OF A CLOSED ROW THAT IS HELD
  *
  * THE GRANT CARRIES THE REFUSAL THAT BROUGHT THE READER HERE
@@ -525,10 +543,13 @@ let lockedLegDraft: LockedLegDraft | null = null;
  *   the reader that is gone made.
  */
 function clearUi3Forms(): void {
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  grantOpenGeneration += 1;
   granting = false;
   overrideDraft = null;
   editingClosedLoad = false;
   lockedLoadDraft = null;
+  closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
 
@@ -1236,10 +1257,18 @@ function wordsOf(error: unknown): string {
 async function handleCreateOpen(): Promise<void> {
   actionMessage = null;
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // customers, because the read takes time and the form may be closed while
+  // the read is on its way.
+  const generation = createOpenGeneration;
+
   try {
     const customers = await fetchCustomers();
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== createOpenGeneration) return;
 
     customersOfTheForm = customers;
     creating = true;
@@ -1258,6 +1287,8 @@ async function handleCreateOpen(): Promise<void> {
  * Throws the form of a new load away - NOTHING is written.
  */
 function handleCancelCreate(): void {
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  createOpenGeneration += 1;
   creating = false;
   createDraft = null;
   actionMessage = null;
@@ -1388,6 +1419,8 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
       return;
     }
 
+    // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    createOpenGeneration += 1;
     creating = false;
 
     // THE LOAD WAS MADE - the draft of the form is thrown away with it.
@@ -1409,10 +1442,18 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
 async function handleAddLegOpen(): Promise<void> {
   actionMessage = null;
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // transporters, because the read takes time and the form may be closed while
+  // the read is on its way.
+  const generation = addLegOpenGeneration;
+
   try {
     const transporters = await fetchTransporters();
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== addLegOpenGeneration) return;
 
     transportersOfTheForm = transporters;
     addingLeg = true;
@@ -1431,6 +1472,8 @@ async function handleAddLegOpen(): Promise<void> {
  * Throws the form of a new leg away - NOTHING is written.
  */
 function handleCancelAddLeg(): void {
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  addLegOpenGeneration += 1;
   addingLeg = false;
   actionMessage = null;
 
@@ -1490,6 +1533,8 @@ async function handleSaveLeg(
       return;
     }
 
+    // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    addLegOpenGeneration += 1;
     addingLeg = false;
 
     // THE READ AGAIN - the interface never believes its own state.
@@ -2569,10 +2614,18 @@ async function handleGrantOpen(): Promise<void> {
   const loadId = loadOfTheScreen?.id ?? '';
   const stamp = takeScreenStamp();
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // trucks, because the read takes time and the form may be closed while the
+  // read is on its way.
+  const generation = grantOpenGeneration;
+
   try {
     await readVehiclesOfTheLegs(legsOfTheScreen);
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== grantOpenGeneration) return;
 
     // THE READER IS GONE - the page and the session of the grant are not the
     // ones of the reader any more: NOTHING is painted.
@@ -2604,6 +2657,8 @@ async function handleGrantOpen(): Promise<void> {
 function handleCancelGrant(): void {
   if (writing) return;
 
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  grantOpenGeneration += 1;
   granting = false;
   overrideDraft = null;
 
@@ -2755,6 +2810,9 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
 
     // THE GRANT WAS SAVED - the draft is thrown away with it and the grant
     // that the SERVER stamped is read again.
+    //
+    //   A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    grantOpenGeneration += 1;
     granting = false;
     overrideDraft = null;
 
@@ -3107,12 +3165,20 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
   // answer comes.
   const stamp = takeScreenStamp();
 
+  // THE GENERATION OF THIS OPEN - it is remembered BEFORE the read of the
+  // trucks, because the read takes time and the form may be closed while the
+  // read is on its way.
+  const generation = closedLegOpenGeneration;
+
   try {
     const leg = legsOfTheScreen.find((candidate) => candidate.id === legId);
 
     if (leg) await readVehiclesOfTheLegs([leg]);
 
     if (session === null) return;
+
+    // A STALE OPEN - the form was closed while the read was on its way (PR22 15e)
+    if (generation !== closedLegOpenGeneration) return;
 
     // THE READER IS GONE - the page and the session are not the ones of the
     // reader any more: NOTHING is painted.
@@ -3158,6 +3224,8 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 function handleCancelClosedLeg(): void {
   if (writing) return;
 
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
   actionMessage = null;
@@ -3335,6 +3403,9 @@ async function handleSaveClosedLeg(
     // THE EDIT WAS SAVED - the form closes and the draft is thrown away with
     // it: the reason of the next edit starts empty, because the server stores
     // the reason of the last edit as NULL.
+    //
+    //   A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    closedLegOpenGeneration += 1;
     editingClosedLeg = null;
     lockedLegDraft = null;
 
@@ -8543,8 +8614,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     //   screen: it carries the work of the reader that is not there any more
     //   - the values that were typed - and the next reader opens the form
     //   again with the values that HE has.
+    // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+    createOpenGeneration += 1;
     creating = false;
     editing = false;
+    addLegOpenGeneration += 1;
     addingLeg = false;
     addingMilestoneFor = null;
     editingMilestone = null;
@@ -8690,11 +8764,14 @@ onRouteChange(() => {
   //   comes.  A refusal keeps the values that were typed on the form that was
   //   refused - and this is a ROUTE that changed, so the form of that page
   //   is gone and its draft goes with it.
+  // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
+  createOpenGeneration += 1;
   creating = false;
   editing = false;
   createDraft = null;
   editDraft = null;
   editValueTyped = false;
+  addLegOpenGeneration += 1;
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;

@@ -925,6 +925,12 @@ function paint(node: HTMLElement): boolean {
   // row any more (KM1).
   if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return false;
 
+  // THE DAYS OF THE FORMS THAT ARE OPEN ARE READ HERE - the paint builds the
+  // control of the day again and the control that comes knows NOTHING of the
+  // day that the reader typed in half: the evidence is read BEFORE the old
+  // controls go away.
+  captureTheOpenDaysBeforeTheyGo(app);
+
   // THE PAGE IS REPLACED - the browser commits the controls that go away, and
   // that commit is NOT the typing of the reader.
   painting = true;
@@ -4493,12 +4499,84 @@ function captureTheBadInputOfTheDays(
 
   if (form === null) return;
 
+  captureTheBadInputOfTheDaysOfAForm(form, days, flags);
+}
+
+/**
+ * Reads every day of a form and remembers what the browser says about it.
+ *
+ * THE READING IS NOT A CLEAR
+ *   The reading of a form only ADDS a flag: a day that was typed in half keeps
+ *   its flag until THAT day is typed in again, and the reading of a paint may
+ *   never throw a flag away.
+ *
+ * @param form  the form
+ * @param days  the days of the form
+ * @param flags the flags of the form
+ */
+function captureTheBadInputOfTheDaysOfAForm(
+  form: HTMLFormElement,
+  days: readonly string[],
+  flags: Set<string>,
+): void {
   for (const name of days) {
     const control = form.elements.namedItem(name);
 
     if (!(control instanceof HTMLInputElement)) continue;
 
     captureTheBadInput(flags, days, name, control.validity.badInput);
+  }
+}
+
+/**
+ * Reads the days of the forms that are OPEN before a paint takes their
+ * controls away.
+ *
+ * THE EVIDENCE OF A HALF TYPED DAY IS IN THE CONTROL THAT GOES AWAY
+ *   A repaint of the screen builds the control of the day again and the
+ *   control that comes knows NOTHING of the day that the reader typed in half:
+ *   the flag of the browser of THAT control is the only evidence of it, and the
+ *   paint takes it away.  The days of the forms that are open are therefore
+ *   read HERE, BEFORE the paint - and the reading only ADDS a flag: it never
+ *   throws a flag away.
+ *
+ * THE FORMS THAT ARE READ
+ *   Only the forms that are open are read: the form of the truck, the form of
+ *   the driver and the form of the document that is on the screen.  A form of
+ *   another open is not read, and a form that is closed is not read either.
+ *
+ * @param root the node whose forms are read
+ */
+function captureTheOpenDaysBeforeTheyGo(root: ParentNode): void {
+  for (const form of root.querySelectorAll<HTMLFormElement>('form[data-form]')) {
+    const scope = form.getAttribute('data-form') ?? '';
+
+    // THE TRUCK THAT IS OPEN.
+    if (truckForm !== null && scope === truckForm.scope && isTheFormOfTheUi5Open(form)) {
+      captureTheBadInputOfTheDaysOfAForm(form, TRUCK_DAYS, truckBadInput);
+
+      continue;
+    }
+
+    // THE DRIVER THAT IS OPEN.
+    if (driverForm !== null && scope === driverForm.scope && isTheFormOfTheUi5Open(form)) {
+      captureTheBadInputOfTheDaysOfAForm(form, DRIVER_DAYS, driverBadInput);
+
+      continue;
+    }
+
+    // THE DOCUMENT THAT IS OPEN - the scope of the form of a document is the
+    // name that the form carries, and the Save of the form knows its own form
+    // by that name.
+    //
+    //   THE TOKEN OF UI-6 IS NOT ASKED FOR - the token of the open moves with a
+    //   sign-in, and a sign-in of the SAME reader paints the screen again: the
+    //   form that is on the screen is the form of that reader and the day that
+    //   he typed in half belongs to it.  A reader that is GONE throws the forms
+    //   of UI-6 away, and then there is no form to read at all.
+    if (complianceFormOpen !== null && scope === complianceScopeOf(complianceFormOpen)) {
+      captureTheBadInputOfTheDaysOfAForm(form, COMPLIANCE_DAYS, complianceBadInput);
+    }
   }
 }
 
@@ -5670,6 +5748,11 @@ function paintTheSectionOfTheDocuments(
 
   // E12 - the forms of the section carry the token of the open of NOW.
   stampTheUi6OpenToken(section);
+
+  // THE DAYS OF THE FORM THAT IS OPEN ARE READ HERE - the section is replaced
+  // and the control of the day is built again: the evidence of the day that
+  // the reader typed in half is read BEFORE the old controls go away.
+  captureTheOpenDaysBeforeTheyGo(holder);
 
   // THE COMMIT OF THE BROWSER - the section is replaced and the browser
   // commits the controls that go away: that commit is NOT the typing of the

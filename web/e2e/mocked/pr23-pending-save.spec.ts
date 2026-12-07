@@ -670,6 +670,160 @@ test(
 );
 
 // ---------------------------------------------------------------------------
+// E03b - THE REFUSAL OF THE ACTIVATION (handleActivate - a PATCH of the loads).
+//
+// THE MUTANT THAT THIS TEST KILLS
+//   The post-write screen check of the handler - the line
+//   `if (screenMoved(stamp)) return;` that stands after
+//   `const result = await activateLoad(loadId);`.
+//
+// WHY E03 DID NOT KILL IT
+//   On a SUCCESS the answer that comes late only repaints the screen that is
+//   on the screen: nothing of it is seen, and E03 stays green with the check
+//   removed.  A REFUSAL is the answer that PAINTS: the words of the database
+//   go into the box of the refusal of the activation, and that box is on the
+//   screen of B.
+//
+// WHERE THE REFUSAL IS SET
+//   The fake looks at the refusal AFTER the gate of the write: the write of A
+//   waits for its release and the refusal is read when the gate opens.  The
+//   refusal is therefore set JUST BEFORE the release of A - and it is taken
+//   away as soon as the answer of A was seen, so that the write of B - which
+//   waits for its OWN gate - is NOT refused.
+//
+// THE TWO GATES
+//   The same two gates as in E03: the write of A and the write of B are held
+//   by a gate each, and every gate is released in the finally.
+// ---------------------------------------------------------------------------
+
+/** The words of the refusal of the database - the fake refuses the write with them. */
+const REFUSAL_OF_THE_DATABASE = 'PR23 refused by the database';
+
+test(
+  'PR23-E03b activate: the REFUSAL of the write of user A that answers late paints NOTHING on the screen of user B',
+  async ({ context, page }) => {
+    const s = freshState();
+
+    s.role = 'operations';
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the draft and the button that activates it
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+    await expect(activateButton(page)).toBeVisible();
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+      await activateButton(page).click();
+      await expect.poll(() => patchCallsOf(s, 'loads').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/loads'),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the draft, again
+      await openTheLoadScreenOfB(page, LOAD_DRAFT.id, LOAD_DRAFT.loadcon ?? '');
+      await expect(activateButton(page)).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE CLICK OF B - the button may be DEAD while the write of A is on its
+      // way (that is the defect), so the click is bounded and the PROOF is the
+      // count of the writes below.
+      await activateButton(page)
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      // THE WRITE OF B GOES OUT - it is not swallowed by the flag of the
+      // writing of A.
+      await expect
+        .poll(() => patchCallsOf(s, 'loads').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // THE REFUSAL OF THE DATABASE - it stands around the release of A only:
+      // the fake reads it AFTER the gate of the write opens, so the write of A
+      // is refused and the write of B - which waits for its OWN gate - is not.
+      s.patchRefusal = REFUSAL_OF_THE_DATABASE;
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      const refusalOfA = await answerOfA;
+
+      // THE ANSWER OF A IS THE REFUSAL OF THE DATABASE
+      expect(refusalOfA.status()).toBe(409);
+
+      // THE REFUSAL IS TAKEN AWAY - the write of B must not be refused.
+      s.patchRefusal = null;
+
+      // A PAINTED NOTHING ON THE SCREEN OF B - the screen did not move and no
+      // alert of the refusal of A is on it.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        REFUSAL_OF_THE_DATABASE,
+        alertsBefore,
+        null,
+        `/loads/${LOAD_DRAFT.id}`,
+      );
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/loads'),
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      const answerOfBResponse = await answerOfB;
+
+      // THE WRITE OF B WENT THROUGH - it was not refused.
+      expect(answerOfBResponse.status()).toBe(200);
+
+      // THE LOAD OF THE DRAFT IS ACTIVE NOW - the write of B landed.
+      expect(s.loads.find((load) => load.id === LOAD_DRAFT.id)?.status).toBe('active');
+
+      // NO ALERT OF THE REFUSAL IS ON THE SCREEN OF B - not after the answer of
+      // A and not after the answer of B.
+      for (const text of await visibleAlertTexts(page)) {
+        expect(text).not.toContain(REFUSAL_OF_THE_DATABASE);
+      }
+
+      // THE TWO WRITES CARRY THEIR OWN SESSION
+      const calls = patchCallsOf(s, 'loads');
+
+      expect(calls.length).toBe(2);
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake, and the refusal goes with them.
+      s.patchRefusal = null;
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
 // E04 - THE FIELDS OF THE LOAD (handleSaveFields - a PATCH of the loads).
 //
 // THE RED ON THE BASE
@@ -1726,6 +1880,171 @@ test(
     } finally {
       // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
       // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// E10b - THE REFUSAL OF THE LOCK OF THE MONEY (handleLockFinancial - a PATCH of
+// the leg_financials).
+//
+// THE MUTANT THAT THIS TEST KILLS
+//   The post-write screen check of the handler - the line
+//   `if (screenMoved(stamp)) return;` that stands after
+//   `await updateFinancial(legId, payload);`.
+//
+// WHY E10 DID NOT KILL IT
+//   On a SUCCESS the answer that comes late only repaints the screen that is
+//   on the screen: nothing of it is seen, and E10 stays green with the check
+//   removed.  A REFUSAL is the answer that PAINTS: the words of the database
+//   go into the box of the refusal of the lock - and that box is on the screen
+//   of B, in the money of the leg of A.
+//
+// WHERE THE REFUSAL IS SET
+//   The fake looks at the refusal AFTER the gate of the write: the write of A
+//   waits for its release and the refusal is read when the gate opens.  The
+//   refusal is therefore set JUST BEFORE the release of A - and it is taken
+//   away as soon as the answer of A was seen, so that the write of B - which
+//   waits for its OWN gate - is NOT refused.
+//
+// THE TWO GATES
+//   The same two gates as in E10: the write of A and the write of B are held
+//   by a gate each, and every gate is released in the finally.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E10b lock-financial: the REFUSAL of the write of user A that answers late paints NOTHING on the screen of user B',
+  async ({ context, page }) => {
+    const s = stateWithTheMoney('finance');
+
+    // THE ROW OF MONEY OF B - it is UNLOCKED and it waits for the lock of B.
+    s.legs = [...s.legs, theLegOfTheMoney(LEG_MONEY_OF_B, 5)];
+    s.financials = [...s.financials, theMoneyOfTheLeg(LEG_MONEY_OF_B)];
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the money and the lock of its first row
+    await page.goto(`/loads/${LOAD_MONEY.id}`);
+    await expect(moneySection(page, 1)).toBeVisible();
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+
+      // THE LOCK OF A - the lock asks nothing: the click is the answer.
+      await moneySection(page, 1)
+        .getByRole('button', { name: /^lock$/i })
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      await expect.poll(() => patchCallsOf(s, 'leg_financials').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the money, again
+      await openTheLoadScreenOfB(page, LOAD_MONEY.id, LOAD_MONEY.loadcon ?? '');
+      await expect(moneySection(page, 5)).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE LOCK OF B - the button may be DEAD while the write of A is on its
+      // way (that is the defect), so the click is bounded and the PROOF is the
+      // count of the writes below.
+      await moneySection(page, 5)
+        .getByRole('button', { name: /^lock$/i })
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      // THE WRITE OF B GOES OUT - it is not swallowed by the flag of the
+      // writing of A.
+      await expect
+        .poll(() => patchCallsOf(s, 'leg_financials').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // THE REFUSAL OF THE DATABASE - it stands around the release of A only:
+      // the fake reads it AFTER the gate of the write opens, so the write of A
+      // is refused and the write of B - which waits for its OWN gate - is not.
+      s.patchRefusal = REFUSAL_OF_THE_DATABASE;
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      const refusalOfA = await answerOfA;
+
+      // THE ANSWER OF A IS THE REFUSAL OF THE DATABASE
+      expect(refusalOfA.status()).toBe(409);
+
+      // THE REFUSAL IS TAKEN AWAY - the write of B must not be refused.
+      s.patchRefusal = null;
+
+      // A PAINTED NOTHING ON THE SCREEN OF B - the screen did not move and no
+      // alert of the refusal of A is on it.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        REFUSAL_OF_THE_DATABASE,
+        alertsBefore,
+        null,
+        `/loads/${LOAD_MONEY.id}`,
+      );
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      const answerOfBResponse = await answerOfB;
+
+      // THE WRITE OF B WENT THROUGH - it was not refused.
+      expect(answerOfBResponse.status()).toBe(200);
+
+      // THE MONEY OF THE LEG OF B IS LOCKED NOW - the write of B landed.
+      expect(
+        s.financials.find((financial) => financial.leg_id === LEG_MONEY_OF_B)?.locked_at ?? null,
+      ).not.toBeNull();
+
+      // NO ALERT OF THE REFUSAL IS ON THE SCREEN OF B - not after the answer of
+      // A and not after the answer of B.
+      for (const text of await visibleAlertTexts(page)) {
+        expect(text).not.toContain(REFUSAL_OF_THE_DATABASE);
+      }
+
+      // THE TWO WRITES CARRY THEIR OWN LEG AND THEIR OWN SESSION
+      const calls = patchCallsOf(s, 'leg_financials');
+
+      expect(calls.length).toBe(2);
+      expect(calls[0].url).toContain(`leg_id=eq.${LEG_MONEY}`);
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(calls[1].url).toContain(`leg_id=eq.${LEG_MONEY_OF_B}`);
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake, and the refusal goes with them.
+      s.patchRefusal = null;
       relA?.();
       relB?.();
     }

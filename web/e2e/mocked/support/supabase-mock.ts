@@ -1738,7 +1738,13 @@ export function holdWrites(state: MockState): () => void {
   state.holdWrites = gate;
 
   return () => {
-    state.holdWrites = null;
+    // A GATE OF ITS OWN - a release may NOT take the gate of a LATER write
+    // away.  A test that holds the write of A and then the write of B releases
+    // A first, and the write of B must stay held: the gate that the release
+    // of A takes away is the gate of A and not the gate of B.
+    if (state.holdWrites === gate) {
+      state.holdWrites = null;
+    }
 
     release();
   };

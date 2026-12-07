@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
+import { liveSuffix, makeAndActivateOpenLoad } from './support/live-load';
+
 // ---------------------------------------------------------------------------
 // The end-to-end tests of UI-1.
 //
@@ -353,186 +355,6 @@ async function openLoad(page: Page, notes: string): Promise<void> {
   await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
 }
 
-/**
- * Makes a load that is OPEN and ACTIVE - through the REAL interface.
- *
- * THE HELPER OF A RUN
- *   The helper makes the load that the test that calls it needs, and it does
- *   it the way a READER does it - the create form, the form of the edit of
- *   the load, the form of the leg and the button that activates.  There is
- *   no direct write of the database anywhere in it.
- *
- * WHAT IT MAKES
- *   An LC with the notes of the caller, ONE leg with the GOOD truck of the
- *   seed ('E2E-GOOD-01' - the truck whose cover of 500000.00 is above the
- *   value of the load) and a delivery date in the future - and then the load
- *   is ACTIVATED.  An ACTIVE load is still open, so the list of the loads
- *   carries the button "Cancel" of it.
- *
- * THE ORDER OF THE STEPS
- *   The value of the load is given BEFORE the leg is added: a load that has
- *   no value may not be given a truck (the database refuses it with 'GIT:
- *   missing load value'), so the leg of a load without a value is refused
- *   before the activation is even tried.
- *
- * THE TRUCK OF THE LEG
- *   The truck of a leg is chosen when the leg is MADE - the form of the leg
- *   carries the pick-list of the trucks of the transporter of the leg, and it
- *   is empty until the transporter is chosen.  The build database holds
- *   SEVERAL transporters with the same name and each of them has its own
- *   E2E-GOOD-01, so the helper walks the pick-list of the transporters and
- *   keeps the one whose trucks carry E2E-GOOD-01 - the truth is the pick-list
- *   of the trucks, not the name of the transporter.
- *
- * THE READER
- *   The page must be signed in as OPERATIONS and stand on the list of the
- *   loads: the helper does not sign in and it does not walk to the loads.
- *
- * @param page  the page of the browser
- * @param notes the notes of the load of the run
- */
-async function makeAndActivateOpenLoad(page: Page, notes: string): Promise<void> {
-  // THE GOOD TRUCK OF THE SEED and the transporter of the seed.
-  const truck = 'E2E-GOOD-01';
-  const seedTransporter = 'E2E Test Transporter';
-
-  // THE VALUE OF THE LOAD - it is under the cover of the good truck.
-  const value = '50000.00';
-
-  // THE READER STANDS ON THE LIST OF THE LOADS - and may create a load.
-  await expect(page).toHaveURL(/\/loads$/);
-  await expect(page.getByRole('button', { name: /^create load$/i })).toBeVisible();
-
-  // THE CREATE - an LC with the notes of the caller and no value yet.
-  await page.getByRole('button', { name: /^create load$/i }).click();
-
-  const create = page.locator('form[data-form="load-create"]');
-
-  await expect(create).toBeVisible();
-
-  await create.locator('select[name="kind"]').selectOption('LC');
-  await create.locator('input[name="notes"]').fill(notes);
-  await create.getByRole('button', { name: /^save$/i }).click();
-
-  // THE SCREEN OPENS THE LOAD THAT THE DATABASE MADE.
-  await expect(page).toHaveURL(/\/loads\/[0-9a-fA-F-]{36}/);
-
-  // THE VALUE OF THE LOAD - the form of the edit of a DRAFT carries it.
-  await loadCard(page).getByRole('button', { name: /^edit$/i }).click();
-
-  const edit = page.locator('form[data-form="load-edit"]');
-
-  await expect(edit).toBeVisible();
-
-  await edit.locator('input[name="load_value_zar"]').fill(value);
-  await edit.getByRole('button', { name: /^save$/i }).click();
-
-  // THE SAVE MUST FINISH FIRST - the form must be closed before the next step.
-  await expect(page.locator('form[data-form="load-edit"]')).toHaveCount(0);
-
-  // THE LEG - the good truck of the seed and a day in the future.
-  await page.getByRole('button', { name: /^add leg$/i }).click();
-
-  const leg = page.locator('form[data-form="leg-add"]');
-
-  await expect(leg).toBeVisible();
-
-  // THE TRANSPORTER OF THE LEG - the one whose trucks carry the good truck.
-  const transporters = leg.locator('select[name="transporter_id"] option');
-
-  await expect(transporters.first()).toBeAttached();
-
-  const count = await transporters.count();
-
-  // THE TRANSPORTERS OF THE SEED FIRST - they are the ones that carry the
-  // truck of the seed - and the others after them.
-  const indexes: number[] = [];
-
-  for (let index = 0; index < count; index += 1) {
-    const label = ((await transporters.nth(index).textContent()) ?? '').trim();
-
-    if (label === seedTransporter) indexes.push(index);
-  }
-
-  for (let index = 0; index < count; index += 1) {
-    if (!indexes.includes(index)) indexes.push(index);
-  }
-
-  let chosen = false;
-
-  for (const index of indexes) {
-    await leg.locator('select[name="transporter_id"]').selectOption({ index });
-
-    // THE PICK-LIST OF THE TRUCKS ARRIVES AFTER THE TRANSPORTER WAS CHOSEN.
-    const option = leg.locator('select[name="vehicle_id"] option').filter({ hasText: truck });
-
-    const found = await expect
-      .poll(async () => await option.count(), { timeout: 10_000 })
-      .toBeGreaterThan(0)
-      .then(() => true)
-      .catch(() => false);
-
-    if (found) {
-      chosen = true;
-      break;
-    }
-  }
-
-  if (!chosen) throw new Error(`no transporter carries the truck ${truck}`);
-
-  await leg.locator('select[name="vehicle_id"]').selectOption({ label: truck });
-
-  // THE DAY OF THE DELIVERY - it is in the future, so the expiry of the truck
-  // of the seed is over it.
-  const day = new Date();
-
-  day.setDate(day.getDate() + 10);
-
-  const deliveryDate = [
-    day.getFullYear(),
-    String(day.getMonth() + 1).padStart(2, '0'),
-    String(day.getDate()).padStart(2, '0'),
-  ].join('-');
-
-  await leg.locator('input[name="delivery_date"]').fill(deliveryDate);
-  await leg.locator('input[name="loading_address"]').fill('E2E Test Depot');
-  await leg.locator('input[name="offloading_address"]').fill('E2E Test Port');
-  await leg.getByRole('button', { name: /^save$/i }).click();
-
-  // THE SAVE OF THE LEG MUST FINISH FIRST - a click on Activate while the
-  // write is still on its way can land on a button that is about to be
-  // replaced, and a refusal keeps the form open.
-  await expect(leg).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /^1\s+planned/i })).toBeVisible();
-
-  // THE ACTIVATION - the load has its value, its leg and its truck.
-  await loadCard(page).getByRole('button', { name: /^activate$/i }).click();
-
-  // THE WRITE OF THE ACTIVATION MUST FINISH FIRST - the button is gone when
-  // the load is no longer a draft.
-  await expect
-    .poll(
-      async () =>
-        (await loadCard(page).getByRole('button', { name: /^activate$/i }).count()) === 0,
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-
-  // THE LOAD IS ACTIVE - the status of the card of the load says it.
-  const status = loadCard(page)
-    .locator('dl.facts > dt', { hasText: /^Status$/ })
-    .locator('xpath=following-sibling::dd[1]');
-
-  await expect(status).toHaveText('active');
-
-  // THE LIST - the load is open, so its row carries the button "Cancel".
-  await page.goto('/loads');
-
-  const row = await newestRow(page, notes);
-
-  await expect(row.getByRole('button', { name: /^cancel$/i })).toBeVisible();
-}
-
 
 // ---------------------------------------------------------------------------
 // the screen of no access - the EXACT text of it
@@ -778,7 +600,7 @@ test.describe('the cancellation of a load', () => {
     // "yes" closes it) and the seed is insert-only, and a load cannot be
     // inserted active - so the test makes its own load and gives it the
     // notes of the run, and the row of that load is the row it closes.
-    const notes = `E2E ui1 cancel-dialog ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const notes = `E2E ui1 cancel-dialog ${liveSuffix()}`;
 
     await makeAndActivateOpenLoad(page, notes);
 

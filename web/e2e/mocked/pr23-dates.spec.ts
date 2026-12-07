@@ -1,12 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { freshState, insertCallsOf, installMock, LOAD_DRAFT, LOAD_MONEY, moneyFixtures, patchCallsOf, TRANSPORTER_ONE, VEHICLE_ONE, type MockState } from './support/supabase-mock';
-import { addLegButton, FORM, signIn } from './support/ui2a';
+import { CUSTOMER_ONE, freshState, insertCallsOf, installMock, LOAD_DRAFT, LOAD_MONEY, moneyFixtures, patchCallsOf, TRANSPORTER_ONE, VEHICLE_ONE, type MockState } from './support/supabase-mock';
+import { addLegButton, createLoadButton, FORM, loadEditButton, signIn } from './support/ui2a';
 import { moneyForm, moneySection } from './support/ui2b';
 import { FORM as FORM3, LOAD_UI3_CLOSED, closedLegEditButton, closedLoadEditButton, withUi3Rows } from './support/ui3';
 import { switchTab } from './support/redraw';
 
 // ---------------------------------------------------------------------------
-// PR23-T1a - SF-f: THE PARTLY TYPED DAY OF FOUR OLDER DATE FORMS.
+// PR23-T1a/T1b - SF-f: THE PARTLY TYPED DAY OF THE OLDER DATE FORMS.
 //
 // WHAT IS PROVED HERE
 //   A day that is only PARTLY typed is a day the reader has NOT finished:
@@ -19,11 +19,17 @@ import { switchTab } from './support/redraw';
 //   the part that was typed is lost with the old control - and the Save that
 //   follows writes the day as NULL, or writes nothing and says nothing.
 //
-//   THE FOUR FORMS OF DENNIS
+//   THE FORMS OF DENNIS AND THE FORMS THAT WERE FOUND BESIDE THEM
 //     D1  financial-edit rate_date
 //     D2  closed-leg delivery_date
 //     D3  closed-load loadcon_sent_to_transporter_at
 //     D4  add-leg delivery_date
+//     D5  closed-load loadcon_sent_to_customer_at
+//     D6  financial-add rate_date (ZAR) - the day is OMITTED and not sent
+//     D7a load-edit loadcon_sent_to_transporter_at
+//     D7b load-edit loadcon_sent_to_customer_at
+//     D8a create-load loadcon_sent_to_transporter_at
+//     D8b create-load loadcon_sent_to_customer_at
 //
 //   THE TWO CONTROLS
 //     C1  a DELIBERATE clear (the reader empties the day on purpose) is NOT a
@@ -31,9 +37,10 @@ import { switchTab } from './support/redraw';
 //     C2  a VALID retype saves the day that was typed.
 //
 //   THE RED ON THE BASE
-//     The four D tests are red on the base: the write goes out with the NULL
-//     day, or the refusal of the screen never comes.  The two C tests are
-//     GREEN on the base and MUST stay green after the fix.
+//     The eight D tests are red on the base: the write goes out with the NULL
+//     day, or the day is silently dropped and the write goes out anyway, or
+//     the refusal of the screen never comes.  The two C tests are GREEN on the
+//     base and MUST stay green after the fix.
 //
 // The Supabase of this test is a FAKE - there is no user, no password and no
 // secret in this file.
@@ -43,40 +50,86 @@ test.setTimeout(60_000);
 const REASON = 'The customer confirmed the value by phone';
 const writesOf = (s: MockState, t: string) => [...insertCallsOf(s, t), ...patchCallsOf(s, t)];
 type K = { s: MockState; form: Locator; table: string; field: string };
-type C = { name: string; open: (c: import('@playwright/test').BrowserContext, p: Page) => Promise<K> };
+type C = { id: string; name: string; open: (c: import('@playwright/test').BrowserContext, p: Page) => Promise<K> };
 
 const CASES: C[] = [
-  { name: 'financial-edit rate_date', open: async (c, p) => {
+  { id: 'D1', name: 'financial-edit rate_date', open: async (c, p) => {
     const s = freshState(); const f = moneyFixtures(); s.role = 'finance';
     f.financials = f.financials.map((x) => ({ ...x, rate_date: '2026-11-30' }));
     s.loads = [...s.loads, f.load]; s.legs = [...s.legs, ...f.legs]; s.financials = [...s.financials, ...f.financials];
     await installMock(c, s); await signIn(p); await p.goto(`/loads/${LOAD_MONEY.id}`); await expect(moneySection(p, 1)).toBeVisible();
     await moneySection(p, 1).getByRole('button', { name: /^edit$/i }).click(); const form = moneyForm(p, 1, 'edit');
     return { s, form, table: 'leg_financials', field: 'rate_date' }; } },
-  { name: 'closed-leg delivery_date', open: async (c, p) => {
+  { id: 'D2', name: 'closed-leg delivery_date', open: async (c, p) => {
     const s = withUi3Rows(freshState()); s.role = 'management'; await installMock(c, s); await signIn(p);
     await p.goto(`/loads/${LOAD_UI3_CLOSED.id}`); await closedLegEditButton(p, 1).click(); const form = p.locator(FORM3.lockedLeg).first();
     await form.locator('[name="edit_reason"]').fill(REASON);
     return { s, form, table: 'legs', field: 'delivery_date' }; } },
-  { name: 'closed-load loadcon_sent_to_transporter_at', open: async (c, p) => {
+  { id: 'D3', name: 'closed-load loadcon_sent_to_transporter_at', open: async (c, p) => {
     const s = withUi3Rows(freshState()); s.role = 'management'; await installMock(c, s); await signIn(p);
     await p.goto(`/loads/${LOAD_UI3_CLOSED.id}`); await closedLoadEditButton(p).click(); const form = p.locator(FORM3.lockedLoad);
     await form.locator('[name="edit_reason"]').fill(REASON);
     return { s, form, table: 'loads', field: 'loadcon_sent_to_transporter_at' }; } },
-  { name: 'add-leg delivery_date', open: async (c, p) => {
+  { id: 'D4', name: 'add-leg delivery_date', open: async (c, p) => {
     const s = freshState(); s.role = 'operations'; await installMock(c, s); await signIn(p);
     await p.goto(`/loads/${LOAD_DRAFT.id}`); await addLegButton(p).click(); const form = p.locator(FORM.legAdd);
     await form.locator('select[name="transporter_id"]').selectOption(TRANSPORTER_ONE.id); await form.locator('select[name="vehicle_id"]').selectOption(VEHICLE_ONE.id);
     await form.locator('input[name="loading_address"]').fill('ZZ depot'); await form.locator('input[name="offloading_address"]').fill('ZZ port');
     return { s, form, table: 'legs', field: 'delivery_date' }; } },
+  { id: 'D5', name: 'closed-load loadcon_sent_to_customer_at', open: async (c, p) => {
+    const s = withUi3Rows(freshState()); s.role = 'management'; await installMock(c, s); await signIn(p);
+    await p.goto(`/loads/${LOAD_UI3_CLOSED.id}`); await closedLoadEditButton(p).click(); const form = p.locator(FORM3.lockedLoad);
+    await form.locator('[name="edit_reason"]').fill(REASON);
+    return { s, form, table: 'loads', field: 'loadcon_sent_to_customer_at' }; } },
+  { id: 'D6', name: 'financial-add rate_date (ZAR)', open: async (c, p) => {
+    const s = freshState(); const f = moneyFixtures(); s.role = 'finance';
+    s.loads = [...s.loads, f.load]; s.legs = [...s.legs, ...f.legs]; s.financials = [...s.financials, ...f.financials];
+    await installMock(c, s); await signIn(p); await p.goto(`/loads/${LOAD_MONEY.id}`); await expect(moneySection(p, 4)).toBeVisible();
+    await moneySection(p, 4).getByRole('button', { name: /^add money$/i }).click(); const form = moneyForm(p, 4, 'add');
+    await form.locator('input[name="customer_rate_share"]').fill('20000.00');
+    await form.locator('select[name="customer_currency"]').selectOption('ZAR');
+    await form.locator('input[name="transporter_cost"]').fill('15000.00');
+    await form.locator('select[name="cost_currency"]').selectOption('ZAR');
+    return { s, form, table: 'leg_financials', field: 'rate_date' }; } },
+  { id: 'D7a', name: 'load-edit loadcon_sent_to_transporter_at', open: async (c, p) => {
+    const s = freshState(); s.role = 'operations'; await installMock(c, s); await signIn(p);
+    await p.goto(`/loads/${LOAD_DRAFT.id}`); await loadEditButton(p).click(); const form = p.locator(FORM.loadEdit);
+    // THE SCREEN DATA MOVES - so the paint of the reader is a REAL paint and
+    // the control of the day is really built again (the form of the load is
+    // built from the row that comes back).
+    s.loads = s.loads.map((l) => (l.id === LOAD_DRAFT.id ? { ...l, depot: 'ZZ depot of the repaint' } : l));
+    return { s, form, table: 'loads', field: 'loadcon_sent_to_transporter_at' }; } },
+  { id: 'D7b', name: 'load-edit loadcon_sent_to_customer_at', open: async (c, p) => {
+    const s = freshState(); s.role = 'operations'; await installMock(c, s); await signIn(p);
+    await p.goto(`/loads/${LOAD_DRAFT.id}`); await loadEditButton(p).click(); const form = p.locator(FORM.loadEdit);
+    // THE SCREEN DATA MOVES - the real paint of the reader, not an assumed one.
+    s.loads = s.loads.map((l) => (l.id === LOAD_DRAFT.id ? { ...l, depot: 'ZZ depot of the repaint' } : l));
+    return { s, form, table: 'loads', field: 'loadcon_sent_to_customer_at' }; } },
+  { id: 'D8a', name: 'create-load loadcon_sent_to_transporter_at', open: async (c, p) => {
+    const s = freshState(); s.role = 'operations'; await installMock(c, s); await signIn(p);
+    await createLoadButton(p).click(); const form = p.locator(FORM.loadCreate);
+    await form.locator('select[name="kind"]').selectOption('LC'); await form.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+    await form.locator('input[name="notes"]').fill('ZZ dates');
+    // THE SCREEN DATA MOVES - so the paint of the reader is a REAL paint and
+    // the control of the day is really built again.
+    s.loads = s.loads.map((l) => ({ ...l, notes: `${l.notes ?? ''} ZZ` }));
+    return { s, form, table: 'loads', field: 'loadcon_sent_to_transporter_at' }; } },
+  { id: 'D8b', name: 'create-load loadcon_sent_to_customer_at', open: async (c, p) => {
+    const s = freshState(); s.role = 'operations'; await installMock(c, s); await signIn(p);
+    await createLoadButton(p).click(); const form = p.locator(FORM.loadCreate);
+    await form.locator('select[name="kind"]').selectOption('LC'); await form.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+    await form.locator('input[name="notes"]').fill('ZZ dates');
+    // THE SCREEN DATA MOVES - the real paint of the reader, not an assumed one.
+    s.loads = s.loads.map((l) => ({ ...l, notes: `${l.notes ?? ''} ZZ` }));
+    return { s, form, table: 'loads', field: 'loadcon_sent_to_customer_at' }; } },
 ];
 
 // ---------------------------------------------------------------------------
-// THE FOUR RED TESTS - the partly typed day of the four forms.
+// THE RED TESTS - the partly typed day of every form of the list.
 // ---------------------------------------------------------------------------
 
-for (const [index, cs] of CASES.entries()) {
-  test(`PR23-D${index + 1} ${cs.name}: a partly typed day survives a repaint and is not saved as NULL`, async ({ context, page }) => {
+for (const cs of CASES) {
+  test(`PR23-${cs.id} ${cs.name}: a partly typed day survives a repaint and is not saved as NULL`, async ({ context, page }) => {
     const k = await cs.open(context, page);
     await expect(k.form).toBeVisible();
 

@@ -6,14 +6,26 @@ import {
   holdWrites,
   insertCallsOf,
   installMock,
+  LEG_MONEY,
+  LEG_MONEY_NEW,
+  LEG_TWO,
   LOAD_DRAFT,
+  LOAD_MONEY,
+  LOAD_ONE,
+  LOAD_TWO,
   loadWithNotes,
+  MILESTONE_ONE,
+  moneyFixtures,
   patchCallsOf,
+  rowWithNotes,
   TRANSPORTER_ONE,
   USER_ID,
   USER_ID_TWO,
   USER_EMAIL_TWO,
   VEHICLE_ONE,
+  type MockFinancial,
+  type MockLeg,
+  type MockState,
 } from './support/supabase-mock';
 import {
   activateButton,
@@ -23,6 +35,7 @@ import {
   loadEditButton,
   signIn,
 } from './support/ui2a';
+import { moneyForm, moneySection } from './support/ui2b';
 import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
 
 // ---------------------------------------------------------------------------
@@ -46,6 +59,12 @@ import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './suppo
 //   RED on the base (main@beb4399): the flag of the writing of A is still true
 //   when B saves, so the Save of B returns WITHOUT a write and the count of
 //   the inserts stays 1.  The test fails on that count and on nothing else.
+//
+//   THE ONE EXCEPTION - E11, THE CLOSING
+//     The closing does NOT take the flag of the writing: the write of B goes
+//     out on the base as well.  The defect of that handler is the ANSWER of
+//     A, which paints the closing of A on the screen of B, and the test fails
+//     on that row and on nothing else.
 //
 // The Supabase of this test is a FAKE - there is no user, no password and no
 // secret in this file.
@@ -237,10 +256,12 @@ const MARK_B = 'PR23 by B';
 // ---------------------------------------------------------------------------
 // THE HELPERS OF THE TESTS THAT FOLLOW
 //
-//   The four tests below are the ONE case of SF-e with four different
-//   handlers: the leg that is added, the load that is activated, the fields of
-//   the load that are edited and the leg that is edited.  The steps of the
-//   case are the SAME for the four of them, so they live here - once.
+//   The tests below are the ONE case of SF-e with one handler each: the leg
+//   that is added, the load that is activated, the fields of the load that are
+//   edited, the leg that is edited, the milestone that is added, the milestone
+//   that is edited, the money that is added, the money that is edited, the
+//   money that is locked and the record that is closed.  The steps of the case
+//   are the SAME for all of them, so they live here - once.
 // ---------------------------------------------------------------------------
 
 /**
@@ -891,6 +912,987 @@ test(
       expect(fieldsOf(calls[0].body).loading_address).toBe(MARK_A);
       expect(calls[0].sub).toBe(USER_ID);
       expect(fieldsOf(calls[1].body).loading_address).toBe(MARK_B);
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// THE HELPERS OF THE MONEY AND OF THE CLOSING
+//
+//   The money of a leg lives on the load that already exists and every leg of
+//   the load carries ONE section of money.  The closing of a record asks
+//   first: the dialog of the confirmation is in the body of the page and its
+//   "Yes" is the answer of the reader.
+//
+//   THE TWO LEGS OF THE MONEY THAT THE TESTS BELOW ADD
+//     LEG_MONEY_SECOND   the leg that carries NO money - the money of B goes
+//                        there, because the fake refuses a leg that already
+//                        carries a row of money;
+//     LEG_MONEY_OF_B     the leg that carries a row of money that is UNLOCKED
+//                        - the lock of B goes there, because the money of the
+//                        leg of A is LOCKED by the time the write of B is
+//                        answered.
+// ---------------------------------------------------------------------------
+
+/** The id of the leg that carries NO money yet. */
+const LEG_MONEY_SECOND = '22222222-2222-4222-8222-000000000016';
+
+/** The id of the leg whose money B locks. */
+const LEG_MONEY_OF_B = '22222222-2222-4222-8222-000000000017';
+
+/**
+ * The state of the tests of the money - the load of the money carries its
+ * legs and its rows of money.
+ *
+ * @param role the role of the reader of the test
+ * @returns the state of the fake
+ */
+function stateWithTheMoney(role: string): MockState {
+  const state = freshState();
+  const fixtures = moneyFixtures();
+
+  state.role = role;
+  state.loads = [...state.loads, fixtures.load];
+  state.legs = [...state.legs, ...fixtures.legs];
+  state.financials = [...state.financials, ...fixtures.financials];
+
+  return state;
+}
+
+/**
+ * A leg of the load of the money that carries NO money yet.
+ *
+ * @param id  the id of the leg
+ * @param seq the number of the leg
+ * @returns the leg
+ */
+function theLegOfTheMoney(id: string, seq: number): MockLeg {
+  return {
+    id,
+    load_id: LOAD_MONEY.id,
+    seq,
+    status: 'planned',
+    delivery_date: '2030-01-01',
+    vehicle_id: VEHICLE_ONE.id,
+    transporter_id: TRANSPORTER_ONE.id,
+    loading_address: 'E2E Test Loading Address',
+    offloading_address: 'E2E Test Port',
+    driver_id: null,
+  };
+}
+
+/**
+ * A row of money that is UNLOCKED - the money of the leg of B.
+ *
+ * @param legId the id of the leg
+ * @returns the row of money
+ */
+function theMoneyOfTheLeg(legId: string): MockFinancial {
+  return {
+    leg_id: legId,
+    customer_rate_share: '5000.00',
+    customer_currency: 'ZAR',
+    transporter_cost: '4000.00',
+    cost_currency: 'ZAR',
+    usd_zar_rate: null,
+    rate_date: null,
+    rate_source: null,
+    entered_by: USER_ID,
+    locked_at: null,
+    locked_by: null,
+  };
+}
+
+/**
+ * THE CLICK OF THE READER AND THE DIALOG OF THE CONFIRMATION.
+ *
+ *   The closing of a record asks first - the dialog is in the body of the page
+ *   and its "Yes" is the answer of the reader.  The lock of the money asks
+ *   nothing: the click is the whole of the answer.
+ *
+ *   The click is BOUNDED: the button may be DEAD while the write of A is on its
+ *   way (that is the defect), and the PROOF of the defect is the count of the
+ *   writes and not the click.
+ *
+ * @param page   the page of the browser
+ * @param button the button of the reader
+ */
+async function clickAndAnswerTheDialog(page: Page, button: Locator): Promise<void> {
+  await button.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+
+  const dialog = page.getByRole('dialog').first();
+
+  const asked = await dialog
+    .waitFor({ state: 'visible', timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (asked) {
+    await dialog.getByRole('button', { name: /^yes$/i }).click({ timeout: 10_000 }).catch(() => undefined);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// E06 - THE MILESTONE THAT IS ADDED (handleSaveMilestone - an INSERT into the
+// leg_milestones).
+//
+// THE RED ON THE BASE
+//   The flag of the writing of A is still true when B saves, so the Save of B
+//   returns WITHOUT a write and the count of the inserts stays 1.  The test
+//   fails on that count and on nothing else.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E06 milestone-add: a Save of user A that is still on its way does not swallow the Save of user B nor close the form of B',
+  async ({ context, page }) => {
+    const s = freshState();
+
+    s.role = 'operations';
+    // B WRITES THE TIMELINE AS WELL - the timeline belongs to the office that
+    // works with the loads, so the second reader is that office too.
+    s.roleOfTheSecondUser = 'operations';
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the draft and the form of a new milestone
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    const addMilestone = page.getByRole('button', { name: /^add milestone$/i }).first();
+
+    await expect(addMilestone).toBeVisible();
+    await addMilestone.click();
+
+    const formA = page.locator(FORM.milestoneAdd);
+
+    await expect(formA).toBeVisible();
+    await formA.locator('select[name="milestone_type"]').selectOption('border_post');
+    await formA.locator('input[name="occurred_at"]').fill('2030-01-02T10:30');
+    await formA.locator('input[name="comment"]').fill(MARK_A);
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+      await formA.getByRole('button', { name: /^save$/i }).click();
+      await expect.poll(() => insertCallsOf(s, 'leg_milestones').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse((response) =>
+        (response.request().postData() ?? '').includes(MARK_A),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the draft, again
+      await openTheLoadScreenOfB(page, LOAD_DRAFT.id, LOAD_DRAFT.loadcon ?? '');
+      await expect(addMilestone).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE SCREEN OF B - the form of the new milestone
+      await addMilestone.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+
+      const formB = page.locator(FORM.milestoneAdd);
+
+      if (await openTheFormOfB(formB)) {
+        await formB.locator('select[name="milestone_type"]').selectOption('border_post');
+        await formB.locator('input[name="occurred_at"]').fill('2030-01-03T10:30');
+        await formB.locator('input[name="comment"]').fill(MARK_B);
+
+        const saveOfB = formB.getByRole('button', { name: /^save$/i });
+
+        await expect(saveOfB).toBeVisible();
+
+        // THE CLICK OF B - the button may be DEAD while the write of A is on
+        // its way (that is the defect), so the click is bounded and the PROOF
+        // is the count of the writes below.
+        await saveOfB.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+      }
+
+      // THE WRITE OF B GOES OUT - on the base it is swallowed by the flag of
+      // the writing of A and the count of the inserts stays 1.
+      await expect
+        .poll(() => insertCallsOf(s, 'leg_milestones').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse((response) =>
+        (response.request().postData() ?? '').includes(MARK_B),
+      );
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // A DID NOT TAKE THE SCREEN OF B AWAY - the form of the milestone of B is
+      // still there and the screen did not move.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        MARK_A,
+        alertsBefore,
+        formB,
+        `/loads/${LOAD_DRAFT.id}`,
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      await answerOfB;
+
+      // THE TWO WRITES CARRY THEIR OWN COMMENT AND THEIR OWN SESSION
+      const calls = insertCallsOf(s, 'leg_milestones');
+
+      expect(calls.length).toBe(2);
+      expect(fieldsOf(calls[0].body).comment).toBe(MARK_A);
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(fieldsOf(calls[1].body).comment).toBe(MARK_B);
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// E07 - THE MILESTONE THAT IS EDITED (handleSaveMilestoneEdit - a PATCH of the
+// leg_milestones).
+//
+// THE RED ON THE BASE
+//   The flag of the writing of A is still true when B saves, so the Save of B
+//   returns WITHOUT a write and the count of the writes stays 1.  The test
+//   fails on that count and on nothing else.
+//
+// THE SAME ROW
+//   The fake takes the change of A and the change of B on the SAME milestone:
+//   the row is still UNLOCKED and the change of B is a change of the comment
+//   alone, so the two writes do not fight.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E07 milestone-edit: a Save of user A that is still on its way does not swallow the Save of user B nor close the form of B',
+  async ({ context, page }) => {
+    const s = freshState();
+
+    s.role = 'operations';
+    s.roleOfTheSecondUser = 'operations';
+
+    // THE TIMELINE OF THE LEG OF THIS LOAD - the milestone of the fake hangs
+    // on the leg of the ACTIVE load, so the leg of the draft load had no
+    // milestone at all and the form of the edit could never exist.
+    s.milestones = [{ ...MILESTONE_ONE, leg_id: LEG_TWO.id }];
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the draft and the form of the milestone
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    // THE BUTTON OF THE MILESTONE - the LAST button that says "Edit" is the
+    // one of the timeline of the leg.
+    const editMilestone = page.getByRole('button', { name: /^edit$/i }).last();
+
+    await expect(editMilestone).toBeVisible();
+    await editMilestone.click();
+
+    const formA = page.locator(FORM.milestoneEdit);
+
+    await expect(formA).toBeVisible();
+    await formA.locator('input[name="comment"]').fill(MARK_A);
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+      await formA.getByRole('button', { name: /^save$/i }).click();
+      await expect.poll(() => patchCallsOf(s, 'leg_milestones').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse((response) =>
+        (response.request().postData() ?? '').includes(MARK_A),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the draft, again
+      await openTheLoadScreenOfB(page, LOAD_DRAFT.id, LOAD_DRAFT.loadcon ?? '');
+      await expect(editMilestone).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE SCREEN OF B - the form of the milestone
+      await editMilestone.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+
+      const formB = page.locator(FORM.milestoneEdit);
+
+      if (await openTheFormOfB(formB)) {
+        await formB.locator('input[name="comment"]').fill(MARK_B);
+
+        const saveOfB = formB.getByRole('button', { name: /^save$/i });
+
+        await expect(saveOfB).toBeVisible();
+
+        // THE CLICK OF B - the button may be DEAD while the write of A is on
+        // its way (that is the defect), so the click is bounded and the PROOF
+        // is the count of the writes below.
+        await saveOfB.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+      }
+
+      // THE WRITE OF B GOES OUT - on the base it is swallowed by the flag of
+      // the writing of A and the count of the writes stays 1.
+      await expect
+        .poll(() => patchCallsOf(s, 'leg_milestones').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse((response) =>
+        (response.request().postData() ?? '').includes(MARK_B),
+      );
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // A DID NOT TAKE THE SCREEN OF B AWAY - the form of the milestone of B is
+      // still there and the screen did not move.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        MARK_A,
+        alertsBefore,
+        formB,
+        `/loads/${LOAD_DRAFT.id}`,
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      await answerOfB;
+
+      // THE TWO WRITES CARRY THEIR OWN COMMENT AND THEIR OWN SESSION
+      const calls = patchCallsOf(s, 'leg_milestones');
+
+      expect(calls.length).toBe(2);
+      expect(fieldsOf(calls[0].body).comment).toBe(MARK_A);
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(fieldsOf(calls[1].body).comment).toBe(MARK_B);
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// E08 - THE MONEY THAT IS ADDED (handleSaveFinancialAdd - an INSERT into the
+// leg_financials).
+//
+// THE RED ON THE BASE
+//   The flag of the writing of A is still true when B saves, so the Save of B
+//   returns WITHOUT a write and the count of the inserts stays 1.  The test
+//   fails on that count and on nothing else.
+//
+// THE ROLE OF THE READERS
+//   The money is the business of FINANCE and of MANAGEMENT: A is finance and
+//   B is the management of the fake - the other user of the fake - and the
+//   management may add the money of a leg as well.
+//
+// THE OTHER LEG
+//   The money of B goes to ANOTHER leg: the fake refuses an insert of a leg
+//   that already carries a row of money and the row of A is there by the time
+//   the write of B is answered.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E08 financial-add: a Save of user A that is still on its way does not swallow the Save of user B nor close the form of B',
+  async ({ context, page }) => {
+    const s = stateWithTheMoney('finance');
+
+    // THE LEG OF B - it carries no money yet.
+    s.legs = [...s.legs, theLegOfTheMoney(LEG_MONEY_SECOND, 5)];
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the money and the form of a new row
+    await page.goto(`/loads/${LOAD_MONEY.id}`);
+    await expect(moneySection(page, 4)).toBeVisible();
+
+    await moneySection(page, 4).getByRole('button', { name: /^add money$/i }).click();
+
+    const formA = moneyForm(page, 4, 'add');
+
+    await expect(formA).toBeVisible();
+    await formA.locator('input[name="customer_rate_share"]').fill('20000.00');
+    await formA.locator('select[name="customer_currency"]').selectOption('ZAR');
+    await formA.locator('input[name="transporter_cost"]').fill('15000.00');
+    await formA.locator('select[name="cost_currency"]').selectOption('ZAR');
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+      await formA.getByRole('button', { name: /^save$/i }).click();
+      await expect.poll(() => insertCallsOf(s, 'leg_financials').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the money, again
+      await openTheLoadScreenOfB(page, LOAD_MONEY.id, LOAD_MONEY.loadcon ?? '');
+      await expect(moneySection(page, 5)).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE SCREEN OF B - the form of the new row of money of the leg of B
+      await moneySection(page, 5)
+        .getByRole('button', { name: /^add money$/i })
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      const formB = moneyForm(page, 5, 'add');
+
+      if (await openTheFormOfB(formB)) {
+        await formB.locator('input[name="customer_rate_share"]').fill('21000.00');
+        await formB.locator('select[name="customer_currency"]').selectOption('ZAR');
+        await formB.locator('input[name="transporter_cost"]').fill('16000.00');
+        await formB.locator('select[name="cost_currency"]').selectOption('ZAR');
+
+        const saveOfB = formB.getByRole('button', { name: /^save$/i });
+
+        await expect(saveOfB).toBeVisible();
+
+        // THE CLICK OF B - the button may be DEAD while the write of A is on
+        // its way (that is the defect), so the click is bounded and the PROOF
+        // is the count of the writes below.
+        await saveOfB.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+      }
+
+      // THE WRITE OF B GOES OUT - on the base it is swallowed by the flag of
+      // the writing of A and the count of the inserts stays 1.
+      await expect
+        .poll(() => insertCallsOf(s, 'leg_financials').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // A DID NOT TAKE THE SCREEN OF B AWAY - the form of the money of B is
+      // still there and the screen did not move.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        null,
+        alertsBefore,
+        formB,
+        `/loads/${LOAD_MONEY.id}`,
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      await answerOfB;
+
+      // THE TWO WRITES CARRY THEIR OWN LEG AND THEIR OWN SESSION
+      const calls = insertCallsOf(s, 'leg_financials');
+
+      expect(calls.length).toBe(2);
+      expect(fieldsOf(calls[0].body).leg_id).toBe(LEG_MONEY_NEW);
+      expect(fieldsOf(calls[0].body).transporter_cost).toBe('15000.00');
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(fieldsOf(calls[1].body).leg_id).toBe(LEG_MONEY_SECOND);
+      expect(fieldsOf(calls[1].body).transporter_cost).toBe('16000.00');
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// E09 - THE MONEY THAT IS EDITED (handleSaveFinancialEdit - a PATCH of the
+// leg_financials).
+//
+// THE RED ON THE BASE
+//   The flag of the writing of A is still true when B saves, so the Save of B
+//   returns WITHOUT a write and the count of the writes stays 1.  The test
+//   fails on that count and on nothing else.
+//
+// THE SAME ROW
+//   The fake takes the change of A and the change of B on the SAME row of
+//   money: the row is still UNLOCKED while the write of A is on its way and
+//   management may change every row of the money.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E09 financial-edit: a Save of user A that is still on its way does not swallow the Save of user B nor close the form of B',
+  async ({ context, page }) => {
+    const s = stateWithTheMoney('finance');
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the money and the form of its row
+    await page.goto(`/loads/${LOAD_MONEY.id}`);
+    await expect(moneySection(page, 1)).toBeVisible();
+
+    await moneySection(page, 1).getByRole('button', { name: /^edit$/i }).click();
+
+    const formA = moneyForm(page, 1, 'edit');
+
+    await expect(formA).toBeVisible();
+    await formA.locator('input[name="transporter_cost"]').fill('16000.00');
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+      await formA.getByRole('button', { name: /^save$/i }).click();
+      await expect.poll(() => patchCallsOf(s, 'leg_financials').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the money, again
+      await openTheLoadScreenOfB(page, LOAD_MONEY.id, LOAD_MONEY.loadcon ?? '');
+      await expect(moneySection(page, 1)).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE SCREEN OF B - the form of the row of money
+      await moneySection(page, 1)
+        .getByRole('button', { name: /^edit$/i })
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      const formB = moneyForm(page, 1, 'edit');
+
+      if (await openTheFormOfB(formB)) {
+        await formB.locator('input[name="transporter_cost"]').fill('17000.00');
+
+        const saveOfB = formB.getByRole('button', { name: /^save$/i });
+
+        await expect(saveOfB).toBeVisible();
+
+        // THE CLICK OF B - the button may be DEAD while the write of A is on
+        // its way (that is the defect), so the click is bounded and the PROOF
+        // is the count of the writes below.
+        await saveOfB.click({ force: true, timeout: 10_000 }).catch(() => undefined);
+      }
+
+      // THE WRITE OF B GOES OUT - on the base it is swallowed by the flag of
+      // the writing of A and the count of the writes stays 1.
+      await expect
+        .poll(() => patchCallsOf(s, 'leg_financials').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // A DID NOT TAKE THE SCREEN OF B AWAY - the form of the money of B is
+      // still there and the screen did not move.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        null,
+        alertsBefore,
+        formB,
+        `/loads/${LOAD_MONEY.id}`,
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      await answerOfB;
+
+      // THE TWO WRITES CARRY THEIR OWN COST AND THEIR OWN SESSION
+      const calls = patchCallsOf(s, 'leg_financials');
+
+      expect(calls.length).toBe(2);
+      expect(fieldsOf(calls[0].body).transporter_cost).toBe('16000.00');
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(fieldsOf(calls[1].body).transporter_cost).toBe('17000.00');
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// E10 - THE MONEY THAT IS LOCKED (handleLockFinancial - a PATCH of the
+// leg_financials).
+//
+// THE RED ON THE BASE
+//   The flag of the writing of A is still true when B locks, so the lock of B
+//   returns WITHOUT a write and the count of the writes stays 1.  The test
+//   fails on that count and on nothing else.
+//
+// THE ROLE OF THE READERS
+//   The lock is the business of FINANCE and of MANAGEMENT: A is finance and B
+//   is the management of the fake.
+//
+// THE OTHER ROW
+//   The lock of B goes to ANOTHER row of money: the row of A is LOCKED by the
+//   time the write of B is answered and the fake would answer the second lock
+//   of that row with the words of the database.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E10 lock-financial: a Save of user A that is still on its way does not swallow the Save of user B nor touch the screen of B',
+  async ({ context, page }) => {
+    const s = stateWithTheMoney('finance');
+
+    // THE ROW OF MONEY OF B - it is UNLOCKED and it waits for the lock of B.
+    s.legs = [...s.legs, theLegOfTheMoney(LEG_MONEY_OF_B, 5)];
+    s.financials = [...s.financials, theMoneyOfTheLeg(LEG_MONEY_OF_B)];
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the load of the money and the lock of its first row
+    await page.goto(`/loads/${LOAD_MONEY.id}`);
+    await expect(moneySection(page, 1)).toBeVisible();
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+
+      // THE LOCK OF A - the lock asks nothing: the click is the answer.
+      await moneySection(page, 1)
+        .getByRole('button', { name: /^lock$/i })
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      await expect.poll(() => patchCallsOf(s, 'leg_financials').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the load of the money, again
+      await openTheLoadScreenOfB(page, LOAD_MONEY.id, LOAD_MONEY.loadcon ?? '');
+      await expect(moneySection(page, 5)).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE LOCK OF B - the button may be DEAD while the write of A is on its
+      // way (that is the defect), so the click is bounded and the PROOF is the
+      // count of the writes below.
+      await moneySection(page, 5)
+        .getByRole('button', { name: /^lock$/i })
+        .click({ force: true, timeout: 10_000 })
+        .catch(() => undefined);
+
+      // THE WRITE OF B GOES OUT - on the base it is swallowed by the flag of
+      // the writing of A and the count of the writes stays 1.
+      await expect
+        .poll(() => patchCallsOf(s, 'leg_financials').length, { timeout: 5000 })
+        .toBe(2);
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/leg_financials'),
+      );
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // A DID NOT TOUCH THE SCREEN OF B - the screen did not move and no alert
+      // of A came.
+      await expectTheScreenOfBIsUntouched(
+        page,
+        null,
+        alertsBefore,
+        null,
+        `/loads/${LOAD_MONEY.id}`,
+      );
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      await answerOfB;
+
+      // THE TWO WRITES CARRY THEIR OWN LEG AND THEIR OWN SESSION
+      const calls = patchCallsOf(s, 'leg_financials');
+
+      expect(calls.length).toBe(2);
+      expect(calls[0].url).toContain(`leg_id=eq.${LEG_MONEY}`);
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(calls[1].url).toContain(`leg_id=eq.${LEG_MONEY_OF_B}`);
+      expect(calls[1].sub).toBe(USER_ID_TWO);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// E11 - THE RECORD THAT IS CLOSED (handleClose - a PATCH of the loads).
+//
+// THE RED ON THE BASE
+//   The closing does NOT take the flag of the writing: the closing of B goes
+//   out while the closing of A is still held and the count of the writes is 2
+//   even on the base.  The defect of THIS handler is the ANSWER of A: the
+//   answer of A re-reads the list of the loads and paints it, so the row of
+//   the load of A shows "delivered" on the screen of B - a reader that never
+//   asked for that closing sees it.  The test fails on that row and on
+//   nothing else.
+//
+// THE DIALOG OF THE CONFIRMATION
+//   The closing asks first: the dialog is in the body of the page and the
+//   "Yes" of the reader is the answer of the reader.  The answer of B goes
+//   out under the gate of B.
+//
+// THE OTHER RECORD
+//   The closing of B goes to ANOTHER load: the load of A is DELIVERED by the
+//   time the write of B is answered and a closed row may not be closed again.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E11 close: a Save of user A that is still on its way does not paint the closing of A on the screen of B',
+  async ({ context, page }) => {
+    const s = freshState();
+
+    s.role = 'operations';
+    // B CLOSES A RECORD AS WELL - the closing belongs to the office that
+    // works with the loads, so the second reader is that office too.
+    s.roleOfTheSecondUser = 'operations';
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A - the list of the loads and the closing of the first one
+    const rowOfA = rowWithNotes(page, 'E2E mocked load').first();
+
+    await expect(rowOfA).toBeVisible();
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+
+      // THE CLOSING OF A - the dialog asks and the "Yes" of A is the answer.
+      await clickAndAnswerTheDialog(
+        page,
+        rowOfA.getByRole('button', { name: /^deliver$/i }),
+      );
+
+      await expect.poll(() => patchCallsOf(s, 'loads').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/loads'),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await switchToUserB(context, page);
+
+      // THE SCREEN OF B - the list of the loads, again
+      const rowOfB = rowWithNotes(page, 'E2E mocked load without a value');
+
+      await expect(rowOfB).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      // THE CLOSING OF B - the closing does NOT take the flag of the writing,
+      // so the answer of B goes out while the answer of A is still away.  The
+      // click is bounded and the PROOF is the count of the writes below.
+      await clickAndAnswerTheDialog(
+        page,
+        rowOfB.getByRole('button', { name: /^deliver$/i }),
+      );
+
+      // THE WRITE OF B GOES OUT - the closing does NOT take the flag of the
+      // writing, so the count of the writes is 2 even on the base.
+      await expect.poll(() => patchCallsOf(s, 'loads').length, { timeout: 5000 }).toBe(2);
+
+      // THE ANSWER OF B IS WATCHED FOR - it comes when the test lets it.
+      const answerOfB = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes('/rest/v1/loads'),
+      );
+
+      // THE ALERTS THAT ARE ON THE SCREEN BEFORE A ANSWERS
+      const alertsBefore = await visibleAlertTexts(page);
+
+      // THE ROW OF A IS STILL THE ROW OF A - the closing of A has not been
+      // answered yet, so the load of A is still an ACTIVE load.
+      await expect(rowOfA).toContainText(/active/i);
+
+      // A ANSWERS NOW
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // A DID NOT PAINT THE CLOSING OF A ON THE SCREEN OF B - the list of the
+      // loads is still there, no alert of A came and the row of the load of A
+      // is STILL the row of an active load: a reader that never asked for that
+      // closing may not see it.
+      //
+      //   The window is FIVE observations of the poll, so that an answer that
+      //   comes late is still seen.
+      let observations = 0;
+
+      await expect
+        .poll(
+          async () => {
+            const url = page.url();
+
+            if (new URL(url).pathname !== '/loads') {
+              throw new Error(`the screen moved away: ${url}`);
+            }
+
+            const alerts = await visibleAlertTexts(page);
+
+            for (const text of alerts) {
+              if (!alertsBefore.includes(text)) {
+                throw new Error(`a new alert came to the screen of B: ${text}`);
+              }
+            }
+
+            const row = await rowOfA.innerText();
+
+            if (/delivered/i.test(row)) {
+              throw new Error(`the closing of A reached the screen of B: ${row}`);
+            }
+
+            observations += 1;
+
+            return observations;
+          },
+          {
+            timeout: 15_000,
+            intervals: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200],
+          },
+        )
+        .toBeGreaterThanOrEqual(5);
+
+      // B ANSWERS NOW
+      relB();
+      relB = null;
+
+      await answerOfB;
+
+      // THE TWO WRITES CARRY THEIR OWN LOAD AND THEIR OWN SESSION
+      const calls = patchCallsOf(s, 'loads');
+
+      expect(calls.length).toBe(2);
+      expect(calls[0].url).toContain(LOAD_ONE.id);
+      expect(calls[0].sub).toBe(USER_ID);
+      expect(calls[1].url).toContain(LOAD_TWO.id);
       expect(calls[1].sub).toBe(USER_ID_TWO);
     } finally {
       // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the

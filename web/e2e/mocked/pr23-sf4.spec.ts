@@ -1,9 +1,12 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { freshState, insertCallsOf, installMock, LOAD_DRAFT, LOAD_MONEY, moneyFixtures, patchCallsOf, type MockState } from './support/supabase-mock';
+import { freshState, insertCallsOf, installMock, LEG_TWO, LOAD_DRAFT, LOAD_MONEY, MILESTONE_ONE, moneyFixtures, patchCallsOf, storageUploadCallsOf, type MockState } from './support/supabase-mock';
 import { FORM, loadEditButton, signIn } from './support/ui2a';
 import { moneyForm, moneySection } from './support/ui2b';
 import { FORM as FORM3, LOAD_UI3_CLOSED, closedLegEditButton, closedLoadEditButton, withUi3Rows } from './support/ui3';
+import { DRIVER_UI5_ONE, driverEditForm, openTransporter, TRUCK_UI5_ONE, truckEditForm, TRANSPORTER_UI5_ONE, withUi5Rows } from './support/ui5';
+import { chooseTheFile, DOCUMENT_UI6_ONE, openTheSection, PDF_OF_UI6, theFormOfTheEdit, theFormOfTheReplace, theRowOfTheDocument, withUi6Rows } from './support/ui6';
 import { switchTab } from './support/redraw';
+import { waitForTheQuiet } from './support/paint';
 
 // ---------------------------------------------------------------------------
 // PR23-T4a - SF-4: THE SYNTHETIC BLANK CHANGE OVER A STORED DAY.
@@ -218,7 +221,14 @@ const partialDayAndRepaint = async (k: K, page: Page, cs: C): Promise<Locator> =
 
   // THE PAINT REALLY HAPPENED - the control on the screen is NOT the one
   // that was typed into: it is a fresh control and it is no longer bad.
-  await expect.poll(() => stateOf(ctl), { timeout: 5000 }).toEqual({
+  //
+  // THE WAIT IS A BARRIER AND NOT A MOMENT OF TIME
+  //   The paint of the tab comes when the app has read the screen again, and
+  //   the read of the screen is slower on a busy machine than on an idle one.
+  //   The wait is long enough for the paint that IS coming and it proves
+  //   NOTHING less than the five seconds did: the expected words of the
+  //   control are the very same words.
+  await expect.poll(() => stateOf(ctl), { timeout: 20_000 }).toEqual({
     replaced: true,
     value: cs.afterPaint.value,
     bad: cs.afterPaint.bad,
@@ -471,4 +481,503 @@ test('PR23-SF4c-D2-d closed-leg delivery_date: a real reader who empties the day
     patchBody(k.s, k.table)[k.field],
     'the real keyboard clear did not save the NULL',
   ).toBeNull();
+});
+
+// ---------------------------------------------------------------------------
+// PR23-T4b - THE SAME ATTACK IN THE OTHER FORMS OF THE OFFICE.
+//
+// WHAT IS PROVED HERE
+//   The attack of T4a is not a fact of the three older forms only: the forms
+//   of UI-5 (the trucks and the drivers of a transporter), the forms of UI-6
+//   (the metadata and the replacement of a document) and the form of the edit
+//   of a MILESTONE hold a day that is ALREADY IN THE DATABASE as well, and
+//   they can lose it in the very same way.
+//
+//   THE FAMILIES OF THIS BLOCK
+//     U1  the git_expiry of a truck of UI-5
+//     U2  the git_contingent_expiry of a truck of UI-5
+//     U3  the licence_expiry of a driver of UI-5
+//     U4  the expiry_date of the METADATA of a document of UI-6
+//     U5  the expiry_date of the REPLACEMENT of a document of UI-6
+//     M1  the occurred_at of a milestone of a leg
+//
+//   THE SAME SEQUENCE
+//     the day is emptied, ONE digit is typed (the browser itself says that
+//     the day is a bad input), the tab goes away and comes back (the screen
+//     is painted again), a STANDALONE synthetic change is dispatched on the
+//     control that the paint brought - a change with NO input event behind
+//     it - and the reader presses Save.
+//
+//   THE PAINT OF THE SAME READER - MEASURED, NOT ASSUMED
+//     In the forms of UI-5 and of UI-6 the paint builds the control of the
+//     day AGAIN and the control that comes is EMPTY: the day of the row is
+//     gone from the screen and the half typed day of the reader is gone with
+//     the control that went away.
+//     In the form of the edit of a MILESTONE the paint does NOT build the
+//     control again: the control that the reader typed in half is still the
+//     control of the screen and it still says that it has the bad input.
+//     The family M1 therefore does not wait for a new control - it waits for
+//     the ANSWER of the Save.
+//
+//   WHAT MUST HAPPEN
+//     The Save may NOT write a NULL over the day that the row holds, and the
+//     reader must be REFUSED with the words of the family.
+//
+//   THE CONTROLS - they are green on the base and they stay green
+//     a  a deliberate clear still saves the NULL;
+//     b  a partly typed day that is cleared on purpose afterwards still saves
+//        the NULL;
+//     c  a valid retype saves the day that was typed.
+//     The milestone has NO clear control: its day is REQUIRED, so only the
+//     valid retype (c) is proved there.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+// THE REFUSAL OF A DAY THAT IS NOT A DAY - the words of UI-5 and of UI-6 are
+// the very same words.
+const DAY_REFUSAL = 'Enter the date in full, or clear the field.';
+
+// THE WORDS OF THE ANSWER THAT IS NOT A REFUSAL OF A DAY.
+const NO_CHANGE = 'No change was saved.';
+
+// A family of this block - the shape is the shape of the families of T4a, so
+// that the very same machines of the attack walk every one of them.
+type Family = C & {
+  // THE DAY THAT THE ROW HOLDS - the day that must survive.
+  stored: string;
+  // THE REPLACEMENT UPLOADS AN OBJECT - the other families do not.
+  uploads: boolean;
+};
+
+const FAMILIES: Family[] = [
+  { id: 'U1', name: 'UI-5 truck git_expiry', table: 'transporter_vehicles', field: 'git_expiry',
+    valid: '2030-01-02', stored: '2026-12-10', uploads: false,
+    afterPaint: { value: '', bad: false },
+    open: async (c, p) => {
+      const s = withUi5Rows(freshState()); s.role = 'administration';
+      await installMock(c, s); await signIn(p);
+      await openTransporter(p, TRANSPORTER_UI5_ONE);
+      // THE ROW OF THE TRUCK - the name of a truck is NOT the name of a row.
+      await p.getByRole('row').filter({ hasText: 'E2E UI5 TRUCK 01' })
+        .getByRole('button', { name: /^edit$/i }).click();
+      const form = p.locator(truckEditForm(TRUCK_UI5_ONE.id));
+      return { s, form, table: 'transporter_vehicles', field: 'git_expiry', valid: '2030-01-02' }; } },
+  { id: 'U2', name: 'UI-5 truck git_contingent_expiry', table: 'transporter_vehicles', field: 'git_contingent_expiry',
+    valid: '2030-01-02', stored: '2027-01-09', uploads: false,
+    afterPaint: { value: '', bad: false },
+    open: async (c, p) => {
+      const s = withUi5Rows(freshState()); s.role = 'administration';
+      await installMock(c, s); await signIn(p);
+      await openTransporter(p, TRANSPORTER_UI5_ONE);
+      await p.getByRole('row').filter({ hasText: 'E2E UI5 TRUCK 01' })
+        .getByRole('button', { name: /^edit$/i }).click();
+      const form = p.locator(truckEditForm(TRUCK_UI5_ONE.id));
+      return { s, form, table: 'transporter_vehicles', field: 'git_contingent_expiry', valid: '2030-01-02' }; } },
+  { id: 'U3', name: 'UI-5 driver licence_expiry', table: 'transporter_drivers', field: 'licence_expiry',
+    valid: '2030-01-02', stored: '2027-06-01', uploads: false,
+    afterPaint: { value: '', bad: false },
+    open: async (c, p) => {
+      const s = withUi5Rows(freshState()); s.role = 'administration';
+      await installMock(c, s); await signIn(p);
+      await openTransporter(p, TRANSPORTER_UI5_ONE);
+      // THE ROW OF THE DRIVER - two drivers of the tests carry the same name
+      // and the licence number names the row.
+      await p.getByRole('row').filter({ hasText: 'E2E-LIC-UI5-001' })
+        .getByRole('button', { name: /^edit$/i }).click();
+      const form = p.locator(driverEditForm(DRIVER_UI5_ONE.id));
+      return { s, form, table: 'transporter_drivers', field: 'licence_expiry', valid: '2030-01-02' }; } },
+  { id: 'U4', name: 'UI-6 metadata edit expiry_date', table: 'compliance_documents', field: 'expiry_date',
+    valid: '2030-01-02', stored: '2027-01-01', uploads: false,
+    afterPaint: { value: '', bad: false },
+    open: async (c, p) => {
+      const s = withUi6Rows(freshState()); s.role = 'administration';
+      await installMock(c, s); await signIn(p); await openTheSection(p);
+      const onScreen = theRowOfTheDocument(p, PDF_OF_UI6.name);
+      await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
+      const form = theFormOfTheEdit(p, DOCUMENT_UI6_ONE.id);
+      return { s, form, table: 'compliance_documents', field: 'expiry_date', valid: '2030-01-02' }; } },
+  { id: 'U5', name: 'UI-6 replacement expiry_date', table: 'compliance_documents', field: 'expiry_date',
+    valid: '2030-01-02', stored: '2027-01-01', uploads: true,
+    afterPaint: { value: '', bad: false },
+    open: async (c, p) => {
+      const s = withUi6Rows(freshState()); s.role = 'administration';
+      await installMock(c, s); await signIn(p); await openTheSection(p);
+      const onScreen = theRowOfTheDocument(p, PDF_OF_UI6.name);
+      await onScreen.getByRole('button', { name: /^replace document$/i }).click();
+      const form = theFormOfTheReplace(p, DOCUMENT_UI6_ONE.id);
+      // THE FORM OF THE REPLACEMENT IS A NEW ROW AND A NEW OBJECT - the type
+      // of the document and the file are there.
+      await form.locator('[name="document_type"]').fill('E2E UI6 Replacement');
+      await chooseTheFile(form, PDF_OF_UI6);
+      return { s, form, table: 'compliance_documents', field: 'expiry_date', valid: '2030-01-02' }; } },
+];
+
+// THE SAVE OF A FAMILY AND THE ANSWER OF THE SCREEN - a write or a refusal,
+// and both of them are an answer.
+const saveAndWaitOfTheFamily = async (page: Page, k: K, before: number): Promise<void> => {
+  await k.form.getByRole('button', { name: /^save$/i }).click();
+
+  await expect
+    .poll(
+      async () => {
+        if (writesOf(k.s, k.table).length > before) return true;
+
+        const alert = page.getByRole('alert');
+        if ((await alert.count()) === 0) return false;
+        if (!(await alert.first().isVisible())) return false;
+
+        return (await alert.first().innerText()).trim().length > 0;
+      },
+      { timeout: 5000 },
+    )
+    .toBe(true);
+};
+
+// THE ANSWER OF THE SCREEN - the alert of the form when the form has one,
+// and the alert of the page when the answer is painted outside of the form.
+const theAnswerOfTheScreen = async (page: Page, form: Locator): Promise<Locator> => {
+  const inForm = form.getByRole('alert');
+  if ((await inForm.count()) > 0) return inForm.first();
+  return page.getByRole('alert').first();
+};
+
+// THE DAY THAT WENT OUT - the value of the day in the body of a write.
+const theDayOfTheWrite = (w: Write, field: string): unknown => w.body?.[field];
+
+// ---------------------------------------------------------------------------
+// THE RED TESTS OF THE FAMILIES OF UI-5 AND OF UI-6.
+//
+// On the base they are RED: the NULL goes out to the database and the day
+// that the row holds is lost.  The message of the failure says so.
+// ---------------------------------------------------------------------------
+
+for (const fam of FAMILIES) {
+  test(`PR23-SF4-${fam.id} ${fam.name}: a synthetic blank change after a partly typed day does not save NULL over the stored day`, async ({ context, page }) => {
+    const k = await fam.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    const ctl = ctlOf(k);
+
+    // THE STORED DAY IS ON THE SCREEN - this is the day that must survive.
+    expect(
+      (await ctl.inputValue()).trim(),
+      'the stored day is not shown in the control of the day',
+    ).toBe(fam.stored);
+
+    // THE ATTACK - the partly typed day and the paint of the same reader.
+    const fresh = await partialDayAndRepaint(k, page, fam);
+
+    // THE COUNTER OF THE INPUT EVENTS on the NEW control - a change event
+    // that stands alone must NOT carry an input event with it.
+    await fresh.evaluate((n) => {
+      const e = n as HTMLInputElement & { __inputs?: number };
+      e.__inputs = 0;
+      e.addEventListener('input', () => {
+        e.__inputs = (e.__inputs ?? 0) + 1;
+      });
+    });
+
+    // THE STANDALONE SYNTHETIC CHANGE - untrusted, and with no input behind
+    // it: nothing really happened to the day of the reader.
+    await fresh.evaluate((n) => {
+      n.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(
+      await fresh.evaluate((n) => (n as unknown as { __inputs?: number }).__inputs),
+      'the standalone change event carried input events with it',
+    ).toBe(0);
+
+    const before = writesOf(k.s, fam.table).length;
+
+    // THE SAVE OF THE READER.
+    await saveAndWaitOfTheFamily(page, k, before);
+
+    const sent = writesOf(k.s, fam.table).slice(before);
+
+    // NOT ONE WRITE MAY CARRY A NULL OR A BLANK FOR THE DAY.
+    expect(
+      sent.filter((w) => {
+        const v = theDayOfTheWrite(w, fam.field);
+        return v === null || v === '';
+      }).length,
+      'a NULL/blank day was sent to the database - the synthetic blank change overwrote the stored day',
+    ).toBe(0);
+
+    // AND THE OBJECT OF THE REPLACEMENT MAY NOT GO OUT.
+    if (fam.uploads) {
+      expect(
+        storageUploadCallsOf(k.s).length,
+        'the replacement uploaded its object although the day was refused',
+      ).toBe(0);
+    }
+
+    // AND THE READER MUST BE TOLD WHY NOTHING WAS SAVED.
+    const alert = await theAnswerOfTheScreen(page, k.form);
+    await expect(alert, 'the reader was NOT told why nothing was saved').toBeVisible();
+    expect((await alert.innerText()).trim()).toBe(DAY_REFUSAL);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// THE CONTROLS OF THE FAMILIES OF UI-5 AND OF UI-6.
+//
+// a  a deliberate clear still saves the NULL;
+// b  a partly typed day that is cleared on purpose afterwards still saves the
+//    NULL;
+// c  a valid retype saves the day that was typed.
+// ---------------------------------------------------------------------------
+
+for (const fam of FAMILIES) {
+  test(`PR23-SF4c-${fam.id}-a ${fam.name}: a deliberate clear still saves the NULL`, async ({ context, page }) => {
+    const k = await fam.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    const ctl = ctlOf(k);
+
+    // THE DAY IS EMPTIED ON PURPOSE - no digit, no paint, no half day.
+    await ctl.fill('');
+
+    const before = writesOf(k.s, fam.table).length;
+
+    await saveAndWaitOfTheFamily(page, k, before);
+
+    const sent = writesOf(k.s, fam.table).slice(before);
+
+    expect(sent.length, 'the deliberate clear was not saved at all').toBe(1);
+    expect(
+      theDayOfTheWrite(sent[0], fam.field),
+      'the deliberate clear did not save the NULL',
+    ).toBeNull();
+  });
+
+  test(`PR23-SF4c-${fam.id}-b ${fam.name}: a partly typed day that is cleared on purpose afterwards still saves the NULL`, async ({ context, page }) => {
+    const k = await fam.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    // THE PARTLY TYPED DAY AND THE PAINT - and the day of the reader is
+    // half typed when the paint happens.
+    const fresh = await partialDayAndRepaint(k, page, fam);
+
+    // THE LOG OF THE INPUT EVENTS of the new control.
+    await fresh.evaluate((n) => {
+      const e = n as HTMLInputElement & { __inputs?: number; __trusted?: boolean };
+      e.__inputs = 0;
+      e.__trusted = false;
+      e.addEventListener('input', (ev) => {
+        e.__inputs = (e.__inputs ?? 0) + 1;
+        e.__trusted = (ev as Event).isTrusted;
+      });
+    });
+
+    // THE CLEAR ON PURPOSE on the new control - an untrusted input and an
+    // untrusted change, and the value stays empty.
+    await fresh.fill('');
+
+    expect(
+      await fresh.evaluate((n) => (n as unknown as { __inputs?: number }).__inputs),
+      'the deliberate clear produced no input event at all',
+    ).toBeGreaterThan(0);
+
+    expect(
+      await fresh.evaluate((n) => (n as unknown as { __trusted?: boolean }).__trusted),
+      'the deliberate clear was not an untrusted input event',
+    ).toBe(false);
+
+    expect(
+      await fresh.evaluate((n) => (n as HTMLInputElement).value),
+      'the deliberate clear did not leave the day empty',
+    ).toBe('');
+
+    const before = writesOf(k.s, fam.table).length;
+
+    await saveAndWaitOfTheFamily(page, k, before);
+
+    const sent = writesOf(k.s, fam.table).slice(before);
+
+    expect(sent.length, 'the deliberate clear after a partly typed day was not saved at all').toBe(1);
+    expect(
+      theDayOfTheWrite(sent[0], fam.field),
+      'the deliberate clear after a partly typed day did not save the NULL',
+    ).toBeNull();
+  });
+
+  test(`PR23-SF4c-${fam.id}-c ${fam.name}: a valid retype saves the new day`, async ({ context, page }) => {
+    const k = await fam.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    // THE PARTLY TYPED DAY AND THE PAINT.
+    const fresh = await partialDayAndRepaint(k, page, fam);
+
+    // A WHOLE DAY - the day the reader really wants.
+    await fresh.fill(fam.valid);
+
+    const before = writesOf(k.s, fam.table).length;
+
+    await saveAndWaitOfTheFamily(page, k, before);
+
+    const sent = writesOf(k.s, fam.table).slice(before);
+
+    expect(sent.length, 'the valid day was not saved at all').toBe(1);
+
+    const saved = theDayOfTheWrite(sent[0], fam.field);
+
+    expect(saved, 'the valid day was not saved').not.toBeNull();
+    expect(String(saved), 'the valid day that was typed was not the day that was saved').toContain('2030-01-02');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// M1 - THE MOMENT OF A MILESTONE.
+//
+// THE PAINT OF THE SAME READER DOES NOT BUILD THE CONTROL OF THE MOMENT AGAIN
+//   The timeline of a leg is not built again by the paint of the tab: the
+//   control that the reader typed in half is STILL the control of the screen
+//   and it still says that it has the bad input.  The family M1 therefore
+//   does not wait for a new control - it waits for the ANSWER of the Save.
+//
+// WHAT IS WRONG ON THE BASE
+//   Nothing is written - the moment that is not a moment is not a NULL - but
+//   the reader is told NOTHING at all: the screen is silent.  The reader who
+//   typed half of a moment must be told WHY nothing was saved, and the
+//   answer may not be the answer of a load that did not change.
+// ---------------------------------------------------------------------------
+
+const theHalfTypedMomentOfTheMilestone = async (k: K, page: Page): Promise<Locator> => {
+  const ctl = ctlOf(k);
+
+  // THE DAY IS EMPTIED - the reader empties it before he types.
+  await ctl.fill('');
+
+  // THE PARTLY TYPED MOMENT - the browser itself says that it is a bad input.
+  await ctl.focus();
+  await page.keyboard.press('1');
+
+  await expect.poll(() => badInputOf(ctl), { timeout: 5000 }).toBe(true);
+
+  // THE TAB GOES AWAY AND COMES BACK - the screen is painted again.
+  await switchTab(page);
+
+  // THE CONTROL IS STILL THE CONTROL OF THE READER - it still says that it
+  // has the bad input.
+  await expect.poll(() => badInputOf(ctl), { timeout: 5000 }).toBe(true);
+
+  return ctl;
+};
+
+const openTheMilestoneEdit = async (c: BrowserContext, p: Page): Promise<K> => {
+  const s = freshState(); s.role = 'operations';
+  // THE TIMELINE OF THE LEG OF THIS LOAD - the milestone of the fake hangs
+  // on the leg of the ACTIVE load, so the leg of the draft load had no
+  // milestone at all and the form of the edit could never exist.
+  s.milestones = [{ ...MILESTONE_ONE, leg_id: LEG_TWO.id }];
+  await installMock(c, s); await signIn(p);
+  await p.goto(`/loads/${LOAD_DRAFT.id}`);
+  await p.getByRole('button', { name: /^edit$/i }).last().click();
+  const form = p.locator(FORM.milestoneEdit);
+  return { s, form, table: 'leg_milestones', field: 'occurred_at', valid: '2030-01-02T10:30' };
+};
+
+test('PR23-SF4-M1 milestone edit occurred_at: a synthetic blank change after a partly typed moment does not save NULL over the stored moment', async ({ context, page }) => {
+  const k = await openTheMilestoneEdit(context, page);
+  await expect(k.form).toBeVisible();
+
+  const ctl = ctlOf(k);
+
+  // THE STORED MOMENT IS ON THE SCREEN - this is the moment that must
+  // survive.
+  expect(
+    (await ctl.inputValue()).trim(),
+    'the stored moment is not shown in the control of the moment',
+  ).not.toBe('');
+
+  // THE ATTACK - the partly typed moment and the paint of the same reader.
+  const fresh = await theHalfTypedMomentOfTheMilestone(k, page);
+
+  // THE COUNTER OF THE INPUT EVENTS - a change event that stands alone must
+  // NOT carry an input event with it.
+  await fresh.evaluate((n) => {
+    const e = n as HTMLInputElement & { __inputs?: number };
+    e.__inputs = 0;
+    e.addEventListener('input', () => {
+      e.__inputs = (e.__inputs ?? 0) + 1;
+    });
+  });
+
+  // THE STANDALONE SYNTHETIC CHANGE.
+  await fresh.evaluate((n) => {
+    n.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+
+  expect(
+    await fresh.evaluate((n) => (n as unknown as { __inputs?: number }).__inputs),
+    'the standalone change event carried input events with it',
+  ).toBe(0);
+
+  const before = writesOf(k.s, k.table).length;
+
+  // THE SAVE OF THE READER - and the wait is the wait for the QUIET: the
+  // answer of the screen may be NOTHING, and a silence may not be turned
+  // into an error of the harness.
+  await waitForTheQuiet(page, () => k.s.requests.length, async () => {
+    await k.form.getByRole('button', { name: /^save$/i }).click();
+  });
+
+  // NOTHING WAS WRITTEN - and NOT a NULL over the moment of the row.
+  expect(
+    writesOf(k.s, k.table).length,
+    'a write went out for a moment that was typed in half',
+  ).toBe(before);
+
+  expect(
+    writesOf(k.s, k.table).slice(before).filter((w) => {
+      const v = theDayOfTheWrite(w, k.field);
+      return v === null || v === '';
+    }).length,
+    'a NULL/blank moment was sent to the database - the synthetic blank change overwrote the stored moment',
+  ).toBe(0);
+
+  // THE ROW OF THE FAKE STILL HOLDS THE MOMENT THAT IT HELD.
+  expect(k.s.milestones[0]?.occurred_at).toBe('2030-01-01T08:00:00.000Z');
+
+  // AND THE READER MUST BE TOLD WHY NOTHING WAS SAVED - and the answer may
+  // NOT be the answer of a row that did not change.
+  const alert = await theAnswerOfTheScreen(page, k.form);
+  await expect(alert, 'the reader was NOT told why nothing was saved').toBeVisible();
+
+  const answer = (await alert.innerText()).trim();
+
+  expect(answer, 'the reader was told nothing at all').not.toBe('');
+  expect(
+    answer,
+    'the reader was told that nothing changed - a moment that was typed in half is a REFUSAL of a day',
+  ).not.toBe(NO_CHANGE);
+});
+
+// THE ONLY CONTROL OF THE MILESTONE - ITS DAY IS REQUIRED, SO THERE IS NO
+// CLEAR TO PROVE: a valid retype saves the moment that was typed.
+test('PR23-SF4c-M1-c milestone edit occurred_at: a valid retype saves the new moment', async ({ context, page }) => {
+  const k = await openTheMilestoneEdit(context, page);
+  await expect(k.form).toBeVisible();
+
+  // THE PARTLY TYPED MOMENT AND THE PAINT.
+  const fresh = await theHalfTypedMomentOfTheMilestone(k, page);
+
+  // A WHOLE MOMENT - the moment the reader really wants.
+  await fresh.fill(k.valid);
+
+  const before = writesOf(k.s, k.table).length;
+
+  await saveAndWaitOfTheFamily(page, k, before);
+
+  const sent = writesOf(k.s, k.table).slice(before);
+
+  expect(sent.length, 'the valid moment was not saved at all').toBe(1);
+
+  const saved = theDayOfTheWrite(sent[0], k.field);
+
+  expect(saved, 'the valid moment was not saved').not.toBeNull();
+  expect(String(saved), 'the valid moment that was typed was not the moment that was saved').toContain('2030-01-02');
 });

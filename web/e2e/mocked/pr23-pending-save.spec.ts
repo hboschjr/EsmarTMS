@@ -239,6 +239,174 @@ test(
 );
 
 // ---------------------------------------------------------------------------
+// E01b - THE LOCK OF THE WRITER THAT CAME AFTER.
+//
+// THE QUESTION
+//   The write of A ends while the write of B is STILL on its way.  The end of
+//   the write of A may NOT give the lock of B back: the lock belongs to the
+//   writer that took it, and a writer that is gone may not unlock a writer
+//   that is writing.
+//
+// THE PROOF
+//   While the write of B is held, the Save of B is pressed AGAIN - the button
+//   is made clickable again with the page itself, because the question is
+//   the LOCK and not the button.  The count of the inserts of the loads must
+//   stay 2: the lock of B was not given back by the end of the write of A.
+//
+// THE RED ON THE MUTANT
+//   The mutant gives the lock back to EVERY writer - the token is thrown away
+//   and `writing = 0` - so the end of the write of A unlocks the write of B,
+//   the second Save of B goes out and the count of the inserts becomes 3.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+test(
+  'PR23-E01b create-load: the end of the write of user A does not give back the lock that user B holds',
+  async ({ context, page }) => {
+    const s = freshState();
+
+    s.role = 'operations';
+
+    await installMock(context, s);
+    await signIn(page);
+
+    // THE SCREEN OF A
+    await createLoadButton(page).click();
+
+    const formA = page.locator(FORM.loadCreate);
+
+    await expect(formA).toBeVisible();
+    await formA.locator('select[name="kind"]').selectOption('LC');
+    await formA.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+    await formA.locator('input[name="notes"]').fill(NOTES_A);
+    await formA.locator('input[name="load_value_zar"]').fill('1000.00');
+
+    let relA: (() => void) | null = null;
+    let relB: (() => void) | null = null;
+
+    try {
+      // THE WRITE OF A IS HELD - it goes out and the fake keeps the answer.
+      relA = holdWrites(s);
+      await formA.getByRole('button', { name: /^save$/i }).click();
+      await expect.poll(() => insertCallsOf(s, 'loads').length).toBe(1);
+
+      // THE ANSWER OF A IS WATCHED FOR - it comes when the test lets it.
+      const answerOfA = page.waitForResponse((response) =>
+        (response.request().postData() ?? '').includes(NOTES_A),
+      );
+
+      // B SIGNS IN FROM ANOTHER TAB OF THE SAME BROWSER
+      await listenForSessions(page);
+      await otherTabSignsIn(context, page, USER_ID_TWO, USER_EMAIL_TWO);
+      await waitForTheSessionOf(page, USER_ID_TWO);
+
+      // THE SCREEN OF B
+      await expect(createLoadButton(page)).toBeVisible({ timeout: 20_000 });
+
+      // THE WRITE OF B IS HELD BY A GATE OF ITS OWN
+      relB = holdWrites(s);
+
+      await createLoadButton(page).click();
+
+      const formB = page.locator(FORM.loadCreate).first();
+
+      await expect(formB).toBeVisible();
+      await formB.locator('select[name="kind"]').selectOption('LC');
+      await formB.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+      await formB.locator('input[name="notes"]').fill(NOTES_B);
+      await formB.locator('input[name="load_value_zar"]').fill('2000.00');
+      await formB.getByRole('button', { name: /^save$/i }).click();
+
+      // THE WRITE OF B GOES OUT AND IS HELD BY THE GATE OF B.
+      await expect.poll(() => insertCallsOf(s, 'loads').length, { timeout: 5000 }).toBe(2);
+
+      // A ANSWERS NOW - the write of A ENDS here, while the write of B is
+      // still on its way.
+      relA();
+      relA = null;
+
+      await answerOfA;
+
+      // THE ROW OF A IS IN THE FAKE NOW
+      await expect
+        .poll(() => loadWithNotes(s, NOTES_A)?.id ?? null, { timeout: 10_000 })
+        .not.toBeNull();
+
+      // THE FORM OF B IS STILL THERE - the answer of A may not close it.
+      if (!(await formB.isVisible())) {
+        throw new Error(
+          `the form of B is gone - the answer of A closed it: ${page.url()}`,
+        );
+      }
+
+      // THE FORM OF B IS THE FORM OF B - it carries the notes of B.
+      if ((await formB.locator('input[name="notes"]').inputValue()) !== NOTES_B) {
+        throw new Error('the form that is on the screen does not carry the notes of B');
+      }
+
+      // THE SAVE OF B IS PRESSED AGAIN - the button is dead while the write
+      // of B is on its way, so the test makes it clickable again with the
+      // page itself.  THE QUESTION IS THE LOCK and not the button.
+      const saveOfB = formB.getByRole('button', { name: /^save$/i });
+
+      await expect(saveOfB).toBeVisible({ timeout: 10_000 });
+
+      const clickable = await saveOfB.evaluate((node) => {
+        const button = node as HTMLButtonElement;
+
+        button.disabled = false;
+
+        return !button.disabled;
+      });
+
+      expect(clickable, 'the Save button of B could not be made clickable again').toBe(true);
+
+      await saveOfB.click({ timeout: 10_000 });
+
+      // THE LOCK OF B WAS NOT GIVEN BACK - the count of the inserts stays 2.
+      // The window is FIVE observations of the poll, and there is NO sleep.
+      let observations = 0;
+
+      await expect
+        .poll(
+          async () => {
+            const inserts = insertCallsOf(s, 'loads').length;
+
+            if (inserts !== 2) {
+              throw new Error(
+                `the lock of B was given back by the end of the write of A: the count of the inserts is ${inserts}`,
+              );
+            }
+
+            observations += 1;
+
+            return observations;
+          },
+          {
+            timeout: 15_000,
+            intervals: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200],
+          },
+        )
+        .toBeGreaterThanOrEqual(5);
+    } finally {
+      // EVERY GATE IS RELEASED - a test that leaves a gate closed hangs the
+      // next test of the fake.
+      relA?.();
+      relB?.();
+      relA = null;
+      relB = null;
+    }
+
+    // B ANSWERS NOW - the insert of B completes.
+    await expect
+      .poll(() => loadWithNotes(s, NOTES_B)?.id ?? null, { timeout: 15_000 })
+      .not.toBeNull();
+  },
+);
+
+// ---------------------------------------------------------------------------
 // THE MARKERS OF THE TWO WRITES
 //
 //   The write of A and the write of B carry their OWN text - the address of

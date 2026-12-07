@@ -241,3 +241,131 @@ test('PR23-C2 add-leg: a valid retype saves the date', async ({ context, page })
 
   expect(body.delivery_date, 'the valid day was not saved').toBe('2030-01-02');
 });
+
+// ---------------------------------------------------------------------------
+// PR23-T6 - THE DAY THAT IS TYPED IN HALF AND THE SAVE THAT COMES AT ONCE.
+//
+// THE ATTACK
+//   The day is typed in half into an EMPTY control and the Save comes at
+//   ONCE: there is NO repaint between the typing and the Save, and there is
+//   NO event behind the digit that was typed - Chromium fires NO input event
+//   when one segment of a day is typed into an EMPTY control.  The value of
+//   the control stays '' and the flag of the browser is the only evidence of
+//   the day that was typed in half.
+//
+//   The Save must read the LIVE control itself - and it must refuse: nothing
+//   may go out to the database and the reader must be told why.
+//
+// WHY THE TEST IS GREEN AND THE MUTANT IS RED
+//   The capture of the bad input at the Save is the thing that reads the
+//   live control.  When the capture of a form is taken away, the Save of
+//   THAT form writes the day as it is - and the day that was typed in half
+//   goes out to the database.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+for (const cs of CASES) {
+  test(`PR23-S${cs.id} ${cs.name}: a day typed in half into an EMPTY control and a Save at once (no repaint, no event) is refused and writes nothing`, async ({ context, page }) => {
+    const k = await cs.open(context, page);
+    await expect(k.form).toBeVisible();
+
+    const ctl = k.form.locator(`input[name="${k.field}"]`);
+
+    // THE CONTROL IS EMPTY - the reader empties it on purpose.
+    const stored = await ctl.inputValue();
+    if (stored !== '') await ctl.fill('');
+
+    // THE COUNTER OF THE INPUT EVENTS - it is put up BEFORE the digit is
+    // typed, so that the test may prove that NO event came with it.  It sits
+    // on the DOCUMENT: a paint of the screen builds the control of the day
+    // again, and a counter on the control would go with it.
+    await page.evaluate(() => {
+      const w = window as unknown as { __pr23Inputs?: number };
+
+      w.__pr23Inputs = 0;
+      document.addEventListener(
+        'input',
+        () => {
+          w.__pr23Inputs = (w.__pr23Inputs ?? 0) + 1;
+        },
+        true,
+      );
+    });
+
+    // THE DAY IS TYPED IN HALF - the browser itself says that "1" is not a day.
+    await ctl.focus();
+    await page.keyboard.press('1');
+
+    await expect
+      .poll(() => ctl.evaluate((n) => (n as HTMLInputElement).validity.badInput))
+      .toBe(true);
+
+    // AND NO EVENT CAME WITH IT.
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __pr23Inputs?: number }).__pr23Inputs ?? 0,
+      ),
+      'the first digit of a day fired an input event with it',
+    ).toBe(0);
+
+    // THE TAB DOES NOT GO AWAY - there is NO repaint here, and the control
+    // that the reader typed in is STILL the control of the screen.
+    const before = writesOf(k.s, k.table).length;
+
+    // THE SAVE OF THE READER - a REAL click of the REAL button of the form.
+    //
+    //   THE BROWSER WOULD BLOCK THIS SAVE
+    //     The control of the day is a bad input and the browser refuses to
+    //     send the submit of a form that holds a bad input: the app would
+    //     never hear of the Save and the test would prove nothing at all.
+    //     The test lets the Save go the way the app itself lets it go: the
+    //     form is not validated for THIS save.
+    //
+    //   THE APP IS THE ONE THAT REFUSES
+    //     The flag of the day comes from the app alone now: the digit that
+    //     was typed fired no event and the browser validated nothing.  The
+    //     only thing that may still refuse the Save is the reading of the
+    //     LIVE control at the Save - and that is the thing the test is about.
+    await k.form.evaluate((form) => {
+      const theForm = form as HTMLFormElement;
+
+      theForm.noValidate = true;
+
+      const save = theForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+
+      if (save === null) throw new Error('the form carries no Save button');
+
+      save.click();
+    });
+
+    // THE ANSWER OF THE SCREEN COMES - either the write went out (the defect)
+    // or the screen refuses the day that was typed in half (the fix).
+    await expect
+      .poll(
+        async () => {
+          if (writesOf(k.s, k.table).length > before) return true;
+
+          const alert = k.form.getByRole('alert');
+          if ((await alert.count()) === 0) return false;
+          if (!(await alert.first().isVisible())) return false;
+
+          return (await alert.first().innerText()).trim().length > 0;
+        },
+        { timeout: 5000 },
+      )
+      .toBe(true);
+
+    // NOTHING MAY GO OUT - a day that is typed in half is never a NULL.
+    expect(
+      writesOf(k.s, k.table).slice(before).length,
+      'a day that was typed in half was sent to the database',
+    ).toBe(0);
+
+    // AND THE READER MUST BE TOLD WHY NOTHING WAS SAVED.
+    const alert = k.form.getByRole('alert');
+    await expect(alert.first()).toBeVisible();
+    expect((await alert.first().innerText()).trim()).not.toBe('');
+  });
+}

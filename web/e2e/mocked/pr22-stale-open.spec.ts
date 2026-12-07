@@ -512,3 +512,490 @@ test.describe('PR22-D23: a stale Open may NOT revive a cancelled form', () => {
     await expect(form).toHaveCount(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR22-D26: A STALE OPEN MAY NOT REOPEN A FORM THAT WAS CLOSED BY SOMETHING
+// ELSE THAN CANCEL.
+//
+// THE DEFECT THAT IS PROVED HERE
+//   The rule of the D23 is not a rule of the Cancel: EVERY closer of a form
+//   ends the form.  A Save ends it, a route change ends it.  So the answer of
+//   a read that is STILL PENDING when the form was ended by something else
+//   than the Cancel is STALE too, and it must NOT bring the form back.
+//
+//   The reader opens a form and the read of the Open is STILL PENDING.  The
+//   reader saves the form (the Save really happens, the write is really
+//   written) or the reader leaves the page.  The answer of the pending read
+//   comes LATE - it belongs to a form that was ended long ago.  The late
+//   answer must NOT reopen the form.
+//
+// THE TWO OPENS AND THE TWO GATES
+//   The first Open is released (gate A) and its form is on the screen.  The
+//   second Open is still pending (gate B) - the poll for the second read is a
+//   HARD expectation, so a test that cannot make two Opens pending FAILS and
+//   never hides the defect behind a boolean.
+//
+// THE HARD ASSERTIONS
+//   The form is NOT on the screen after the late answer, the write of the
+//   table is still the ONE write of the real save, and the reader is NOT told
+//   that nothing was saved.
+// ---------------------------------------------------------------------------
+
+/**
+ * A gate that is released ONCE - a release of a gate that is already open is
+ * a no-op, so the finally of a test never throws.
+ *
+ * @param gate the release of a held read
+ * @returns a release that may be called as often as the test needs
+ */
+function once(gate: () => void): () => void {
+  let released = false;
+
+  return () => {
+    if (released) {
+      return;
+    }
+
+    released = true;
+
+    gate();
+  };
+}
+
+test.describe('PR22-D26: a stale Open may NOT reopen a form that was closed by something else than Cancel', () => {
+  test('PR22-D26: a new load that was SAVED is not reopened by an Open whose read was still pending', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE TWO OPENS - the first one is held and the second one is held too.
+    const base = gets(state, 'customers');
+
+    const releaseFirst = once(holdTable(state, 'customers'));
+
+    await createLoadButton(page).click();
+
+    await expect.poll(() => gets(state, 'customers')).toBe(base + 1);
+
+    const releaseSecond = once(holdTable(state, 'customers'));
+
+    await createLoadButton(page).click();
+
+    // THE SECOND OPEN IS REALLY PENDING - this is a HARD expectation.
+    await expect.poll(() => gets(state, 'customers')).toBe(base + 2);
+
+    // THE FIRST OPEN ANSWERS - its form is on the screen.
+    releaseFirst();
+
+    const form = page.locator(FORM.loadCreate);
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never
+    // hide the defect that is proved here.
+    await form.locator('select[name="kind"]').selectOption('LC');
+    await form.locator('select[name="customer_id"]').selectOption(CUSTOMER_ONE.id);
+    await form.locator('input[name="notes"]').fill('PR22-D26 saved load');
+    await form.locator('input[name="load_value_zar"]').fill('1000.00');
+
+    try {
+      // THE SAVE - the reads are NOT held, so the save is really done.
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE SAVE REALLY HAPPENED - one write of the loads and no form.
+      await expect.poll(() => insertCallsOf(state, 'loads').length).toBe(1);
+      await expect(form).toHaveCount(0);
+
+      // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
+      releaseSecond();
+
+      await page.waitForTimeout(800);
+
+      // THE SAVED FORM IS NOT BACK.
+      await expect(
+        form,
+        'the SAVED form of a new load was reopened by the late answer of an Open',
+      ).toHaveCount(0);
+
+      // AND THE WRITE OF THE SAVE IS STILL THE ONLY ONE.
+      expect(insertCallsOf(state, 'loads').length, 'the loads were written more than once').toBe(1);
+      expect(patchCallsOf(state, 'loads').length, 'the loads were written more than once').toBe(0);
+
+      // AND THE READER IS NOT TOLD THAT NOTHING WAS SAVED.
+      await expect(
+        page.locator('[role="alert"]').filter({ hasText: 'No change was saved.' }),
+        'the reader was told that nothing was saved',
+      ).toHaveCount(0);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+  });
+
+  test('PR22-D26: a new leg that was SAVED is not reopened by an Open whose read was still pending', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    const form = page.locator(FORM.legAdd);
+
+    // THE TWO OPENS - the first one is held and the second one is held too.
+    const base = gets(state, 'transporters');
+
+    const releaseFirst = once(holdTable(state, 'transporters'));
+
+    await addLegButton(page).click();
+
+    await expect.poll(() => gets(state, 'transporters')).toBe(base + 1);
+
+    const releaseSecond = once(holdTable(state, 'transporters'));
+
+    await addLegButton(page).click();
+
+    // THE SECOND OPEN IS REALLY PENDING - this is a HARD expectation.
+    await expect.poll(() => gets(state, 'transporters')).toBe(base + 2);
+
+    // THE FIRST OPEN ANSWERS - its form is on the screen.
+    releaseFirst();
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never
+    // hide the defect that is proved here.
+    await form.locator('select[name="transporter_id"]').selectOption(TRANSPORTER_ONE.id);
+    await form.locator('select[name="vehicle_id"]').selectOption(VEHICLE_ONE.id);
+    await form.locator('input[name="delivery_date"]').fill('2030-02-02');
+    await form.locator('input[name="loading_address"]').fill('PR22-D26 depot');
+    await form.locator('input[name="offloading_address"]').fill('PR22-D26 port');
+
+    try {
+      // THE SAVE - the reads are NOT held, so the save is really done.
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE SAVE REALLY HAPPENED - one write of the legs and no form.
+      await expect.poll(() => insertCallsOf(state, 'legs').length).toBe(1);
+      await expect(form).toHaveCount(0);
+
+      // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
+      releaseSecond();
+
+      await page.waitForTimeout(800);
+
+      // THE SAVED FORM IS NOT BACK.
+      await expect(
+        form,
+        'the SAVED form of a new leg was reopened by the late answer of an Open',
+      ).toHaveCount(0);
+
+      // AND THE WRITE OF THE SAVE IS STILL THE ONLY ONE.
+      expect(insertCallsOf(state, 'legs').length, 'the legs were written more than once').toBe(1);
+      expect(patchCallsOf(state, 'legs').length, 'the legs were written more than once').toBe(0);
+
+      // AND THE READER IS NOT TOLD THAT NOTHING WAS SAVED.
+      await expect(
+        page.locator('[role="alert"]').filter({ hasText: 'No change was saved.' }),
+        'the reader was told that nothing was saved',
+      ).toHaveCount(0);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+  });
+
+  test('PR22-D26: a GIT grant that was SAVED is not reopened by an Open whose read was still pending', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn3(page);
+
+    await page.goto(`/loads/${LOAD_UI3.id}`);
+
+    // THE REFUSAL OF THE GIT - it is what opens the way to the grant.
+    state.patchRefusal = 'GIT: load value exceeds cover';
+
+    await page.getByRole('button', { name: /^deliver$/i }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: /^yes$/i }).click();
+
+    await expect(page.getByRole('alert')).toHaveText('GIT: load value exceeds cover');
+
+    state.patchRefusal = null;
+
+    const form = page.locator(FORM3.override);
+
+    // THE TWO OPENS - the first one is held and the second one is held too.
+    const base = gets(state, 'transporter_vehicles') + gets(state, 'vehicles');
+
+    const releaseFirst = once(holdTable(state, 'vehicles'));
+
+    await grantButton(page).first().click();
+
+    await expect
+      .poll(() => gets(state, 'transporter_vehicles') + gets(state, 'vehicles'))
+      .toBe(base + 1);
+
+    const releaseSecond = once(holdTable(state, 'vehicles'));
+
+    await grantButton(page).first().click();
+
+    // THE SECOND OPEN IS REALLY PENDING - this is a HARD expectation.
+    await expect
+      .poll(() => gets(state, 'transporter_vehicles') + gets(state, 'vehicles'))
+      .toBe(base + 2);
+
+    // THE FIRST OPEN ANSWERS - its form is on the screen.
+    releaseFirst();
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never
+    // hide the defect that is proved here.
+    await form.locator('select[name="leg_id"]').selectOption(LEG_UI3_ONE.id);
+    await form.locator('[name="reason"]').fill('The customer confirmed the value by phone');
+    await form.locator('select[name="granted_vehicle_id"]').selectOption(VEHICLE_UI3_ONE.id);
+    await form.locator('input[name="granted_value_zar"]').fill('750000.00');
+    await form.locator('input[name="granted_delivery_date"]').fill('2030-01-01');
+
+    try {
+      // THE SAVE - the reads are NOT held, so the save is really done.
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE SAVE REALLY HAPPENED - one write of the grants and no form.
+      await expect.poll(() => insertCallsOf(state, 'git_overrides').length).toBe(1);
+      await expect(form).toHaveCount(0);
+
+      // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
+      releaseSecond();
+
+      await page.waitForTimeout(800);
+
+      // THE SAVED FORM IS NOT BACK.
+      await expect(
+        form,
+        'the SAVED form of a GIT grant was reopened by the late answer of an Open',
+      ).toHaveCount(0);
+
+      // AND THE WRITE OF THE SAVE IS STILL THE ONLY ONE.
+      expect(insertCallsOf(state, 'git_overrides').length, 'the grants were written more than once').toBe(1);
+      expect(patchCallsOf(state, 'git_overrides').length, 'the grants were written more than once').toBe(0);
+
+      // AND THE READER IS NOT TOLD THAT NOTHING WAS SAVED.
+      await expect(
+        page.locator('[role="alert"]').filter({ hasText: 'No change was saved.' }),
+        'the reader was told that nothing was saved',
+      ).toHaveCount(0);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+  });
+
+  test('PR22-D26: the edit of a closed leg that was SAVED is not reopened by an Open whose read was still pending', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi3Rows(freshState());
+
+    state.role = 'management';
+
+    await installMock(context, state);
+    await signIn3(page);
+
+    await page.goto(`/loads/${LOAD_UI3_CLOSED.id}`);
+
+    await expect(closedLegEditButton(page, 1)).toBeVisible();
+
+    const form = page.locator(FORM3.lockedLeg).first();
+
+    // THE TWO OPENS - the first one is held and the second one is held too.
+    const base = gets(state, 'transporter_vehicles');
+
+    const releaseFirst = once(holdTable(state, 'vehicles'));
+
+    await closedLegEditButton(page, 1).click();
+
+    await expect.poll(() => gets(state, 'transporter_vehicles')).toBe(base + 1);
+
+    const releaseSecond = once(holdTable(state, 'vehicles'));
+
+    await closedLegEditButton(page, 1).click();
+
+    // THE SECOND OPEN IS REALLY PENDING - this is a HARD expectation.
+    await expect.poll(() => gets(state, 'transporter_vehicles')).toBe(base + 2);
+
+    // THE FIRST OPEN ANSWERS - its form is on the screen.
+    releaseFirst();
+
+    await expect(form).toBeVisible();
+
+    // THE FORM IS FILLED WITH GOOD VALUES - a refusal of a value may never
+    // hide the defect that is proved here.
+    await form.locator('input[name="offloading_address"]').fill('PR22-D26 closed port');
+    await form.locator('[name="edit_reason"]').fill('The customer confirmed the value by phone');
+
+    try {
+      // THE SAVE - the reads are NOT held, so the save is really done.
+      await form.getByRole('button', { name: /^save$/i }).click();
+
+      // THE SAVE REALLY HAPPENED - one write of the legs and no form.
+      await expect.poll(() => patchCallsOf(state, 'legs').length).toBe(1);
+      await expect(form).toHaveCount(0);
+
+      // THE SECOND OPEN ANSWERS LATE - it must NOT reopen the saved form.
+      releaseSecond();
+
+      await page.waitForTimeout(800);
+
+      // THE SAVED FORM IS NOT BACK.
+      await expect(
+        form,
+        'the SAVED form of the edit of a closed leg was reopened by the late answer of an Open',
+      ).toHaveCount(0);
+
+      // AND THE WRITE OF THE SAVE IS STILL THE ONLY ONE.
+      expect(patchCallsOf(state, 'legs').length, 'the legs were written more than once').toBe(1);
+      expect(insertCallsOf(state, 'legs').length, 'the legs were written more than once').toBe(0);
+
+      // AND THE READER IS NOT TOLD THAT NOTHING WAS SAVED.
+      await expect(
+        page.locator('[role="alert"]').filter({ hasText: 'No change was saved.' }),
+        'the reader was told that nothing was saved',
+      ).toHaveCount(0);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+  });
+
+  test('PR22-D26: a new load form whose Open was still pending is not opened after the reader left the page', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE OPEN IS HELD - the read of the form is still pending.
+    const base = gets(state, 'customers');
+
+    const release = once(holdTable(state, 'customers'));
+
+    try {
+      await createLoadButton(page).click();
+
+      // THE OPEN IS REALLY PENDING - this is a HARD expectation.
+      await expect.poll(() => gets(state, 'customers')).toBe(base + 1);
+
+      // THE PAGE IS LEFT IN-APP - the reader goes to another screen.
+      const urlBefore = page.url();
+
+      await page.getByRole('link', { name: /transporters/i }).first().click();
+
+      await expect
+        .poll(() => page.url(), 'the reader did not leave the page of the loads')
+        .not.toBe(urlBefore);
+
+      // THE HELD READ ANSWERS LATE - on another page.
+      release();
+
+      await page.waitForTimeout(800);
+
+      // THE READER COMES BACK TO THE LIST OF THE LOADS.
+      await page.getByRole('link', { name: /^loads$/i }).first().click();
+
+      await expect.poll(() => page.url()).toContain('/loads');
+
+      // THE LIST OF THE LOADS IS REALLY THERE.
+      await expect(createLoadButton(page)).toBeVisible();
+
+      // AND THE FORM OF THE PENDING OPEN IS NOT OPENED.
+      await expect(
+        page.locator(FORM.loadCreate),
+        'the form of a new load was opened after the reader left the page',
+      ).toHaveCount(0);
+    } finally {
+      release();
+    }
+  });
+
+  test('PR22-D26: a new leg form whose Open was still pending is not opened after the reader left the page', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+
+    state.role = 'operations';
+
+    await installMock(context, state);
+    await signIn(page);
+
+    await page.goto(`/loads/${LOAD_DRAFT.id}`);
+
+    // THE OPEN IS HELD - the read of the form is still pending.
+    const base = gets(state, 'transporters');
+
+    const release = once(holdTable(state, 'transporters'));
+
+    try {
+      await addLegButton(page).click();
+
+      // THE OPEN IS REALLY PENDING - this is a HARD expectation.
+      await expect.poll(() => gets(state, 'transporters')).toBe(base + 1);
+
+      // THE PAGE IS LEFT IN-APP - the reader goes back to the list of the loads.
+      await page.getByRole('button', { name: /back to the loads/i }).click();
+
+      await expect
+        .poll(() => page.url(), 'the reader did not leave the page of the load')
+        .not.toContain(`/loads/${LOAD_DRAFT.id}`);
+
+      // THE HELD READ ANSWERS LATE - on another page.
+      release();
+
+      await page.waitForTimeout(800);
+
+      // THE READER COMES BACK TO THE LOAD.
+      const loadNotes = (LOAD_DRAFT as unknown as { notes?: string }).notes;
+
+      const rows = page.getByRole('row');
+
+      const rowOfTheLoad =
+        typeof loadNotes === 'string' && loadNotes.length > 0
+          ? rows.filter({ hasText: loadNotes }).first()
+          : rows.nth(1);
+
+      await rowOfTheLoad.click();
+
+      await expect.poll(() => page.url()).toContain(`/loads/${LOAD_DRAFT.id}`);
+
+      // AND THE FORM OF THE PENDING OPEN IS NOT OPENED.
+      await expect(
+        page.locator(FORM.legAdd),
+        'the form of a new leg was opened after the reader left the page',
+      ).toHaveCount(0);
+    } finally {
+      release();
+    }
+  });
+});

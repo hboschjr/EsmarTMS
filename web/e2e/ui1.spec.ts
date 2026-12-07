@@ -520,7 +520,16 @@ test.describe('the delivery of a load', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await newestRow(page, 'E2E deliver');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the delivery is single-use (the test that answers
+    // "yes" closes it) and the seed is insert-only, and a load cannot be
+    // inserted active - so the test makes its own load and gives it the
+    // notes of the run, and the row of that load is the row it closes.
+    const notes = `E2E ui1 deliver-no ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    const row = await newestRow(page, notes);
     const loadcon = await loadconOf(row);
 
     await row.getByRole('button', { name: /^deliver$/i }).click();
@@ -544,7 +553,16 @@ test.describe('the delivery of a load', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await newestRow(page, 'E2E deliver');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the delivery is single-use (the test that answers
+    // "yes" closes it) and the seed is insert-only, and a load cannot be
+    // inserted active - so the test makes its own load and gives it the
+    // notes of the run, and the row of that load is the row it closes.
+    const notes = `E2E ui1 deliver-yes ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    const row = await newestRow(page, notes);
     const loadcon = await loadconOf(row);
 
     await row.getByRole('button', { name: /^deliver$/i }).click();
@@ -596,7 +614,7 @@ test.describe('the cancellation of a load', () => {
     await page.waitForURL(/\/loads/);
 
     // THE LOAD OF THIS RUN - the test builds its own load through the app.
-    // The seeded row 'E2E cancel' is single-use (the test that answers
+    // The seeded row of the cancellation is single-use (the test that answers
     // "yes" closes it) and the seed is insert-only, and a load cannot be
     // inserted active - so the test makes its own load and gives it the
     // notes of the run, and the row of that load is the row it closes.
@@ -625,7 +643,16 @@ test.describe('the cancellation of a load', () => {
     await login(page, 'OPERATIONS');
     await page.waitForURL(/\/loads/);
 
-    const row = await newestRow(page, 'E2E cancel');
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the cancellation is single-use (the test that answers
+    // "yes" closes it) and the seed is insert-only, and a load cannot be
+    // inserted active - so the test makes its own load and gives it the
+    // notes of the run, and the row of that load is the row it closes.
+    const notes = `E2E ui1 cancel-yes ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    const row = await newestRow(page, notes);
     const loadcon = await loadconOf(row);
 
     await row.getByRole('button', { name: /^cancel$/i }).click();
@@ -823,11 +850,30 @@ test.describe('the write of MANAGEMENT', () => {
 
   test('MANAGEMENT delivers a load from the list and it stays delivered', async ({ page }) => {
     skipWithout('MANAGEMENT');
+    skipWithout('OPERATIONS');
+
+    // Management does not create loads in this test; Operations makes the
+    // row and Management closes that exact row.
+    await login(page, 'OPERATIONS');
+    await page.waitForURL(/\/loads/);
+
+    // THE LOAD OF THIS RUN - the test builds its own load through the app.
+    // The seeded row of the delivery of MANAGEMENT is single-use (the test
+    // that answers "yes" closes it) and the seed is insert-only, and a load
+    // cannot be inserted active - so the test makes its own load and gives
+    // it the notes of the run, and the row of that load is the row it
+    // closes.
+    const notes = `E2E ui1 mgmt-deliver ${liveSuffix()}`;
+
+    await makeAndActivateOpenLoad(page, notes);
+
+    await page.getByRole('button', { name: /log ?out/i }).click();
+    await expect(page).toHaveURL(/\/login/);
 
     await login(page, 'MANAGEMENT');
     await page.waitForURL(/\/loads/);
 
-    const row = await newestRow(page, 'E2E mgmt-deliver');
+    const row = await newestRow(page, notes);
     const loadcon = await loadconOf(row);
 
     await row.getByRole('button', { name: /^deliver$/i }).click();

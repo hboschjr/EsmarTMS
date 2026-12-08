@@ -3128,9 +3128,13 @@ test.describe('U6-DATE-CONTROL and U6-PARTIAL-DATE: the day of the expiry of a d
     expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
 
     // THE CONTROL OF THE CONTINUATION - THE READER CLEARS THE DAY ON PURPOSE
-    //   The empty control with NO bad input is the deliberate clear of the
-    //   reader - and a deliberate clear is a NULL that the reader ASKED for.
-    await form.locator('input[name="expiry_date"]').fill('');
+    //   The day that the reader COMPLETED and that he cleared with the
+    //   KEYBOARD is the deliberate clear of the reader - and a deliberate
+    //   clear is a NULL that the reader ASKED for.
+    //
+    // THE TRUSTED CLEAR OF A READER - a half-typed day cannot be emptied by a key (Chromium fires no event, the value is already ''): the reader completes the day and clears it with the keyboard, and only that trusted clear may carry the NULL (MF-1).
+    await form.locator('input[name="expiry_date"]').fill('2030-01-02');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="expiry_date"]'));
 
     await form.getByRole('button', { name: /^save$/i }).click();
 

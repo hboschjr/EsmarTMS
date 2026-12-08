@@ -80,7 +80,7 @@ import {
   withUi5Rows,
 } from './support/ui5';
 import { signIn } from './support/ui4b';
-import { switchTab } from './support/redraw';
+import { clearStoredDateWithKeyboard, switchTab } from './support/redraw';
 import { listenForSessions, otherTabSignsIn, waitForTheSessionOf } from './support/sessions';
 import { waitForThePaint, waitForTheQuiet } from './support/paint';
 
@@ -5434,9 +5434,13 @@ test.describe('U5-DATE-CONTROLS and U5-PARTIAL-DATE: the days of UI-5', () => {
     expect(theTruckOfTheFake(state, TRUCK_UI5_ONE.id).git_contingent_expiry).toBe('2027-01-09');
 
     // THE CONTROL OF THE CONTINUATION - THE READER CLEARS THE DAY ON PURPOSE
-    //   The empty control with NO bad input is the deliberate clear of the
-    //   reader - and a deliberate clear is a NULL that the reader ASKED for.
-    await form.locator('input[name="git_contingent_expiry"]').fill('');
+    //   The day that the reader COMPLETED and that he cleared with the
+    //   KEYBOARD is the deliberate clear of the reader - and a deliberate
+    //   clear is a NULL that the reader ASKED for.
+    //
+    // THE TRUSTED CLEAR OF A READER - a half-typed day cannot be emptied by a key (Chromium fires no event, the value is already ''): the reader completes the day and clears it with the keyboard, and only that trusted clear may carry the NULL (MF-1).
+    await form.locator('input[name="git_contingent_expiry"]').fill('2030-01-02');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="git_contingent_expiry"]'));
 
     await form.getByRole('button', { name: /^save$/i }).click();
 
@@ -5501,7 +5505,13 @@ test.describe('U5-DATE-CONTROLS and U5-PARTIAL-DATE: the days of UI-5', () => {
     expect(theDriverOfTheFake(state, DRIVER_UI5_ONE.id).licence_expiry).toBe('2027-06-01');
 
     // THE CONTROL OF THE CONTINUATION - THE READER CLEARS THE DAY ON PURPOSE
-    await form.locator('input[name="licence_expiry"]').fill('');
+    //   The day that the reader COMPLETED and that he cleared with the
+    //   KEYBOARD is the deliberate clear of the reader - and a deliberate
+    //   clear is a NULL that the reader ASKED for.
+    //
+    // THE TRUSTED CLEAR OF A READER - a half-typed day cannot be emptied by a key (Chromium fires no event, the value is already ''): the reader completes the day and clears it with the keyboard, and only that trusted clear may carry the NULL (MF-1).
+    await form.locator('input[name="licence_expiry"]').fill('2030-01-02');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="licence_expiry"]'));
 
     await form.getByRole('button', { name: /^save$/i }).click();
 

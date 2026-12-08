@@ -1482,3 +1482,101 @@ for (const fam of FAMILIES) {
     ).toBeNull();
   });
 }
+
+// ---------------------------------------------------------------------------
+// PR23-R2G - MF-2 (ROUND 2): THE DEFERRED SAVE BELONGS TO THE OPEN THAT ASKED
+// FOR IT.
+//
+// WHAT IS PROVED HERE
+//   The Save of a day that the BROWSER refuses is DEFERRED by the app: the
+//   browser blocks the form, the app hears of the refusal in the capture
+//   phase and it asks for the Save again in the task that comes (src/main.ts,
+//   `letTheSaveOfTheRefusedDayGo`).
+//
+//   The deferred Save of an open that was CANCELLED belongs to THAT open - and
+//   the open that asked for it is gone.  A deferred Save must never write the
+//   values of a form that the reader closed.
+//
+// THE ATTACK
+//   1. the reader types a day that is only part of a day (the browser says so
+//      with validity.badInput) and the app remembers the refusal;
+//   2. the reader asks for the Save of the form - the browser blocks it, and
+//      the app DEFERS the Save;
+//   3. the reader types a whole day in the control (the browser is happy now)
+//      and CLOSES the open - the Edit button of the card is the toggle;
+//   4. the deferred Save of the closed open goes out anyway.
+//
+// THE THREE MODES
+//   'none'        the open is NOT closed - the deferred Save belongs to an
+//                 open that is still on the screen, so it GOES OUT (exactly
+//                 one write).  This is the control that keeps the test honest.
+//   'close-only'  the open is closed and stays closed - the deferred Save
+//                 writes NOTHING.
+//   'close-reopen' the open is closed and a NEW open is begun - the deferred
+//                 Save of the CLOSED open still writes NOTHING, and it never
+//                 carries the depot of the closed form.
+//
+//   On the base 'close-reopen' is RED: the write of the closed open goes out
+//   and it carries the depot of the closed form.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+// MF-2 (round 2): a deferred Save of the refused day belongs to the open that asked for it.
+for (const mode of ['close-reopen', 'close-only', 'none'] as const) {
+  test(`PR23-R2G ${mode}: the deferred Save of a cancelled load edit writes nothing`, async ({ context, page }) => {
+    const cs = CASES.find((x) => x.id === 'D7a')!;
+    const k = await cs.open(context, page);
+    await expect(k.form).toBeVisible();
+    await k.form.locator('[name="depot"]').fill('PR23 cancelled old form');
+    const ctl = ctlOf(k);
+    await ctl.fill(''); await ctl.focus(); await page.keyboard.press('1');
+    await expect.poll(() => badInputOf(ctl), { timeout: 5000 }).toBe(true);
+    const before = writesOf(k.s, 'loads').length;
+    const formH = await k.form.elementHandle(); const ctlH = await ctl.elementHandle(); const toggleH = await loadEditButton(page).elementHandle();
+    await page.evaluate(([f, c, t, m]) => {
+      const form = f as HTMLFormElement; const inp = c as HTMLInputElement;
+      form.requestSubmit();
+      inp.value = '2030-01-02T12:00';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      if (m !== 'none') (t as HTMLElement).click();
+      if (m === 'close-reopen') (t as HTMLElement).click();
+    }, [formH, ctlH, toggleH, mode] as const);
+    // THE WINDOW OF THE OBSERVATION - three seconds, ten observations of a
+    // third of a second.  It is an OBSERVATION and not a moment: the deferred
+    // Save goes out in the task that comes and the reader may close the open
+    // in that very task.
+    const WINDOW = 10;
+    const STEP = 300;
+    const writes = (): Write[] => writesOf(k.s, 'loads').slice(before);
+
+    if (mode === 'none') {
+      // THE CONTROL - the open is still on the screen, so the deferred Save
+      // of that open GOES OUT.  Exactly one write and one write only.
+      await expect
+        .poll(() => writes().length, { timeout: 5000, intervals: Array(WINDOW).fill(STEP) })
+        .toBe(1);
+    } else {
+      // THE CLOSED OPEN - the count of the writes stays 0 for the WHOLE
+      // window.  The observation is the proof and not a single moment of it.
+      for (let step = 0; step < WINDOW; step += 1) {
+        await page.waitForTimeout(STEP);
+
+        expect(
+          writes().length,
+          `the deferred Save of the closed open wrote after ${(step + 1) * STEP}ms`,
+        ).toBe(0);
+      }
+
+      // AND NO WRITE CARRIES THE DEPOT OF THE CLOSED FORM - the values of a
+      // form that the reader closed may never reach the database.
+      for (const w of writes()) {
+        expect(
+          w.body?.depot,
+          'a write carries the depot of the closed form',
+        ).not.toBe('PR23 cancelled old form');
+      }
+    }
+  });
+}

@@ -1,6 +1,6 @@
-import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { freshState, insertCallsOf, installMock, LEG_TWO, LOAD_DRAFT, LOAD_MONEY, MILESTONE_ONE, moneyFixtures, patchCallsOf, storageUploadCallsOf, type MockState } from './support/supabase-mock';
-import { FORM, loadEditButton, signIn } from './support/ui2a';
+import { expect, test, type BrowserContext, type ElementHandle, type Locator, type Page } from '@playwright/test';
+import { freshState, holdTable, insertCallsOf, installMock, LEG_TWO, LOAD_DRAFT, LOAD_MONEY, MILESTONE_ONE, moneyFixtures, patchCallsOf, storageUploadCallsOf, type HeldTable, type MockState } from './support/supabase-mock';
+import { addLegButton, createLoadButton, FORM, loadEditButton, signIn } from './support/ui2a';
 import { moneyForm, moneySection } from './support/ui2b';
 import { FORM as FORM3, LOAD_UI3_CLOSED, closedLegEditButton, closedLoadEditButton, withUi3Rows } from './support/ui3';
 import { DRIVER_UI5_ONE, driverEditForm, openTransporter, TRUCK_UI5_ONE, truckEditForm, TRANSPORTER_UI5_ONE, withUi5Rows } from './support/ui5';
@@ -1438,6 +1438,11 @@ const theAttackAndTheSave = async (
 
   const sent = writesOf(k.s, k.table).slice(before);
 
+  // A REFUSAL WRITES NOTHING - the day that the app refuses may not reach the
+  // database at all, not even as a blank and not even as another field of the
+  // row.
+  expect(sent.length, 'the refused day wrote to the database - a refusal writes nothing').toBe(0);
+
   // NOT ONE WRITE MAY CARRY A NULL OR A BLANK FOR THE DAY.
   expect(
     sent.filter((w) => {
@@ -1700,4 +1705,389 @@ for (const mode of ['close-reopen', 'close-only', 'none'] as const) {
       }
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// PR23-R3G - MF-2 (ROUND 3): THE DEFERRED SAVE OF A CANCELLED FORM OF UI-2A.
+//
+// WHAT IS PROVED HERE
+//   The deferred Save of MF-2 belongs to the OPEN that asked for it.  The four
+//   forms of UI-2A that carry a day - the create of a load, the add of a leg,
+//   the edit of a load and the edit of a milestone - are served by ONE helper
+//   (src/main.ts, `letTheSaveOfTheRefusedDayGo`), and that helper knows ONE
+//   generation only: the generation of the open of the edit of the load.  A
+//   create-load, an add-leg and a milestone-edit form that was CANCELLED may
+//   still be on the screen - the repaint of the screen is HELD, or a Cancel
+//   and a reopen of the same milestone happen in ONE task - and their deferred
+//   Save writes the draft that the reader threw away.
+//
+// THE ATTACK
+//   1. the reader opens the form and types a day that is only PART of a day
+//      (the browser itself says so with validity.badInput);
+//   2. the reader asks for the Save: the browser blocks the form, the app
+//      hears of the refusal in the capture phase and it DEFERS the Save;
+//   3. the reader types a whole day in the control and CANCELS the form - or
+//      cancels it and opens the form again;
+//   4. the deferred Save of the CANCELLED form goes out anyway and it carries
+//      the values of the form that the reader threw away.
+//
+// THE MODES
+//   'none'              the form is NOT closed: the deferred Save belongs to
+//                       an open that is still on the screen, so it goes out -
+//                       exactly ONE write.  This is the control that keeps the
+//                       test honest.
+//   'close-only'        the form is closed and stays closed: NOTHING is
+//                       written.
+//   'close-reopen'      the form is closed and the form is opened AGAIN in ONE
+//                       task: the deferred Save of the CLOSED form writes
+//                       NOTHING.
+//   'held-close-reopen' the reads that the repaint of the screen waits for are
+//                       HELD, so the closed form is STILL on the screen: the
+//                       deferred Save writes NOTHING.
+//   'held-open-again'   (the edit of a milestone only) the form is opened again
+//                       while the repaint is HELD: the deferred Save writes
+//                       NOTHING.
+//
+//   On the base the modes 'held-close-reopen' of the three forms and the modes
+//   'close-reopen' and 'held-open-again' of the edit of the milestone are RED:
+//   the write of the cancelled draft goes out and it carries the tag of the
+//   cancelled form.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+// THE TAG OF THE CANCELLED DRAFT - it is typed in the field of the form that
+// the reader typed it in, and a write that carries the tag is a write of the
+// form that was cancelled.
+const R3_TAG = 'PR23 R3 cancelled';
+
+type R3 = {
+  id: string;
+  name: string;
+  // THE TABLE OF THE WRITE OF THE FORM.
+  table: string;
+  // THE FIELD OF THE FORM WHERE THE TAG OF THE DRAFT IS TYPED.
+  tagField: string;
+  // THE DAY OF THE FORM - the day that is typed in half.
+  dayField: string;
+  // THE READS THAT THE REPAINT OF THE SCREEN WAITS FOR - the paint of the
+  // Cancel cannot land while they are held.
+  holds: HeldTable[];
+  open: (c: BrowserContext, p: Page) => Promise<{ s: MockState; form: Locator }>;
+  // THE BUTTON THAT OPENS THE FORM AGAIN - the real button of the screen.
+  reopen: (p: Page) => Locator;
+};
+
+const R3_CASES: R3[] = [
+  {
+    id: 'load-create',
+    name: 'form of a new load',
+    table: 'loads',
+    tagField: 'notes',
+    dayField: 'loadcon_sent_to_transporter_at',
+    holds: ['loads'],
+    open: async (c, p) => {
+      const s = freshState(); s.role = 'operations';
+      await installMock(c, s); await signIn(p);
+      await createLoadButton(p).click();
+      const form = p.locator(FORM.loadCreate);
+      return { s, form };
+    },
+    reopen: (p) => createLoadButton(p),
+  },
+  {
+    id: 'leg-add',
+    name: 'form of a new leg',
+    table: 'legs',
+    tagField: 'offloading_address',
+    dayField: 'delivery_date',
+    holds: ['loads', 'legs'],
+    open: async (c, p) => {
+      const s = freshState(); s.role = 'operations';
+      await installMock(c, s); await signIn(p);
+      await p.goto(`/loads/${LOAD_DRAFT.id}`);
+      await addLegButton(p).click();
+      const form = p.locator(FORM.legAdd);
+      return { s, form };
+    },
+    reopen: (p) => addLegButton(p),
+  },
+  {
+    id: 'milestone-edit',
+    name: 'form of the edit of a milestone',
+    table: 'leg_milestones',
+    tagField: 'comment',
+    dayField: 'occurred_at',
+    holds: ['loads', 'legs'],
+    open: async (c, p) => {
+      const s = freshState(); s.role = 'operations';
+      // THE TIMELINE OF THE LEG OF THIS LOAD - the milestone of the fake hangs
+      // on the leg of the ACTIVE load, so the leg of the draft load had no
+      // milestone at all and the form of the edit could never exist.
+      s.milestones = [{ ...MILESTONE_ONE, leg_id: LEG_TWO.id }];
+      await installMock(c, s); await signIn(p);
+      await p.goto(`/loads/${LOAD_DRAFT.id}`);
+      await p.getByRole('button', { name: /^edit$/i }).last().click();
+      const form = p.locator(FORM.milestoneEdit);
+      return { s, form };
+    },
+    reopen: (p) => p.getByRole('button', { name: /^edit$/i }).last(),
+  },
+];
+
+const R3_MODES = ['none', 'close-only', 'close-reopen', 'held-close-reopen', 'held-open-again'] as const;
+
+type R3Mode = (typeof R3_MODES)[number];
+
+// THE WORDS OF EVERY MODE - the same words for the three forms.
+const R3_WORDS: Record<R3Mode, string> = {
+  none: 'the deferred Save of an open that is still on the screen goes out - exactly one write',
+  'close-only': 'the deferred Save of a cancelled form writes nothing',
+  'close-reopen':
+    'the deferred Save of a cancelled form writes nothing, even when the form is opened again',
+  'held-close-reopen':
+    'the deferred Save of a cancelled form whose repaint is held writes nothing',
+  'held-open-again':
+    'the deferred Save of a form that was opened again while its repaint was held writes nothing',
+};
+
+// THE DEFERRED SAVE IS TAKEN - the callbacks of no delay that the app queues
+// during the Save of the reader are NOT scheduled: they are kept for the test,
+// and the day of the reader is typed in full afterwards.
+//
+// @param page the page of the browser
+// @param form the form of the open
+// @param ctl  the control of the day
+// @returns the number of the callbacks that were taken
+const takeTheDeferredSave = async (
+  page: Page,
+  form: ElementHandle,
+  ctl: ElementHandle,
+): Promise<number> =>
+  page.evaluate(
+    ([f, c]) => {
+      const w = window as unknown as { __r3Deferred?: Array<() => void> };
+
+      w.__r3Deferred = [];
+
+      const original = window.setTimeout;
+      const call = original.bind(window);
+
+      // THE setTimeout OF THE APP IS TAKEN - a callback of no delay is KEPT
+      // and not scheduled.
+      window.setTimeout = ((cb: () => void, delay?: number) => {
+        if ((delay ?? 0) === 0) {
+          (w.__r3Deferred as Array<() => void>).push(cb);
+
+          return 0;
+        }
+
+        return call(cb, delay);
+      }) as unknown as typeof window.setTimeout;
+
+      const theForm = f as HTMLFormElement;
+      const theControl = c as HTMLInputElement;
+
+      // THE SAVE OF THE READER - the browser blocks the form of the day that is
+      // typed in half and the app defers the Save in the task that comes.
+      theForm.requestSubmit();
+
+      window.setTimeout = original;
+
+      // THE WHOLE DAY - the reader types the day that he really wants and the
+      // flag of the bad input goes away.
+      theControl.value = theControl.type === 'date' ? '2030-01-02' : '2030-01-02T12:00';
+      theControl.dispatchEvent(new Event('input', { bubbles: true }));
+
+      return (w.__r3Deferred as Array<() => void>).length;
+    },
+    [form, ctl] as const,
+  );
+
+// THE DEFERRED SAVES GO OUT - the callbacks that the app queued are fired.
+//
+// @param page the page of the browser
+// @returns the number of the callbacks that were fired
+const fireTheDeferredSaves = async (page: Page): Promise<number> =>
+  page.evaluate(() => {
+    const w = window as unknown as { __r3Deferred?: Array<() => void> };
+
+    const list = w.__r3Deferred ?? [];
+
+    w.__r3Deferred = [];
+
+    for (const cb of list) cb();
+
+    return list.length;
+  });
+
+for (const cs of R3_CASES) {
+  for (const mode of R3_MODES) {
+    // THE MODE OF THE OPEN AGAIN - only the edit of a milestone has one.
+    if (mode === 'held-open-again' && cs.id !== 'milestone-edit') continue;
+
+    test(`PR23-R3G ${cs.id} ${mode}: ${R3_WORDS[mode]}`, async ({ context, page }) => {
+      const k = await cs.open(context, page);
+
+      await expect(k.form).toBeVisible();
+
+      // THE TAG OF THE DRAFT - the field of the form that the reader typed it
+      // in.
+      await k.form.locator(`[name="${cs.tagField}"]`).fill(R3_TAG);
+
+      // THE DAY THAT IS TYPED IN HALF - the browser itself says that "1" is
+      // not a day.
+      const ctl = k.form.locator(`input[name="${cs.dayField}"]`);
+
+      await ctl.fill('');
+      await ctl.focus();
+      await page.keyboard.press('1');
+
+      await expect.poll(() => badInputOf(ctl), { timeout: 5000 }).toBe(true);
+
+      const before = writesOf(k.s, cs.table).length;
+
+      // THE HANDLES OF THE ATTACK - the form of the open, the control of the
+      // day, the Cancel of the form and the button that opens the form again.
+      const formH = (await k.form.elementHandle())!;
+      const ctlH = (await ctl.elementHandle())!;
+      const cancelH = (await k.form.getByRole('button', { name: /^cancel$/i }).elementHandle())!;
+      const reopenH = (await cs.reopen(page).elementHandle())!;
+
+      expect(formH, 'the form of the open is not on the screen').not.toBeNull();
+      expect(cancelH, 'the Cancel of the form is not on the screen').not.toBeNull();
+      expect(reopenH, 'the button that opens the form again is not on the screen').not.toBeNull();
+
+      // THE DEFERRED SAVE IS TAKEN - the app queued it and the test keeps it.
+      const taken = await takeTheDeferredSave(page, formH, ctlH);
+
+      expect(
+        taken,
+        'the deferred Save was NOT taken - the attack did not happen at all',
+      ).toBe(1);
+
+      // THE READS THAT THE REPAINT OF THE SCREEN WAITS FOR - the paint of the
+      // Cancel cannot land while they are held and the cancelled form stays on
+      // the screen.
+      const releases: Array<() => void> = [];
+
+      if (mode === 'held-close-reopen' || mode === 'held-open-again') {
+        for (const table of cs.holds) releases.push(holdTable(k.s, table));
+      }
+
+      try {
+        if (mode === 'none') {
+          // NOTHING - the open is NOT closed and the deferred Save belongs to
+          // an open that is still on the screen.
+        } else if (mode === 'close-only') {
+          // THE CANCEL OF THE FORM - the app's own button.
+          await k.form.getByRole('button', { name: /^cancel$/i }).click();
+
+          // THE FORM IS GONE - the paint of the Cancel landed.
+          await expect(k.form).toHaveCount(0);
+        } else if (mode === 'close-reopen') {
+          // THE CANCEL AND THE REOPEN IN ONE TASK - the task of the reader.
+          // The deferred Save goes out in that very task: the reads of the
+          // screen cannot have answered in it.
+          await page.evaluate(
+            ([c, r]) => {
+              (c as HTMLElement).click();
+              (r as HTMLElement).click();
+
+              const w = window as unknown as { __r3Deferred?: Array<() => void> };
+
+              for (const cb of w.__r3Deferred ?? []) cb();
+
+              w.__r3Deferred = [];
+            },
+            [cancelH, reopenH] as const,
+          );
+        } else if (mode === 'held-close-reopen') {
+          // THE CANCEL AND THE REOPEN - the repaint of the screen is HELD, so
+          // the cancelled form is STILL on the screen.
+          await page.evaluate(
+            ([c, r]) => {
+              (c as HTMLElement).click();
+              (r as HTMLElement).click();
+            },
+            [cancelH, reopenH] as const,
+          );
+
+          await page.waitForTimeout(500);
+
+          // THE OLD FORM IS STILL ON THE SCREEN - the window of the stale save
+          // exists.
+          expect(
+            await formH.evaluate((n) => (n as HTMLElement).isConnected),
+            'the cancelled form is NOT on the screen any more - the window of the stale save does not exist',
+          ).toBe(true);
+        } else {
+          // THE FORM IS OPENED AGAIN - the repaint of the screen is HELD, so
+          // the form of the reader is still on the screen.
+          await page.evaluate((r) => {
+            (r as HTMLElement).click();
+          }, reopenH);
+
+          await page.waitForTimeout(500);
+
+          expect(
+            await formH.evaluate((n) => (n as HTMLElement).isConnected),
+            'the form of the reader is NOT on the screen any more - the window of the stale save does not exist',
+          ).toBe(true);
+        }
+
+        // THE DEFERRED SAVE GOES OUT - the callbacks of the app are fired.
+        if (mode !== 'close-reopen') {
+          await fireTheDeferredSaves(page);
+        }
+      } finally {
+        // THE READS ARE RELEASED - the screen of the reader may paint again.
+        for (const release of releases) release();
+      }
+
+      // THE WINDOW OF THE OBSERVATION - ten observations of a third of a
+      // second.  It is an OBSERVATION and not a moment: the deferred Save goes
+      // out in the task that comes and the reader may close the open in that
+      // very task.
+      const WINDOW = 10;
+      const STEP = 300;
+      const writes = (): Write[] => writesOf(k.s, cs.table).slice(before);
+
+      if (mode === 'none') {
+        // THE CONTROL - the open is still on the screen, so the deferred Save
+        // of that open GOES OUT.  Exactly one write and one write only.
+        await expect
+          .poll(() => writes().length, { timeout: 5000, intervals: Array(WINDOW).fill(STEP) })
+          .toBe(1);
+
+        // AND THE WRITE CARRIES THE TAG OF THE OPEN - the values of the open
+        // that is on the screen go to the database.
+        expect(
+          writes()[0]?.body?.[cs.tagField],
+          'the deferred Save did not write the values of the open that is on the screen',
+        ).toBe(R3_TAG);
+      } else {
+        // THE CANCELLED OPEN - the count of the writes stays 0 for the WHOLE
+        // window.  The observation is the proof and not a single moment of it.
+        for (let step = 0; step < WINDOW; step += 1) {
+          await page.waitForTimeout(STEP);
+
+          expect(
+            writes().length,
+            `the deferred Save of the cancelled open wrote the draft "${R3_TAG}" to the database after ${(step + 1) * STEP}ms`,
+          ).toBe(0);
+        }
+
+        // AND NO WRITE CARRIES THE TAG OF THE CANCELLED FORM - the values of a
+        // form that the reader closed may never reach the database.
+        for (const w of writes()) {
+          expect(
+            w.body?.[cs.tagField],
+            'a write carries the tag of the cancelled form',
+          ).not.toBe(R3_TAG);
+        }
+      }
+    });
+  }
 }

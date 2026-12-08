@@ -5587,7 +5587,7 @@ function clearUi5Forms(): void {
   driverForm = null;
   driverValues = null;
   driverTouched = new Set<string>();
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
 }
 
 // ---------------------------------------------------------------------------
@@ -8039,7 +8039,7 @@ function handleDriverAdd(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
   ui5Message = null;
 
   void render();
@@ -8063,7 +8063,7 @@ function handleDriverEdit(driverId: string): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
   ui5Message = null;
 
   void render();
@@ -8085,7 +8085,7 @@ function handleDriverCancel(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is closed has no day
   // that was typed in half.
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
   ui5Message = null;
 
   void render();
@@ -8172,6 +8172,10 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     // EMPTY control and the browser fires NO input event for it: the evidence
     // of the day is read HERE, before the first branch that may paint.
     captureTheBadInputOfTheDays(button, DRIVER_DAYS, driverBadInput);
+    const storedDriver = driverId === null ? null : (driversOfTheScreen.find((row) => row.id === driverId) ?? null);
+    if (storedDriver !== null && button.form !== null) {
+      refuseTheUntrustedBlanks(driverBadInput, DRIVER_DAYS, theDaysOfTheControls(button.form, DRIVER_DAYS), storedDriver as unknown as Record<string, unknown>);
+    }
 
     // THE FULL NAME - the rule of the client, refused here in front of the
     // reader: NOTHING is written.
@@ -8256,7 +8260,7 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     driverForm = null;
     driverValues = null;
     driverTouched = new Set<string>();
-    driverBadInput.clear();
+    forgetTheDaysOfAForm(driverBadInput);
 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();

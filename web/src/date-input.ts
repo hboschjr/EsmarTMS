@@ -36,14 +36,26 @@
 //   that carried it was trusted: the reader wrote a whole day.
 //
 //   AN EMPTY DAY clears the flag ONLY when the reader cleared it on purpose:
-//   the browser says so with a TRUSTED event, or with a CHANGE event that
-//   commits an EMPTY control - and a change is the evidence of a clear only
-//   when an EMPTY INPUT came first on that SAME control: the input is the
-//   writing of the reader and the change is the committing of it.  An input
+//   the browser says so with a TRUSTED event and with NOTHING else.  An input
 //   event that a script made and that carries nothing is NOT the evidence of a
-//   clear: the control is blank and nobody wrote anything, and a change that
-//   comes without that empty input is NOT the evidence either: nothing was
-//   written and nothing was cleared.
+//   clear, and a change that a script made is NOT the evidence either: the
+//   reader of the screen is nobody.
+//
+//   THE CLEAR OF THE READER WINS OVER THE MARK OF THE BROWSER
+//   The clear of the reader arrives at the FIRST segment that was cleared and
+//   the browser still says that the day is bad at that moment: the clear of
+//   the reader is the evidence and the mark of the browser waits for the Save.
+//
+// THE CLEARS OF A FORM BELONG TO THE FORM
+//   The clear of the reader is remembered by the flags of the form and by the
+//   field of that form - and NOT by the control: the paint of the form builds
+//   the control again and the clear of the reader survives the control that
+//   went away.  A whole day throws the clear of that field away again.
+//
+//   A BLANK THAT ONLY A SCRIPT MADE NEVER OVERWRITES A STORED DAY
+//   A control of a day that held a stored day and that a script emptied is
+//   refused at the Save: the reader asked for nothing and the day of the
+//   contract is still there.
 //
 //   ANYTHING ELSE leaves the flag alone: a value that is not a whole day of
 //   the calendar, an empty control without the evidence of a clear, a field
@@ -54,7 +66,8 @@
 //   function of the flag, of the days of the form, of the field, of the value
 //   of the control, of the flag of the browser and of the evidence of a
 //   deliberate clear - and nothing else.  The only thing that is remembered
-//   between two calls is the memory of the events that it has already read.
+//   between two calls is the memory of the clears of the reader, and it
+//   belongs to the flags of the form that carries them.
 //   The web/tests/date-input.test.ts proves the rule without a browser.
 // ---------------------------------------------------------------------------
 
@@ -62,26 +75,53 @@
 const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * The marks of the EMPTY INPUTS that the browser has already given.
+ * The CLEARS that the reader asked for, by the flags of the form.
  *
- * THE MARK BELONGS TO THE CONTROL THAT CARRIES IT
- *   A control whose value became '' is marked, and the mark is the writing
- *   of the reader that a change commits later on.  The mark of a control is
- *   consumed by the FIRST reading of the change of that control: the
- *   evidence of a clear is used once and once only.
+ * THE CLEAR BELONGS TO THE FORM AND TO THE FIELD
+ *   The evidence of a clear is remembered by the flags of the form and by the
+ *   name of the field - and NOT by the control: the paint of the form builds
+ *   the control again and the clear of the reader must survive the control
+ *   that went away.  The flags of the form are the key, so the clears of one
+ *   form are never the clears of another form.
  */
-const emptyInputSeen = new WeakSet<object>();
+const trustedClears = new WeakMap<Set<string>, Set<string>>();
 
 /**
- * The verdicts of the events that have already been read.
+ * The clears that the reader asked for in the form of these flags.
  *
- * THE SAME EVENT ASKED TWICE
- *   The function is called by more than one listener for the SAME event and
- *   the answer must be THE SAME ANSWER both times: the verdict of an event
- *   is remembered here, so that the second listener hears what the first one
- *   heard and the mark of the empty input is not spent twice.
+ * THE CLEARS ARE MADE ON DEMAND
+ *   A form that has never been cleared has no clears yet: the set is made
+ *   here and it is remembered for the flags that carry it.
+ *
+ * @param flags the flags of the form
+ * @returns the clears that the reader asked for in that form
  */
-const verdicts = new WeakMap<object, boolean>();
+export function trustedClearsOf(flags: Set<string>): Set<string> {
+  const known = trustedClears.get(flags);
+
+  if (known !== undefined) return known;
+
+  const made = new Set<string>();
+
+  trustedClears.set(flags, made);
+
+  return made;
+}
+
+/**
+ * Forgets the days of a form: the flags of the days AND the clears of them.
+ *
+ * THE FORM IS GONE
+ *   The form is closed and it is opened again: nothing of the days of the
+ *   old form is inherited by the new one - not the refusal of a day that was
+ *   typed in half and not the clear that the reader asked for.
+ *
+ * @param flags the flags of the form
+ */
+export function forgetTheDaysOfAForm(flags: Set<string>): void {
+  flags.clear();
+  trustedClearsOf(flags).clear();
+}
 
 /**
  * Whether a day of the form is a day of the calendar.
@@ -104,22 +144,49 @@ export function isFullDay(value: string): boolean {
   return new Date(moment).toISOString().slice(0, 10) === value;
 }
 
+/** A moment of the day - a datetime-local holds 'YYYY-MM-DDTHH:MM'. */
+const FULL_MOMENT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2})?$/;
+
+/**
+ * Whether a value of a control is a WHOLE MOMENT of the calendar.
+ *
+ * THE MOMENT IS NOT THE DAY
+ *   A datetime-local holds a moment of the day and not the day itself: its
+ *   value is whole when it is not empty and the browser does not call it bad,
+ *   and a moment that the reader typed in full throws the flag of that field
+ *   away - and it throws the clear of that field away as well.
+ *
+ * @param value the value of the control of the moment
+ * @returns true when the value is a whole moment of the calendar
+ */
+function isFullMoment(value: string): boolean {
+  const matched = FULL_MOMENT.exec(value);
+
+  if (matched === null) return false;
+
+  const day = matched[1];
+  const hours = Number(matched[2]);
+  const minutes = Number(matched[3]);
+
+  if (isFullDay(day) !== true) return false;
+  if (Number.isFinite(hours) !== true) return false;
+  if (Number.isFinite(minutes) !== true) return false;
+  if (hours < 0 || hours > 23) return false;
+  if (minutes < 0 || minutes > 59) return false;
+
+  return true;
+}
+
 /**
  * Whether an event carries the evidence of a DELIBERATE CLEAR.
  *
- * THE EVIDENCE OF A CLEAR
+ * ONLY THE TRUSTED EVENT IS THE EVIDENCE
  *   The reader clears a day on purpose and the browser says so: the event of
- *   the browser is TRUSTED, or the browser COMMITS an EMPTY control with a
- *   CHANGE event that follows an EMPTY INPUT of that same control - the
- *   input is the writing and the change is the committing of it.  An input
- *   event that a script made and that carries nothing is NOT the evidence of
- *   anything: the control is blank and nobody wrote anything, and a change
- *   that comes without that empty input is NOT the evidence either.
- *
- * THE SAME ANSWER TWICE
- *   The function is called by more than one listener for the SAME event: the
- *   verdict of an event is remembered and the mark of the empty input is
- *   consumed by the FIRST reading of the change that follows it.
+ *   the browser is TRUSTED.  That trusted event is the ONLY evidence of a
+ *   clear - an input event or a change event that a SCRIPT made is NEVER the
+ *   evidence of anything, however empty the control is: a script can empty a
+ *   control that holds a stored day, and that emptying says nothing about
+ *   the reader.
  *
  * @param event the event of the control of a day
  * @returns true when the event carries the evidence of a deliberate clear
@@ -132,52 +199,7 @@ export function carriesTheEvidenceOfAClear(event: {
   // THE TRUSTED EVENT - the reader did it and the browser says so.
   if (event.isTrusted === true) return true;
 
-  const raw: unknown = event;
-
-  // THE EVENT IS NOT AN OBJECT - there is nothing to remember about it.
-  if (typeof raw !== 'object' || raw === null) return false;
-
-  // THE SAME EVENT ASKED TWICE - the same answer both times.
-  const known = verdicts.get(raw);
-
-  if (known !== undefined) return known;
-
-  const target = event.target;
-
-  // THE EMPTY INPUT - the control was emptied and the browser said so: the
-  // mark of the control is raised, and a control that is NOT empty loses the
-  // mark that it had.
-  if (event.type === 'input') {
-    if (typeof target === 'object' && target !== null) {
-      const value = (target as { value?: unknown }).value;
-
-      if (value === '') emptyInputSeen.add(target);
-      else emptyInputSeen.delete(target);
-    }
-
-    verdicts.set(raw, false);
-
-    return false;
-  }
-
-  // THE CHANGE - it carries the evidence only when an EMPTY INPUT came
-  // first on that SAME control, and the mark is spent here.
-  if (event.type === 'change') {
-    let verdict = false;
-
-    if (typeof target === 'object' && target !== null) {
-      verdict = emptyInputSeen.has(target);
-      emptyInputSeen.delete(target);
-    }
-
-    verdicts.set(raw, verdict);
-
-    return verdict;
-  }
-
-  // ANY OTHER EVENT - it says nothing about a clear.
-  verdicts.set(raw, false);
-
+  // THE EVENT OF A SCRIPT - it is never the evidence of a clear.
   return false;
 }
 
@@ -224,6 +246,12 @@ export function captureTheBadInput(
  *   on purpose.  The typing of another field and the typing of another day of
  *   the same form never clear it.
  *
+ * THE CLEAR OF THE READER WINS OVER THE MARK OF THE BROWSER
+ *   The clear of the reader arrives at the FIRST segment that was cleared and
+ *   the browser still says that the day is bad at that moment: the control is
+ *   empty and the event is TRUSTED, so the flag of the day goes away and the
+ *   clear is remembered for the field of the form.
+ *
  * @param flags    the flags of the form
  * @param days     the days of the form
  * @param field    the field that the event was about
@@ -241,6 +269,18 @@ export function rememberTheBadInput(
 ): void {
   if (days.includes(field) !== true) return;
 
+  // THE CLEAR THAT THE READER ASKED FOR - the control is empty and the event
+  // carries the evidence of a clear: the reader cleared the day on purpose and
+  // a deliberate clear is a NULL that he asked for.  The clear of the reader
+  // wins over the mark of the browser and the clear is remembered for the
+  // field of THIS form.
+  if (value === '' && trusted) {
+    flags.delete(field);
+    trustedClearsOf(flags).add(field);
+
+    return;
+  }
+
   // THE DAY THAT WAS TYPED IN HALF - the browser says that the value is not a
   // day and the flag of that day is raised.
   if (badInput) {
@@ -251,17 +291,79 @@ export function rememberTheBadInput(
 
   // THE WHOLE DAY - the reader wrote a day of the calendar and the flag of
   // that day goes away - and it goes away whether the event was trusted or
-  // not: the day is there.
+  // not: the day is there.  The clear of that field goes away as well: the
+  // field holds a day again and the reader did not clear it.
   if (isFullDay(value)) {
     flags.delete(field);
+    trustedClearsOf(flags).delete(field);
 
     return;
   }
 
-  // THE CLEAR THAT THE READER ASKED FOR - the control is empty and the event
-  // carries the evidence of a clear: the reader cleared the day on purpose and
-  // a deliberate clear is a NULL that he asked for.
-  if (value === '' && trusted) {
+  // THE WHOLE MOMENT - a datetime-local holds a moment of the day and not the
+  // day itself: the moment that the reader typed in full throws the flag of
+  // that field away and it throws the clear of that field away as well.
+  if (isFullMoment(value)) {
     flags.delete(field);
+    trustedClearsOf(flags).delete(field);
+
+    return;
   }
+
+  // THE EMPTY CONTROL OF A SCRIPT - nothing was written and nothing was
+  // cleared: the flag of the day stays and no clear is remembered.
+}
+
+/**
+ * Refuses the blanks that ONLY A SCRIPT made over a day that was stored.
+ *
+ * A BLANK THAT ONLY A SCRIPT MADE NEVER OVERWRITES A STORED DAY
+ *   The reader of the screen is nobody: a script may empty the control of a
+ *   day that holds a stored day and may save the form, and the day of the
+ *   contract would be gone without anybody asking for it.  A blank over a
+ *   stored day is therefore REFUSED - and the refusal is the flag of that
+ *   day, the very flag that a half typed day raises.
+ *
+ *   The blank of the reader is NOT refused: the reader asked for it and the
+ *   clear of the reader is remembered for that field.
+ *
+ * @param flags  the flags of the form
+ * @param days   the days of the form
+ * @param body   the body of the save, as it is about to be written
+ * @param stored the days that the form held when it was opened
+ * @returns true when at least one blank was refused
+ */
+export function refuseTheUntrustedBlanks(
+  flags: Set<string>,
+  days: readonly string[],
+  body: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): boolean {
+  const clears = trustedClearsOf(flags);
+
+  let refused = false;
+
+  for (const field of days) {
+    // THE FIELD IS NOT IN THE BODY - the save says nothing about that day.
+    if (Object.prototype.hasOwnProperty.call(body, field) !== true) continue;
+
+    const value = body[field];
+
+    // THE BODY HOLDS A DAY - there is nothing to refuse.
+    if (value !== null && value !== '') continue;
+
+    // THE DAY WAS NEVER STORED - there is nothing to lose.
+    const storedValue = stored[field];
+
+    if (typeof storedValue !== 'string') continue;
+    if (storedValue === '') continue;
+
+    // THE READER CLEARED THE DAY ON PURPOSE - that blank was asked for.
+    if (clears.has(field)) continue;
+
+    flags.add(field);
+    refused = true;
+  }
+
+  return refused;
 }

@@ -143,6 +143,29 @@ async function storedUserId(page: Page): Promise<string | null> {
   }, STORAGE_KEY);
 }
 
+/**
+ * Walks to another screen of the office while the pop-up is open.
+ *
+ * THE POP-UP MAKES THE PAGE INERT
+ *   The pop-up of the closing is a MODAL dialog of the browser and the rest of
+ *   the page is inert while it is open: the mouse of the reader cannot reach
+ *   the nav of the office.  The nav is walked by the CLICK of the page itself
+ *   and the browser sends that click even when the page is inert.
+ *
+ * @param page  the page of the browser
+ * @param label the name of the link of the nav - 'Loads' or 'Customers'
+ */
+async function walkToAnotherScreen(page: Page, label: string): Promise<void> {
+  await page.evaluate((name) => {
+    const links = [...document.querySelectorAll('a.nav-link')];
+    const link = links.find((one) => (one.textContent ?? '').trim() === name);
+
+    if (!(link instanceof HTMLAnchorElement)) throw new Error(`the nav holds no link '${name}'`);
+
+    link.click();
+  }, label);
+}
+
 test.describe('the pop-up and the session of another tab', () => {
   test('N2b: a reset link for another user in another tab closes the pop-up and Yes never writes', async ({
     context,
@@ -356,3 +379,77 @@ test.describe('the pop-up and the sign out of another tab', () => {
     ).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR23-R2S - THE LATE ANSWER OF A CLOSING PAINTS NOTHING (SHOULD-FIX 1).
+//
+// THE BUG
+//   The answer of the closing of a record is written into the SHARED map of
+//   the errors of the app - and it is written there BEFORE the app asks
+//   whether the reader is still on the screen that asked.  The reader of a
+//   screen of the closing may walk away while the answer is on its way: the
+//   refusal of that answer belongs to a screen that is GONE and it may never
+//   be painted on the row that is on the screen now.
+//
+// THE CONTROL
+//   N2c above is the answer of the SAME screen: the reader did not move and
+//   the refusal belongs to the row that is in front of him.
+//
+// THE TEST
+//   The stored session is changed behind the back of the tab (no event of the
+//   storage, so the app hears nothing of it), the reader walks away to
+//   another screen while the pop-up of the closing is open, he answers Yes
+//   there - and the answer of screen A paints NOTHING on screen A when the
+//   reader comes back to it.
+// ---------------------------------------------------------------------------
+
+test.describe('the late answer of a closing', () => {
+  test('PR23-R2S close: a late session-changed answer of screen A paints nothing on screen A after the reader moved away and came back', async ({
+    context,
+    page,
+  }) => {
+    const state = freshState();
+    await installMock(context, state);
+
+    // SCREEN A - the loads, with the pop-up of the delivery open.
+    await signInAndOpenPopUp(page);
+
+    // THE SESSION OF THE STORAGE IS CHANGED - a write in the SAME tab fires
+    // NO event of the storage, so the app of this tab hears nothing of it.
+    // The session of the OTHER user is now the session of the browser.
+    await writeSession(page, 3600, USER_ID_TWO, USER_EMAIL_TWO);
+
+    // THE READER WALKS AWAY - the pop-up of the closing lives in the body of
+    // the page and it stays open, and the answer that it carries belongs to a
+    // screen that is NOT on the page any more.
+    await walkToAnotherScreen(page, 'Customers');
+
+    await expect(page).toHaveURL(/\/customers/);
+
+    // THE ANSWER COMES LATE - the Yes of the pop-up of screen A.
+    await popUp(page).getByRole('button', { name: /^yes$/i }).click();
+
+    // the answer needs the time of a human
+    await page.waitForTimeout(1000);
+
+    // NO write may leave the browser - the session of the storage is not the
+    // session of the click.
+    expect.soft(
+      patchCallsOf(state, 'loads'),
+      'a write went out under a session that the tab had not heard of',
+    ).toHaveLength(0);
+
+    // THE READER COMES BACK - the screen of the row A is painted again.
+    await walkToAnotherScreen(page, 'Loads');
+
+    await expect(loadRows(page).first()).toBeVisible();
+
+    // AND THE REFUSAL OF THE LATE ANSWER IS NOT THERE - it belongs to the
+    // screen that is gone and the row of screen A may never carry it.
+    const row = rowWithNotes(page, 'E2E mocked load').first();
+
+    await expect.soft(row.getByRole('alert'), 'the late refusal was painted on the row of screen A').toHaveCount(0);
+    await expect.soft(page.getByText(SESSION_CHANGED), 'the late refusal was painted on the page').toHaveCount(0);
+  });
+});
+

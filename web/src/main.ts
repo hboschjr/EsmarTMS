@@ -475,6 +475,8 @@ let editingClosedLeg: string | null = null;
  */
 let createOpenGeneration = 0;
 let addLegOpenGeneration = 0;
+/** The open of the edit of a milestone - the deferred Save of that form belongs to it. */
+let milestoneEditOpenGeneration = 0;
 let grantOpenGeneration = 0;
 let closedLegOpenGeneration = 0;
 
@@ -1840,6 +1842,10 @@ function handleCancelEdit(): void {
   editDraft = null;
   editValueTyped = false;
 
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - a Save that was deferred
+  // belongs to the open that asked for it.
+  milestoneEditOpenGeneration += 1;
+
   // THE OPEN THAT IS ON ITS WAY - the Save that was deferred for the edit
   // that is closed now belongs to an open that is gone.
   loadEditOpenGeneration += 1;
@@ -2133,6 +2139,12 @@ async function handleSaveLegEdit(
 function handleAddMilestoneOpen(legId: string): void {
   addingMilestoneFor = legId;
   editingMilestone = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - the add of a milestone
+  // closes the edit of a milestone, and a Save that was deferred for that
+  // edit belongs to an open that is gone.
+  milestoneEditOpenGeneration += 1;
+
   actionMessage = null;
 
   void render();
@@ -2157,6 +2169,10 @@ function handleEditMilestoneOpen(milestoneId: string): void {
   editingMilestone = milestoneId;
   addingMilestoneFor = null;
 
+  // THE OPEN OF THE EDIT OF THE MILESTONE - a Save that is deferred for the
+  // edit of THIS milestone belongs to THIS open.
+  milestoneEditOpenGeneration += 1;
+
   // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
   clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${milestoneId}`);
 
@@ -2176,6 +2192,10 @@ function handleCancelMilestoneEdit(): void {
 
   editingMilestone = null;
   actionMessage = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - the edit that is closed
+  // is an open that is gone, and its deferred Save goes out to nothing.
+  milestoneEditOpenGeneration += 1;
 
   void render();
 }
@@ -2356,6 +2376,10 @@ async function handleSaveMilestoneEdit(
     }
 
     editingMilestone = null;
+
+    // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - the edit that is saved
+    // is an open that is gone, and its deferred Save goes out to nothing.
+    milestoneEditOpenGeneration += 1;
 
     // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
     clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${milestoneId}`);
@@ -5170,6 +5194,34 @@ function isTheScopeOfTheFormOfUi2a(scope: string): boolean {
 }
 
 /**
+ * The generation of the open that owns the form of a scope.
+ *
+ * THE DEFERRED SAVE BELONGS TO THE OPEN OF ITS OWN FORM
+ *   The four forms of UI-2A that carry a day have an open each - the create
+ *   of a load, the add of a leg, the edit of a load and the edit of a
+ *   milestone - and a Save that was deferred for one of them belongs to the
+ *   open of THAT form and to no other one.
+ *
+ *   A scope that is not one of the four has no open at all: -1 is the answer,
+ *   and a Save that belongs to no open goes out to nothing.
+ *
+ * @param scope the scope of the form
+ * @returns the generation of the open of that scope - -1 when the scope has
+ *          no open
+ */
+function openGenerationOf(scope: string): number {
+  if (scope === 'load-create') return createOpenGeneration;
+
+  if (scope === 'leg-add') return addLegOpenGeneration;
+
+  if (scope === 'load-edit') return loadEditOpenGeneration;
+
+  if (scope.startsWith('milestone-edit:')) return milestoneEditOpenGeneration;
+
+  return -1;
+}
+
+/**
  * Lets the Save of a form whose day the BROWSER refuses go out.
  *
  * THE BROWSER BLOCKS THE FORM BEFORE THE APP HEARS OF IT
@@ -5224,8 +5276,12 @@ function letTheSaveOfTheRefusedDayGo(event: Event): void {
   captureTheBadInput(flagsOf(scope), days, target.name, true);
 
   // THE OPEN THAT ASKED FOR THIS SAVE - a Save that is deferred belongs to
-  // the open that asked for it.
-  const generation = loadEditOpenGeneration;
+  // the open that asked for it, and that open is the open of the form that
+  // asked: the create, the leg, the load or the milestone.
+  const generation = openGenerationOf(scope);
+
+  // A SCOPE WITH NO OPEN - a Save that belongs to no open goes out to nothing.
+  if (generation === -1) return;
 
   // THE SAVE GOES OUT - the browser may not block the form of the day that
   // the APP refuses.
@@ -5234,10 +5290,10 @@ function letTheSaveOfTheRefusedDayGo(event: Event): void {
     // a paint has taken away is not a form any more.
     if (form.isConnected !== true) return;
 
-    // THE OPEN THAT ASKED FOR THIS SAVE IS GONE - the open of the edit that
+    // THE OPEN THAT ASKED FOR THIS SAVE IS GONE - the open of the form that
     // was closed (or the screen that was left) is another one now, and a
     // deferred Save belongs to the open that asked for it.
-    if (generation !== loadEditOpenGeneration) return;
+    if (generation !== openGenerationOf(scope)) return;
 
     form.noValidate = true;
     form.requestSubmit();
@@ -9599,6 +9655,10 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     addingMilestoneFor = null;
     editingMilestone = null;
 
+    // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - a Save that was
+    // deferred belongs to the open that asked for it.
+    milestoneEditOpenGeneration += 1;
+
     // THE FORMS OF THE MONEY DIE WITH THE SESSION - the money of a leg is the
     // work of the reader that typed it, and the reader of this tab is another
     // one now.
@@ -9756,6 +9816,10 @@ onRouteChange(() => {
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - a Save that was deferred
+  // belongs to the open that asked for it.
+  milestoneEditOpenGeneration += 1;
 
   // THE FORMS OF THE MONEY BELONG TO THE PAGE - the money of a leg is the
   // money of the load that is on the screen, and the draft of the money of

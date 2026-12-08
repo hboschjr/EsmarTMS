@@ -4845,6 +4845,9 @@ let transporterEditTouched = new Set<string>();
 /** The form of a truck that is open - null when it is closed. */
 let truckForm: OpenChildForm | null = null;
 
+let trucksOfTheScreen: TruckDetailRow[] = [];
+let driversOfTheScreen: DriverDetailRow[] = [];
+
 /** The values that were typed in the form of a truck. */
 let truckValues: TruckValues | null = null;
 
@@ -5557,6 +5560,9 @@ function aDayIsNotADay(days: readonly string[]): boolean {
  *   the page that comes.
  */
 function clearUi5Forms(): void {
+  trucksOfTheScreen = [];
+  driversOfTheScreen = [];
+
   ui5Message = null;
 
   // THE TOKEN MOVES ON - every form that is on the screen belongs to a paint
@@ -5576,7 +5582,7 @@ function clearUi5Forms(): void {
   truckForm = null;
   truckValues = null;
   truckTouched = new Set<string>();
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
 
   driverForm = null;
   driverValues = null;
@@ -7777,7 +7783,7 @@ function handleTruckAdd(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
   ui5Message = null;
 
   void render();
@@ -7801,7 +7807,7 @@ function handleTruckEdit(truckId: string): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
   ui5Message = null;
 
   void render();
@@ -7823,7 +7829,7 @@ function handleTruckCancel(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is closed has no day
   // that was typed in half.
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
   ui5Message = null;
 
   void render();
@@ -7910,6 +7916,11 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     // EMPTY control and the browser fires NO input event for it: the evidence
     // of the day is read HERE, before the first branch that may paint.
     captureTheBadInputOfTheDays(button, TRUCK_DAYS, truckBadInput);
+
+    const storedTruck = truckId === null ? null : (trucksOfTheScreen.find((row) => row.id === truckId) ?? null);
+    if (storedTruck !== null && button.form !== null) {
+      refuseTheUntrustedBlanks(truckBadInput, TRUCK_DAYS, theDaysOfTheControls(button.form, TRUCK_DAYS), storedTruck as unknown as Record<string, unknown>);
+    }
 
     // THE REGISTRATION AND THE POLICY NUMBER - the rules of the client,
     // refused here in front of the reader: NOTHING is written.
@@ -8002,7 +8013,7 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     truckForm = null;
     truckValues = null;
     truckTouched = new Set<string>();
-    truckBadInput.clear();
+    forgetTheDaysOfAForm(truckBadInput);
 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
@@ -8359,6 +8370,8 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
     transporter = read[0];
     trucks = read[1];
     drivers = read[2];
+    trucksOfTheScreen = trucks;
+    driversOfTheScreen = drivers;
   } catch (error) {
     if (!isCurrent(stamp)) return;
 
@@ -8411,8 +8424,8 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
       renderTransporterDetail({
         role: profile?.role ?? null,
         transporter,
-        trucks,
-        drivers,
+        trucks: trucksOfTheScreen,
+        drivers: driversOfTheScreen,
         message: ui5Message,
         editing: editingTransporter,
         editDraft: transporterEditValues,

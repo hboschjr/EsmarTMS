@@ -5928,7 +5928,7 @@ function throwAwayTheFormOfCompliance(): void {
 
   // THE FLAG OF THE DAY GOES WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  complianceBadInput.clear();
+  forgetTheDaysOfAForm(complianceBadInput);
 }
 
 /**
@@ -5948,7 +5948,7 @@ function clearUi6Forms(): void {
   complianceFile = null;
   complianceFormMessage = null;
   complianceSectionMessage = null;
-  complianceBadInput.clear();
+  forgetTheDaysOfAForm(complianceBadInput);
   complianceListFailure = null;
   complianceDocuments = [];
   complianceObjects = null;
@@ -6007,7 +6007,7 @@ function openComplianceForm(kind: ComplianceFormKind, documentId: string | null)
 
   // THE FLAG OF THE DAY GOES WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  complianceBadInput.clear();
+  forgetTheDaysOfAForm(complianceBadInput);
 
   void render();
 }
@@ -6528,6 +6528,15 @@ async function handleComplianceSave(
   captureTheBadInputOfTheDays(button, COMPLIANCE_DAYS, complianceBadInput);
 
   const scope = form.getAttribute('data-form') ?? '';
+  const storedId = scope.startsWith(COMPLIANCE_EDIT_PREFIX)
+    ? scope.slice(COMPLIANCE_EDIT_PREFIX.length)
+    : scope.startsWith(COMPLIANCE_REPLACE_PREFIX)
+      ? scope.slice(COMPLIANCE_REPLACE_PREFIX.length)
+      : null;
+  const storedDocument = storedId === null ? null : (complianceDocuments.find((document) => document.id === storedId) ?? null);
+  if (storedDocument !== null) {
+    refuseTheUntrustedBlanks(complianceBadInput, COMPLIANCE_DAYS, theDaysOfTheControls(form, COMPLIANCE_DAYS), storedDocument as unknown as Record<string, unknown>);
+  }
   const values = complianceValuesOf(form);
   const file = complianceFile ?? complianceFileOf(form);
 

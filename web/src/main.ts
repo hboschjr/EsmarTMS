@@ -137,8 +137,10 @@ import type { ContactValues, CustomerValues, PodItemValues } from './customers';
 import {
   captureTheBadInput,
   carriesTheEvidenceOfAClear,
+  forgetTheDaysOfAForm,
   isFullDay,
   rememberTheBadInput,
+  refuseTheUntrustedBlanks,
 } from './date-input';
 import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
@@ -1918,6 +1920,19 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     if (formOfTheEdit !== null) {
       captureTheBadInputOfTheDaysOfAForm(formOfTheEdit, daysOfTheEdit, flagsOf(scopeOfTheEdit));
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the two moments of the loadcon are
+      // days that the load ALREADY holds: a blank over them may not be written
+      // unless the reader asked for it with his own hands.
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheEdit),
+        daysOfTheEdit,
+        theDaysOfTheControls(formOfTheEdit, daysOfTheEdit),
+        {
+          loadcon_sent_to_transporter_at: load.loadcon_sent_to_transporter_at ?? null,
+          loadcon_sent_to_customer_at: load.loadcon_sent_to_customer_at ?? null,
+        },
+      );
     }
 
     if (daysOfTheEdit.some((field) => flagsOf(scopeOfTheEdit).has(field))) {
@@ -2716,6 +2731,18 @@ async function handleSaveFinancialEdit(
 
     if (formOfTheMoney !== null) {
       captureTheBadInputOfTheDaysOfAForm(formOfTheMoney, daysOfTheMoney, flagsOf(scopeOfTheMoney));
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the day of the rate is a day that the
+      // row of the money ALREADY holds: a blank over it may not be written
+      // unless the reader asked for it with his own hands.
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheMoney),
+        daysOfTheMoney,
+        theDaysOfTheControls(formOfTheMoney, daysOfTheMoney),
+        {
+          rate_date: screenOfTheLoad?.financials.get(legId)?.rate_date ?? null,
+        },
+      );
     }
 
     if (flagsOf(scopeOfTheMoney).has('rate_date')) {
@@ -3464,6 +3491,19 @@ async function handleSaveClosedLoad(
         daysOfTheClosedLoad,
         flagsOf(scopeOfTheClosedLoad),
       );
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the two moments of the loadcon are
+      // moments that the load ALREADY holds: a blank over them may not be
+      // written unless the reader asked for it with his own hands.
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheClosedLoad),
+        daysOfTheClosedLoad,
+        theDaysOfTheControls(formOfTheClosedLoad, daysOfTheClosedLoad),
+        {
+          loadcon_sent_to_transporter_at: load.loadcon_sent_to_transporter_at ?? null,
+          loadcon_sent_to_customer_at: load.loadcon_sent_to_customer_at ?? null,
+        },
+      );
     }
 
     if (
@@ -3818,6 +3858,20 @@ async function handleSaveClosedLeg(
         formOfTheClosedLeg,
         daysOfTheClosedLeg,
         flagsOf(scopeOfTheClosedLeg),
+      );
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the day of the delivery is a day that
+      // the leg ALREADY holds: a blank over it may not be written unless the
+      // reader asked for it with his own hands.
+      const legOfTheEdit = legsOfTheScreen.find((candidate) => candidate.id === legId);
+
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheClosedLeg),
+        daysOfTheClosedLeg,
+        theDaysOfTheControls(formOfTheClosedLeg, daysOfTheClosedLeg),
+        {
+          delivery_date: legOfTheEdit?.delivery_date ?? null,
+        },
       );
     }
 
@@ -4974,9 +5028,19 @@ function flagsOf(scope: string): Set<string> {
  * takes its days with it: the flag of a day that was typed in half belongs to
  * the form that the reader typed it in.
  *
+ * THE CLEARS GO WITH THE DAYS - the clear that the reader asked for belongs to
+ * the form that he asked it in: a form that is closed takes the clears of its
+ * days with it, so that a clear of a form that is gone may never make a blank
+ * of the NEXT form of the same scope pass.
+ *
  * @param scope the scope of the form
  */
 function clearTheFlagsOfTheDaysOfTheForm(scope: string): void {
+  const known = dayFlagsOfTheForms.get(scope);
+
+  // THE DAYS OF THE FORM ARE FORGOTTEN - the flags AND the clears.
+  if (known !== undefined) forgetTheDaysOfAForm(known);
+
   dayFlagsOfTheForms.delete(scope);
 }
 
@@ -5352,6 +5416,29 @@ function captureTheBadInputOfTheDays(
   if (form === null) return;
 
   captureTheBadInputOfTheDaysOfAForm(form, days, flags);
+}
+
+/**
+ * Reads the values that the CONTROLS of a form hold right now.
+ *
+ *   These are the values that the reader SEES - not the values that the reader
+ *   ASKED for: a control that a script emptied holds a blank even though the
+ *   day of the contract is still there.
+ *
+ * @param form  the form
+ * @param days  the days of the form
+ * @returns the values of the days that the form holds
+ */
+function theDaysOfTheControls(form: HTMLFormElement, days: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+
+  for (const day of days) {
+    const c = form.elements.namedItem(day);
+
+    if (c instanceof HTMLInputElement) out[day] = c.value;
+  }
+
+  return out;
 }
 
 /**

@@ -119,6 +119,7 @@ import type {
   TransporterRow,
   TruckDetailRow,
   VehicleRow,
+  WriteResult,
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose, openActionConfirm } from './confirm';
@@ -428,6 +429,22 @@ let actionMessage: ActionMessage | null = null;
  */
 let creating = false;
 let editing = false;
+
+/**
+ * THE GENERATION OF THE OPEN OF THE EDIT OF THE LOAD.
+ *
+ * A DEFERRED SAVE BELONGS TO THE OPEN THAT ASKED FOR IT
+ *   The Save of a day that the browser refuses is DEFERRED by the app: it
+ *   goes out in the task that comes.  A Save that is deferred belongs to the
+ *   open that asked for it - an open that is closed in the meantime is an
+ *   open that is gone, and its Save goes out to nothing.
+ *
+ *   The number is moved on every open and on every close of the edit of the
+ *   load, and on every reset of the screen: a close kills the open that is
+ *   on its way.
+ */
+let loadEditOpenGeneration = 0;
+
 let addingLeg = false;
 let addingMilestoneFor: string | null = null;
 let editingMilestone: string | null = null;
@@ -1259,6 +1276,11 @@ async function handleClose(
         );
 
         if (!unchanged) {
+          // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on
+          // another screen or in another session now, so this row is not
+          // touched at all: nothing is written and no refusal is published.
+          if (screenMoved(stamp)) return false;
+
           // NOTHING IS WRITTEN - and the user is told that nothing was saved.
           if (session !== null) {
             errors.set(id, SESSION_CHANGED);
@@ -1775,6 +1797,9 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
 function handleEdit(): void {
   if (writing) return;
 
+  // THE OPEN THAT IS ON ITS WAY - a Save that was deferred belongs to the
+  // open that asked for it, and this open is another one now.
+  loadEditOpenGeneration += 1;
   editing = !editing;
   actionMessage = null;
 
@@ -1814,6 +1839,10 @@ function handleCancelEdit(): void {
   editingMilestone = null;
   editDraft = null;
   editValueTyped = false;
+
+  // THE OPEN THAT IS ON ITS WAY - the Save that was deferred for the edit
+  // that is closed now belongs to an open that is gone.
+  loadEditOpenGeneration += 1;
 
   clearTheFlagsOfTheDaysOfTheForm('load-edit');
 
@@ -2006,6 +2035,10 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     editing = false;
 
+    // THE OPEN THAT IS ON ITS WAY - the edit that is saved is closed, and a
+    // Save that was deferred belongs to the open that asked for it.
+    loadEditOpenGeneration += 1;
+
     // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
     clearTheFlagsOfTheDaysOfTheForm('load-edit');
 
@@ -2076,6 +2109,10 @@ async function handleSaveLegEdit(
     }
 
     editing = false;
+
+    // THE OPEN THAT IS ON ITS WAY - the edit that is saved is closed, and a
+    // Save that was deferred belongs to the open that asked for it.
+    loadEditOpenGeneration += 1;
 
     // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
     editDraft = null;
@@ -5186,12 +5223,21 @@ function letTheSaveOfTheRefusedDayGo(event: Event): void {
   // THE FLAG OF THE DAY - the browser says that the day is not a day.
   captureTheBadInput(flagsOf(scope), days, target.name, true);
 
+  // THE OPEN THAT ASKED FOR THIS SAVE - a Save that is deferred belongs to
+  // the open that asked for it.
+  const generation = loadEditOpenGeneration;
+
   // THE SAVE GOES OUT - the browser may not block the form of the day that
   // the APP refuses.
   setTimeout(() => {
     // The form that is on the screen is the form that is saved: a form that
     // a paint has taken away is not a form any more.
     if (form.isConnected !== true) return;
+
+    // THE OPEN THAT ASKED FOR THIS SAVE IS GONE - the open of the edit that
+    // was closed (or the screen that was left) is another one now, and a
+    // deferred Save belongs to the open that asked for it.
+    if (generation !== loadEditOpenGeneration) return;
 
     form.noValidate = true;
     form.requestSubmit();
@@ -7248,9 +7294,15 @@ async function handleApprovalDecisionSubmit(
   const writeToken = acquireWriting();
   approvalMessage = null;
 
-  const result = await decideApprovalRequest(id, approvalDecision(decision));
+  // THE LOCK OF THE WRITE IS GIVEN BACK - the write may fail and it may fail
+  // with a fetch that is refused: the lock goes back in every case.
+  let result: WriteResult;
 
-  releaseWriting(writeToken);
+  try {
+    result = await decideApprovalRequest(id, approvalDecision(decision));
+  } finally {
+    releaseWriting(writeToken);
+  }
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.
   if (token !== ui7OpenToken) return;
@@ -7425,12 +7477,18 @@ async function handleApprovalFinalWrite(
   const writeToken = acquireWriting();
   approvalMessage = null;
 
-  const result =
-    operation === 'payment_schedule_confirmation'
-      ? await confirmPaymentSchedule(freshTransporter.id, callerId)
-      : await approveTransporter(freshTransporter.id);
+  // THE LOCK OF THE WRITE IS GIVEN BACK - the write may fail and it may fail
+  // with a fetch that is refused: the lock goes back in every case.
+  let result: WriteResult;
 
-  releaseWriting(writeToken);
+  try {
+    result =
+      operation === 'payment_schedule_confirmation'
+        ? await confirmPaymentSchedule(freshTransporter.id, callerId)
+        : await approveTransporter(freshTransporter.id);
+  } finally {
+    releaseWriting(writeToken);
+  }
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.
   if (token !== ui7OpenToken) return;
@@ -9531,6 +9589,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     createOpenGeneration += 1;
     creating = false;
     editing = false;
+
+    // THE OPEN OF THE EDIT OF THE LOAD IS GONE - a Save that was deferred
+    // belongs to the open that asked for it.
+    loadEditOpenGeneration += 1;
+
     addLegOpenGeneration += 1;
     addingLeg = false;
     addingMilestoneFor = null;
@@ -9681,6 +9744,11 @@ onRouteChange(() => {
   createOpenGeneration += 1;
   creating = false;
   editing = false;
+
+  // THE OPEN OF THE EDIT OF THE LOAD IS GONE - a Save that was deferred
+  // belongs to the open that asked for it.
+  loadEditOpenGeneration += 1;
+
   createDraft = null;
   editDraft = null;
   editValueTyped = false;

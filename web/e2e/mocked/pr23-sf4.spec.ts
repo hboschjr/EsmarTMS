@@ -91,6 +91,74 @@ const localInputValue = (iso: string): string => {
 const TRANSPORTER_AT = '2026-11-30T09:00:00+00:00';
 const CUSTOMER_AT = '2026-11-30T11:00:00+00:00';
 
+// ---------------------------------------------------------------------------
+// THE QUIET OF THE SCREEN.
+//
+// WHY IT IS HERE
+//   The D7 cases move the row of the load in the fake WHILE the page may
+//   still be reading it.  A read that is ANSWERED after the move paints a
+//   page that ALREADY carries the new depot, and the paint of the tab that
+//   comes later builds the VERY SAME page - and the app leaves an identical
+//   page with a form alone (main.ts, by design).  The control of the day is
+//   then NOT replaced and the poll of the test runs out of time.
+//
+//   The screen is therefore SETTLED before the data of the row moves: the
+//   requests of the page are counted from the very first moment of the case
+//   and the row is only changed when the count stands still.
+// ---------------------------------------------------------------------------
+
+/**
+ * Counts the requests of the page from this moment on - the requests that
+ * were ANSWERED and the requests that FAILED.  The count is read with the
+ * getter that is returned.
+ *
+ * @param p the page of the browser
+ * @returns the getter of the number of the requests that are done
+ */
+const watchRequests = (p: Page): (() => number) => {
+  let count = 0;
+
+  p.on('requestfinished', () => {
+    count += 1;
+  });
+
+  p.on('requestfailed', () => {
+    count += 1;
+  });
+
+  return () => count;
+};
+
+/**
+ * Waits until the screen of the reader is quiet - until no request of the
+ * page comes for a whole window of 300 ms.
+ *
+ * @param p        the page of the browser
+ * @param requests the getter of the number of the requests that are done
+ */
+const settleTheScreen = async (p: Page, requests: () => number): Promise<void> => {
+  let seen = requests();
+
+  await expect
+    .poll(
+      async () => {
+        await p.waitForTimeout(300);
+
+        const now = requests();
+        const quiet = now === seen;
+
+        seen = now;
+
+        return quiet;
+      },
+      {
+        timeout: 10_000,
+        message: 'the requests of the page never settled',
+      },
+    )
+    .toBe(true);
+};
+
 type K = { s: MockState; form: Locator; table: string; field: string; valid: string };
 type C = {
   id: string;
@@ -150,11 +218,19 @@ const CASES: C[] = [
     // control of the day carries the STORED DAY again.
     afterPaint: { value: localInputValue(TRANSPORTER_AT), bad: false },
     open: async (c, p) => {
+      // THE REQUESTS OF THE PAGE ARE COUNTED FROM THE VERY FIRST MOMENT -
+      // the read of the boot of the page has to be counted too.
+      const requests = watchRequests(p);
       const s = freshState(); s.role = 'operations';
       // THE STORED MOMENT OF THE TRANSPORTER.
       s.loads = withCols(s.loads, { loadcon_sent_to_transporter_at: TRANSPORTER_AT, loadcon_sent_to_customer_at: null });
       await installMock(c, s); await signIn(p);
       await p.goto(`/loads/${LOAD_DRAFT.id}`); await loadEditButton(p).click(); const form = p.locator(FORM.loadEdit);
+      // THE FORM IS ON THE SCREEN ...
+      await expect(form).toBeVisible();
+      // ... AND THE SCREEN IS QUIET - no read of the page is on its way, so
+      // no read can be answered after the move of the row below.
+      await settleTheScreen(p, requests);
       // THE SCREEN DATA MOVES - so the paint of the reader is a REAL paint
       // and the control of the day is really built again (the form of the
       // load is built from the row that comes back).
@@ -163,12 +239,20 @@ const CASES: C[] = [
   { id: 'D7b', name: 'load-edit loadcon_sent_to_customer_at', table: 'loads', field: 'loadcon_sent_to_customer_at', valid: '2030-01-02T12:00',
     afterPaint: { value: localInputValue(CUSTOMER_AT), bad: false },
     open: async (c, p) => {
+      // THE REQUESTS OF THE PAGE ARE COUNTED FROM THE VERY FIRST MOMENT -
+      // the read of the boot of the page has to be counted too.
+      const requests = watchRequests(p);
       const s = freshState(); s.role = 'operations';
       // THE STORED MOMENT OF THE CUSTOMER (after the moment of the
       // transporter).
       s.loads = withCols(s.loads, { loadcon_sent_to_transporter_at: TRANSPORTER_AT, loadcon_sent_to_customer_at: CUSTOMER_AT });
       await installMock(c, s); await signIn(p);
       await p.goto(`/loads/${LOAD_DRAFT.id}`); await loadEditButton(p).click(); const form = p.locator(FORM.loadEdit);
+      // THE FORM IS ON THE SCREEN ...
+      await expect(form).toBeVisible();
+      // ... AND THE SCREEN IS QUIET - no read of the page is on its way, so
+      // no read can be answered after the move of the row below.
+      await settleTheScreen(p, requests);
       // THE SCREEN DATA MOVES - the real paint of the reader, not an
       // assumed one.
       s.loads = s.loads.map((l) => (l.id === LOAD_DRAFT.id ? { ...l, depot: 'ZZ depot of the repaint' } : l));
@@ -212,6 +296,20 @@ const partialDayAndRepaint = async (k: K, page: Page, cs: C): Promise<Locator> =
   await page.keyboard.press('1');
 
   await expect.poll(() => badInputOf(ctl), { timeout: 5000 }).toBe(true);
+
+  // THE MOVE OF THE ROW DID NOT REACH THE SCREEN YET
+  //
+  //   The repaint of the D7 cases moves the row of the load in the fake, and
+  //   the move has to reach the screen WITH the paint of the tab - and not
+  //   before it.  A screen that already carries the new depot before the tab
+  //   switch means that a read of the page was answered after the move, and
+  //   the paint of the tab then builds the VERY SAME page - and the app
+  //   leaves an identical page with a form alone.  The guard turns that race
+  //   into a clear message instead of a timeout of the poll below.
+  expect(
+    await page.locator('#app').innerHTML(),
+    'the data change of the repaint reached the screen before the tab switch',
+  ).not.toContain('ZZ depot of the repaint');
 
   // THE MARK OF THE CONTROL - the paint of the same reader builds the
   // control of the day again, and the new control carries no mark.

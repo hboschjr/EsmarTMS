@@ -580,3 +580,51 @@ for (const f of FORMS.filter((x) => x.read === 'transporter_vehicles')) {
     },
   );
 }
+
+// MF-3 (round 2): the stale failed Open after Cancel AND a fresh reopen paints nothing into the fresh form.
+for (const f of FORMS.filter((x) => x.name === 'grant' || x.name === 'closed-leg')) {
+  test(`PR23-SFb-R ${f.name}: a stale failed Open after Cancel and a fresh reopen paints no error into the fresh form`, async ({ context, page }) => {
+    const s = f.mkState();
+    await installMock(context, s);   // check the import name used by the other tests of the file
+    await signIn(page);
+    await grantSetup(page, s, f);
+    const r0 = gets(s, f.read);
+    const relA = holdTable(s, f.hold);
+    await f.open(page);
+    await expect.poll(() => gets(s, f.read)).toBe(r0 + 1);
+    const relB = holdTable(s, f.hold);
+    await f.open(page);
+    await expect.poll(() => gets(s, f.read)).toBe(r0 + 2);
+    relA();
+    await expect(f.form(page)).toBeVisible();
+    await f.form(page).getByRole('button', { name: /^cancel$/i }).click();
+    await expect(f.form(page)).toHaveCount(0);
+    await f.open(page);                     // fresh C; B stays held by its own gate
+    await expect(f.form(page)).toBeVisible({ timeout: 15_000 });
+    const baseline = await page.getByRole('alert').allTextContents();
+    const failed = page.waitForResponse((r) => r.status() === 500 && r.url().includes(f.read), { timeout: 20_000 });
+    s.heldReadFailures[f.read] = 500;
+    relB();
+    await failed;
+
+    // THE BOUNDED WINDOW OF THE OBSERVATION - ten observations of a quarter
+    // of a second.  At EVERY step the fresh form is still there and the
+    // screen carries NO alert that the stale failure has painted.
+    for (let step = 0; step < 10; step += 1) {
+      await expect(
+        f.form(page),
+        'the stale failure of an old Open took the fresh form away',
+      ).toBeVisible();
+
+      const now = await page.getByRole('alert').allTextContents();
+      const fresh = now.filter((t) => !baseline.includes(t));
+
+      expect(
+        fresh,
+        'the stale failure of an old Open was painted into the fresh form',
+      ).toEqual([]);
+
+      await page.waitForTimeout(250);
+    }
+  });
+}

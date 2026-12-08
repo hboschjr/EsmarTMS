@@ -394,16 +394,27 @@ for (const cs of CASES) {
     //     (the load-edit) or takes it AWAY (the other forms).  A day that is
     //     ON THE SCREEN is a day of the row and only the keyboard of the
     //     reader may clear it.  A day that is NOT there any more is not a day
-    //     that anybody may clear: the control is EMPTY and the browser fires
-    //     NO event at all for an empty control (measured) - so the fill of the
-    //     empty control stays as it is.
+    //     that anybody may clear: the control is EMPTY.
+    //
+    //   MF-1 - ONLY A TRUSTED CLEAR MAY CARRY THE NULL
+    //     The day of the reader may only be lost when the reader HIMSELF
+    //     clears it, and the clear of the reader is the clear of HIS OWN
+    //     KEYBOARD (the helper of support/redraw.ts).  A clear that a SCRIPT
+    //     makes is not a clear of the reader (the event of the script is
+    //     UNTRUSTED) and an untrusted clear is NO EVIDENCE at all - so the
+    //     half day is COMPLETED FIRST and is cleared with the keyboard
+    //     AFTERWARDS: the reader completes the day and clears it with the
+    //     keyboard, and only a trusted clear may carry the NULL.
     const theDayIsOnTheScreen = cs.afterPaint.value !== '';
 
     if (theDayIsOnTheScreen) {
       // THE REAL CLEAR - the keyboard of the reader.
       await clearStoredDateWithKeyboard(page, fresh);
     } else {
-      await fresh.fill('');
+      // THE WHOLE DAY FIRST - the reader completes the day ...
+      await fresh.fill(cs.valid);
+      // ... AND THEN THE KEYBOARD OF THE READER CLEARS IT.
+      await clearStoredDateWithKeyboard(page, fresh);
     }
 
     expect(
@@ -414,7 +425,7 @@ for (const cs of CASES) {
     expect(
       await fresh.evaluate((n) => (n as unknown as { __trusted?: boolean }).__trusted),
       'the deliberate clear was not the event of the reader',
-    ).toBe(theDayIsOnTheScreen);
+    ).toBe(true);
 
     expect(
       await fresh.evaluate((n) => (n as HTMLInputElement).value),
@@ -806,15 +817,27 @@ for (const fam of FAMILIES) {
     //     takes it AWAY.  A day that is ON THE SCREEN is a day of the row and
     //     only the keyboard of the reader may clear it.  A day that is NOT
     //     there any more is not a day that anybody may clear: the control is
-    //     EMPTY and the browser fires NO event at all for an empty control
-    //     (measured) - so the fill of the empty control stays as it is.
+    //     EMPTY.
+    //
+    //   MF-1 - ONLY A TRUSTED CLEAR MAY CARRY THE NULL
+    //     The day of the reader may only be lost when the reader HIMSELF
+    //     clears it, and the clear of the reader is the clear of HIS OWN
+    //     KEYBOARD (the helper of support/redraw.ts).  A clear that a SCRIPT
+    //     makes is not a clear of the reader (the event of the script is
+    //     UNTRUSTED) and an untrusted clear is NO EVIDENCE at all - so the
+    //     half day is COMPLETED FIRST and is cleared with the keyboard
+    //     AFTERWARDS: the reader completes the day and clears it with the
+    //     keyboard, and only a trusted clear may carry the NULL.
     const theDayIsOnTheScreen = fam.afterPaint.value !== '';
 
     if (theDayIsOnTheScreen) {
       // THE REAL CLEAR - the keyboard of the reader.
       await clearStoredDateWithKeyboard(page, fresh);
     } else {
-      await fresh.fill('');
+      // THE WHOLE DAY FIRST - the reader completes the day ...
+      await fresh.fill(fam.valid);
+      // ... AND THEN THE KEYBOARD OF THE READER CLEARS IT.
+      await clearStoredDateWithKeyboard(page, fresh);
     }
 
     expect(
@@ -825,7 +848,7 @@ for (const fam of FAMILIES) {
     expect(
       await fresh.evaluate((n) => (n as unknown as { __trusted?: boolean }).__trusted),
       'the deliberate clear was not the event of the reader',
-    ).toBe(theDayIsOnTheScreen);
+    ).toBe(true);
 
     expect(
       await fresh.evaluate((n) => (n as HTMLInputElement).value),

@@ -3,7 +3,7 @@ import { freshState, holdTable, insertCallsOf, installMock, LEG_TWO, LOAD_DRAFT,
 import { addLegButton, createLoadButton, FORM, loadEditButton, signIn } from './support/ui2a';
 import { moneyForm, moneySection } from './support/ui2b';
 import { FORM as FORM3, LOAD_UI3_CLOSED, closedLegEditButton, closedLoadEditButton, withUi3Rows } from './support/ui3';
-import { DRIVER_UI5_ONE, driverEditForm, openTransporter, TRUCK_UI5_ONE, truckEditForm, TRANSPORTER_UI5_ONE, withUi5Rows } from './support/ui5';
+import { DRIVER_UI5_ONE, DRIVER_UI5_THREE, driverEditForm, openTransporter, TRUCK_UI5_ONE, TRUCK_UI5_THREE, truckEditForm, TRANSPORTER_UI5_ONE, TRANSPORTER_UI5_TWO, withUi5Rows } from './support/ui5';
 import { chooseTheFile, DOCUMENT_UI6_ONE, openTheSection, PDF_OF_UI6, theFormOfTheEdit, theFormOfTheReplace, theRowOfTheDocument, withUi6Rows } from './support/ui6';
 import { clearStoredDateWithKeyboard, switchTab } from './support/redraw';
 import { waitForTheQuiet } from './support/paint';
@@ -1531,6 +1531,335 @@ for (const fam of FAMILIES) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// PR23-R4S - A STALE READ OF ANOTHER TRANSPORTER MAY NOT REPLACE THE ROWS OF
+// THE SCREEN.
+//
+// WHAT IS PROVED HERE
+//   The rows of the screen of a transporter are held in ONE place - the rows
+//   of the trucks and the rows of the drivers of the transporter that is on
+//   the screen.  A read that answers LATE - a read of transporter A that is
+//   answered after transporter B is painted - may NOT replace the rows of the
+//   screen.  Such a read is a paint that is dropped (the screen of the reader
+//   is on B now) and a paint that is dropped may not touch the rows of the
+//   screen either.
+//
+// THE ATTACK
+//   1. the reader opens transporter A and the read of the rows of A is HELD;
+//   2. the reader goes back to A - the read of A is the held one;
+//   3. the reader opens transporter B and opens the edit of a row of B;
+//   4. the read of A answers - it is dropped as a paint, but the rows of the
+//      screen are the rows of A now;
+//   5. the reader empties the day of the row of B with a SCRIPT (an untrusted
+//      blank) and presses Save;
+//   6. the Save looks the row of B up in the rows of the screen, does NOT find
+//      it, and the refusal of the untrusted blank is SKIPPED - the NULL of the
+//      stored day goes to the database and the reader is told NOTHING.
+//
+// WHAT MUST HAPPEN
+//   The Save may NOT write a NULL over the stored day of the row of B, and the
+//   reader must be refused with the words of the day.
+//
+// THE MODES
+//   'stale'         the attack above - the Save writes NOTHING and the reader
+//                   is refused with the words of the day;
+//   'none'          the control - the rows of B are on the screen and the very
+//                   same untrusted blank is refused;
+//   'stale-trusted' the control of the trusted clear - the very same stale
+//                   screen, but the day is cleared with the KEYBOARD of the
+//                   reader: a trusted clear still saves the NULL (exactly one
+//                   write that carries it) and is NOT refused.
+//
+// THE FAMILIES
+//   U1  the git_expiry of the truck E2E UI5 TRUCK 03 of the transporter
+//       E2EUI5B - the table of the rows is transporter_vehicles;
+//   U2  the git_contingent_expiry of the SAME truck E2E UI5 TRUCK 03 - the
+//       truck of the second transporter carries a git_contingent_expiry of its
+//       own (2027-01-11), so no other truck is needed;
+//   U3  the licence_expiry of the driver E2E-LIC-UI5-003 of the same
+//       transporter - the table of the rows is transporter_drivers.
+//
+// The Supabase of this test is a FAKE - there is no user, no password and no
+// secret in this file.
+// ---------------------------------------------------------------------------
+
+// A FAMILY OF THIS BLOCK - the day of a truck of UI-5 or of a driver of UI-5
+// that belongs to the SECOND transporter of the tests.
+type R4S = {
+  id: string;
+  name: string;
+  // THE TABLE OF THE ROW AND THE FIELD OF THE DAY.
+  table: HeldTable;
+  field: string;
+  // THE DAY THAT THE ROW OF B HOLDS - the day that must survive.
+  stored: string;
+  // THE ROW OF B - the text of the row and the id of the row.
+  rowText: string;
+  rowId: string;
+  // THE FORM OF THE EDIT OF THE ROW.
+  formOf: (id: string) => string;
+};
+
+// THE THREE FAMILIES - the truck E2E UI5 TRUCK 03 of the transporter
+// E2EUI5B carries a git_expiry AND a git_contingent_expiry, and the driver
+// E2E-LIC-UI5-003 of the same transporter carries a licence_expiry.
+const R4S_FAMILIES: R4S[] = [
+  { id: 'U1', name: 'UI-5 truck git_expiry of the second transporter',
+    table: 'transporter_vehicles', field: 'git_expiry', stored: '2026-12-12',
+    rowText: 'E2E UI5 TRUCK 03', rowId: TRUCK_UI5_THREE.id, formOf: truckEditForm },
+  { id: 'U2', name: 'UI-5 truck git_contingent_expiry of the second transporter',
+    table: 'transporter_vehicles', field: 'git_contingent_expiry', stored: '2027-01-11',
+    rowText: 'E2E UI5 TRUCK 03', rowId: TRUCK_UI5_THREE.id, formOf: truckEditForm },
+  { id: 'U3', name: 'UI-5 driver licence_expiry of the second transporter',
+    table: 'transporter_drivers', field: 'licence_expiry', stored: '2027-08-01',
+    rowText: 'E2E-LIC-UI5-003', rowId: DRIVER_UI5_THREE.id, formOf: driverEditForm },
+];
+
+// THE MODES OF THE BLOCK.
+type R4SMode = 'stale' | 'none' | 'stale-trusted';
+
+// THE SCREEN OF THE ROW OF B - the edit of the row is opened and the form of
+// it is given back.
+//
+// @param page the page of the browser
+// @param fam  the family of the case
+// @returns the form of the edit of the row of B
+const openTheEditOfTheRowOfB = async (page: Page, fam: R4S): Promise<Locator> => {
+  await openTransporter(page, TRANSPORTER_UI5_TWO);
+
+  // THE ROW OF B - a name of a truck is NOT the name of a row.
+  await page.getByRole('row').filter({ hasText: fam.rowText })
+    .getByRole('button', { name: /^edit$/i }).click();
+
+  const form = page.locator(fam.formOf(fam.rowId));
+
+  await expect(form, 'the form of the edit of the row of B is not on the screen').toBeVisible();
+
+  return form;
+};
+
+// THE STALE SCREEN - the read of transporter A is HELD and it answers AFTER
+// the screen of transporter B is painted.
+//
+// WHY THE URL OF A IS NOT WAITED FOR
+//   The address of the browser moves with the ANSWER of the read of the
+//   detail - the address of the reader that walked away moves too, and that
+//   is the very thing this block is about.  The test therefore waits for the
+//   COUNTER of the held reads: the read of A is on its way and it waits for
+//   the release of the test.
+//
+// WHY THE LIST IS WALKED AND NOT THE DETAIL
+//   The reader walks to the list and opens A again - the read of the rows of
+//   A is the held one.
+//
+// @param page the page of the browser
+// @param s    the state of the fake
+// @param fam  the family of the case
+// @returns the form of the edit of the row of B
+const theStaleScreen = async (page: Page, s: MockState, fam: R4S): Promise<Locator> => {
+  // THE FIRST TRANSPORTER IS ON THE SCREEN.
+  await openTransporter(page, TRANSPORTER_UI5_ONE);
+
+  // FROM NOW ON THE READ OF THE TABLE IS HELD - the release is the release of
+  // the test and the read that is held stays held until it is called.
+  const release = holdTable(s, fam.table);
+
+  try {
+    // THE READER WALKS TO THE LIST AND OPENS THE FIRST TRANSPORTER AGAIN -
+    // the read of the rows of A is the held one.
+    const before = s.heldReads;
+
+    await page.getByRole('link', { name: 'Transporters' }).click();
+
+    await expect(page).toHaveURL(/\/transporters$/);
+
+    await page.getByRole('row').filter({ hasText: TRANSPORTER_UI5_ONE.sage_code ?? '' })
+      .getByRole('button', { name: /^open$/i }).click();
+
+    await expect
+      .poll(() => s.heldReads, {
+        timeout: 15_000,
+        message: 'the read of the first transporter was NOT held - the attack did not happen at all',
+      })
+      .toBeGreaterThan(before);
+
+    // THE LATER READS MAY PASS - the read that is held stays held: the field of
+    // the state is emptied WITHOUT the release of the test.
+    if (fam.table === 'transporter_vehicles') s.holdTransporterVehicles = null;
+    else s.holdTransporterDrivers = null;
+
+    // THE SECOND TRANSPORTER IS PAINTED - its rows are on the screen.
+    const form = await openTheEditOfTheRowOfB(page, fam);
+
+    // THE STALE READ ANSWERS NOW - it is AFTER the paint of the second one.
+    release();
+
+    await page.waitForTimeout(1500);
+
+    return form;
+  } finally {
+    release();
+  }
+};
+
+// THE ALERTS THAT ARE ON THE SCREEN - the visible ones only.
+//
+// @param page the page of the browser
+// @returns the words of every visible alert
+const theVisibleAlerts = async (page: Page): Promise<string[]> => {
+  const alerts = page.getByRole('alert');
+  const words: string[] = [];
+
+  for (let index = 0; index < (await alerts.count()); index += 1) {
+    const one = alerts.nth(index);
+
+    if (!(await one.isVisible())) continue;
+
+    words.push((await one.innerText()).trim());
+  }
+
+  return words;
+};
+
+// THE CASE OF ONE FAMILY IN ONE MODE - the whole walk of the case and every
+// word of it.
+//
+// @param context the context of the browser
+// @param page    the page of the browser
+// @param fam     the family of the case
+// @param mode    the mode of the case
+const runTheR4S = async (
+  context: BrowserContext,
+  page: Page,
+  fam: R4S,
+  mode: R4SMode,
+): Promise<void> => {
+  const s = withUi5Rows(freshState()); s.role = 'administration';
+  await installMock(context, s); await signIn(page);
+
+  // THE SCREEN OF THE ROW OF B - the stale one (the read of the first
+  // transporter answers after the second one is painted) or the plain one.
+  const form = mode === 'none'
+    ? await openTheEditOfTheRowOfB(page, fam)
+    : await theStaleScreen(page, s, fam);
+
+  await expect(form, 'the form of the row of B is not on the screen any more').toBeVisible();
+
+  const ctl = form.locator(`input[name="${fam.field}"]`);
+
+  // THE STORED DAY OF THE ROW OF B IS ON THE SCREEN - this is the day that
+  // must survive.
+  expect(
+    (await ctl.inputValue()).trim(),
+    'the stored day of the row of B is not shown in the control of the day',
+  ).toBe(fam.stored);
+
+  if (mode === 'stale-trusted') {
+    // THE REAL CLEAR - the keyboard of the reader.
+    await clearStoredDateWithKeyboard(page, ctl);
+
+    await form.getByRole('button', { name: /^save$/i }).click();
+
+    // EXACTLY ONE WRITE - and it carries the NULL of the day.
+    await expect
+      .poll(() => patchCallsOf(s, fam.table).length, {
+        timeout: 10_000,
+        message: 'the trusted clear of the stale screen did not write at all',
+      })
+      .toBe(1);
+
+    const body = patchCallsOf(s, fam.table)[0].body as Record<string, unknown>;
+
+    expect(body[fam.field], 'the trusted clear of the stale screen did not save the NULL').toBeNull();
+
+    // AND THE READER IS NOT REFUSED - the trusted clear is a clear.
+    expect(
+      (await theVisibleAlerts(page)).join(' | '),
+      'the trusted clear of the stale screen was refused - the door on the real reader is closed',
+    ).not.toContain(DAY_REFUSAL);
+
+    return;
+  }
+
+  // THE UNTRUSTED BLANK - the script empties the day of the reader.
+  await ctl.fill('');
+
+  const before = writesOf(s, fam.table).length;
+
+  // THE SAVE OF THE READER.
+  await form.getByRole('button', { name: /^save$/i }).click();
+
+  // THE WINDOW OF THE OBSERVATION - three seconds, ten observations of a
+  // third of a second.  It is an OBSERVATION and not a moment: the write of
+  // the stale screen goes out in the task that comes.
+  const WINDOW = 10;
+  const STEP = 300;
+
+  for (let step = 0; step < WINDOW; step += 1) {
+    await page.waitForTimeout(STEP);
+
+    expect(
+      writesOf(s, fam.table).length,
+      `a write went out ${(step + 1) * STEP}ms after the Save - the stale read of the other transporter replaced the rows of the screen and the NULL of the stored day went to the database`,
+    ).toBe(before);
+  }
+
+  // AND THE READER MUST BE TOLD WHY NOTHING WAS SAVED.
+  const alert = await theAnswerOfTheScreen(page, form);
+
+  await expect(alert, 'the reader was NOT told why nothing was saved').toBeVisible();
+
+  expect(
+    (await alert.innerText()).trim(),
+    'the reader was told the wrong words',
+  ).toBe(DAY_REFUSAL);
+};
+
+// PR23-R4S U1 - THE ATTACK OF THE STALE READ OVER THE DAY OF A TRUCK.
+test('PR23-R4S U1 stale: a stale read of another transporter does not replace the rows of the screen - an untrusted blank of a truck date is refused', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[0], 'stale');
+});
+
+// PR23-R4S U1 - THE CONTROL WITHOUT THE STALE READ.
+test('PR23-R4S U1 none: the rows of the screen are the rows of the transporter on the screen - an untrusted blank of a truck date is refused', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[0], 'none');
+});
+
+// PR23-R4S U1 - THE CONTROL OF THE TRUSTED CLEAR ON THE STALE SCREEN.
+test('PR23-R4S U1 stale-trusted: the stale read of another transporter does not replace the rows of the screen - a trusted clear of a truck date still saves the NULL', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[0], 'stale-trusted');
+});
+
+// PR23-R4S U2 - THE ATTACK OF THE STALE READ OVER THE CONTINGENT DAY OF A TRUCK.
+test('PR23-R4S U2 stale: a stale read of another transporter does not replace the rows of the screen - an untrusted blank of a truck contingent date is refused', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[1], 'stale');
+});
+
+// PR23-R4S U2 - THE CONTROL WITHOUT THE STALE READ.
+test('PR23-R4S U2 none: the rows of the screen are the rows of the transporter on the screen - an untrusted blank of a truck contingent date is refused', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[1], 'none');
+});
+
+// PR23-R4S U2 - THE CONTROL OF THE TRUSTED CLEAR ON THE STALE SCREEN.
+test('PR23-R4S U2 stale-trusted: the stale read of another transporter does not replace the rows of the screen - a trusted clear of a truck contingent date still saves the NULL', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[1], 'stale-trusted');
+});
+
+// PR23-R4S U3 - THE ATTACK OF THE STALE READ OVER THE DAY OF A DRIVER.
+test('PR23-R4S U3 stale: a stale read of another transporter does not replace the rows of the screen - an untrusted blank of a driver date is refused', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[2], 'stale');
+});
+
+// PR23-R4S U3 - THE CONTROL WITHOUT THE STALE READ.
+test('PR23-R4S U3 none: the rows of the screen are the rows of the transporter on the screen - an untrusted blank of a driver date is refused', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[2], 'none');
+});
+
+// PR23-R4S U3 - THE CONTROL OF THE TRUSTED CLEAR ON THE STALE SCREEN.
+test('PR23-R4S U3 stale-trusted: the stale read of another transporter does not replace the rows of the screen - a trusted clear of a driver date still saves the NULL', async ({ context, page }) => {
+  await runTheR4S(context, page, R4S_FAMILIES[2], 'stale-trusted');
+});
 
 // ---------------------------------------------------------------------------
 // PR23-R2K - THE CONTROL OF THE TRUSTED KEYBOARD CLEAR.

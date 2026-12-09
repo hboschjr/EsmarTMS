@@ -8497,8 +8497,6 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
     transporter = read[0];
     trucks = read[1];
     drivers = read[2];
-    trucksOfTheScreen = trucks;
-    driversOfTheScreen = drivers;
   } catch (error) {
     if (!isCurrent(stamp)) return;
 
@@ -8517,6 +8515,12 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
   }
 
   if (!isCurrent(stamp)) return;
+
+  // THE ROWS OF THE SCREEN - they are the rows of THIS paint only: a read
+  // that answers late replaces nothing, and the Save of a truck or of a driver
+  // of the screen must find its own stored row.
+  trucksOfTheScreen = trucks;
+  driversOfTheScreen = drivers;
 
   if (transporter === null) {
     // THE READER THAT LOST HIS INTERFACE - the page of no access comes and

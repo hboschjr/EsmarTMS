@@ -1016,6 +1016,13 @@ function paint(node: HTMLElement): boolean {
   // same HTML, a page that is not painted again keeps the OLD buttons, and
   // the button of the row then closes a load that is not the load of that
   // row any more (KM1).
+  //
+  // THE OPEN OF EVERY FORM IS STAMPED BEFORE THE COMPARISON - the forms that
+  // are painted carry the generation of the open that paints them, and the
+  // stamp is part of the markup of the page: a form that is painted again is
+  // a form that carries the stamp of the open that is on the screen now.
+  stampTheFormsWithTheirOpen(node);
+
   if (app.innerHTML === node.outerHTML && app.querySelector('form') !== null) return false;
 
   // THE DAYS OF THE FORMS THAT ARE OPEN ARE READ HERE - the paint builds the
@@ -1448,6 +1455,17 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     return;
   }
 
+  // THE OPEN THAT PAINTED THIS FORM - an ordinary Save belongs to the open of
+  // its own form (PR24 H1): a form that was cancelled and that is still on the
+  // screen may not write, and a refused Save writes NOTHING.
+  const formOfTheSave = button.closest('form');
+
+  if (formOfTheSave === null || isTheFormOfTheOpenThatIsOnTheScreen(formOfTheSave) !== true) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
   // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
   // that writer may give it back.
   const writeToken = acquireWriting();
@@ -1653,6 +1671,17 @@ async function handleSaveLeg(
 
   // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
   if (!addingLeg) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
+  // THE OPEN THAT PAINTED THIS FORM - an ordinary Save belongs to the open of
+  // its own form (PR24 H1): a form that was cancelled and that is still on the
+  // screen may not write, and a refused Save writes NOTHING.
+  const formOfTheSave = button.closest('form');
+
+  if (formOfTheSave === null || isTheFormOfTheOpenThatIsOnTheScreen(formOfTheSave) !== true) {
     sayThatNothingWasSaved(button);
 
     return;
@@ -2294,6 +2323,17 @@ async function handleSaveMilestoneEdit(
 
   // A form that was cancelled or closed saves NOTHING (PR22 MF-1)
   if (editingMilestone !== milestoneId) {
+    sayThatNothingWasSaved(button);
+
+    return;
+  }
+
+  // THE OPEN THAT PAINTED THIS FORM - an ordinary Save belongs to the open of
+  // its own form (PR24 H1): a form that was cancelled and that is still on the
+  // screen may not write, and a refused Save writes NOTHING.
+  const formOfTheSave = button.closest('form');
+
+  if (formOfTheSave === null || isTheFormOfTheOpenThatIsOnTheScreen(formOfTheSave) !== true) {
     sayThatNothingWasSaved(button);
 
     return;
@@ -5219,6 +5259,72 @@ function openGenerationOf(scope: string): number {
   if (scope.startsWith('milestone-edit:')) return milestoneEditOpenGeneration;
 
   return -1;
+}
+
+/**
+ * Stamps every form of a page with the open that paints it.
+ *
+ * THE SAVE OF A FORM BELONGS TO THE OPEN OF THAT FORM
+ *   The app knows the flags of the screen - `creating`, `addingLeg`,
+ *   `editingMilestone` - and those flags say that SOME open is on the screen,
+ *   not that the open on the screen is the open of the form that was
+ *   submitted.  A form that was CANCELLED and that is still on the screen
+ *   (the repaint of the Cancel is held, or the Cancel and the reopen happen
+ *   in one task) may therefore be saved by the app, and the write carries the
+ *   values of the form that the reader threw away.
+ *
+ *   The stamp is the answer to that question: a form that is painted carries
+ *   the generation of the open that painted it, and an ordinary Save of that
+ *   form is admitted only when the stamp is the generation of the open that
+ *   is on the screen now.
+ *
+ *   The stamp is set BEFORE the comparison of the markup, so a form that is
+ *   painted again is a form that carries the stamp of the open that is on the
+ *   screen now.
+ *
+ * @param node the page that is about to be painted
+ */
+function stampTheFormsWithTheirOpen(node: HTMLElement): void {
+  for (const form of node.querySelectorAll('form')) {
+    if (!(form instanceof HTMLFormElement)) continue;
+
+    // THE SCOPE OF THE FORM - the scope of the form of the edit of a
+    // milestone carries the id of the milestone, and the scope of a form is
+    // NOT the name of the form.
+    const scope = scopeOfTheForm(form);
+
+    // A FORM WITH NO SCOPE - a form that belongs to no open carries no stamp.
+    if (scope === null) continue;
+
+    form.setAttribute('data-open-generation', String(openGenerationOf(scope)));
+  }
+}
+
+/**
+ * Tells whether a form belongs to the open that is on the screen now.
+ *
+ * THE APP FAILS CLOSED
+ *   A form without a stamp is a form of no open: the app may not write with
+ *   it.  A form whose stamp is not the generation of the open that is on the
+ *   screen now is a form of an open that is GONE - the reader cancelled it -
+ *   and the write of such a form carries the values of a form that the
+ *   reader threw away.
+ *
+ * @param form the form that was submitted
+ * @returns true when the form was painted by the open that is on the screen
+ *          now - false when the form is stale or unstamped
+ */
+function isTheFormOfTheOpenThatIsOnTheScreen(form: HTMLFormElement): boolean {
+  const scope = scopeOfTheForm(form);
+
+  if (scope === null) return false;
+
+  // THE STAMP OF THE FORM - a form without a stamp is a form of no open.
+  const stamp = form.getAttribute('data-open-generation');
+
+  if (stamp === null) return false;
+
+  return stamp === String(openGenerationOf(scope));
 }
 
 /**

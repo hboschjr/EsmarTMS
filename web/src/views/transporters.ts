@@ -271,8 +271,10 @@ function buildForm(
 
   // THE COMMIT OF THE BROWSER - the browser says the value of the control is
   // committed: a day that the reader cleared on purpose is committed EMPTY.
-  // The change event is the evidence of that clear - and it is the only event
-  // that carries it: an input event that says nothing is not a clear.
+  // The evidence of that clear is a TRUSTED event - the event of the reader
+  // that the browser itself made.  The type of the event does not matter: a
+  // change event carries the evidence and a trusted input event carries it
+  // too.  An event of a script is NEVER the evidence of a clear.
   form.addEventListener('change', (event) => {
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) return;

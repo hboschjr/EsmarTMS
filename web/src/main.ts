@@ -6247,9 +6247,7 @@ async function saveComplianceRow(
     });
 
     if (refusal !== null) {
-      complianceFormMessage = { scope, text: refusal };
-
-      await render();
+      await sayThatTheFormOfComplianceIsRefused(scope, refusal);
 
       return;
     }
@@ -6386,9 +6384,7 @@ async function saveComplianceMetadata(
       : null;
 
     if (refusalOfTheType !== null) {
-      complianceFormMessage = { scope, text: refusalOfTheType };
-
-      await render();
+      await sayThatTheFormOfComplianceIsRefused(scope, refusalOfTheType);
 
       return;
     }
@@ -6412,9 +6408,7 @@ async function saveComplianceMetadata(
         : null;
 
     if (refusalOfTheDay !== null) {
-      complianceFormMessage = { scope, text: refusalOfTheDay };
-
-      await render();
+      await sayThatTheFormOfComplianceIsRefused(scope, refusalOfTheDay);
 
       return;
     }
@@ -6636,8 +6630,26 @@ async function handleComplianceSave(
       ? scope.slice(COMPLIANCE_REPLACE_PREFIX.length)
       : null;
   const storedDocument = storedId === null ? null : (complianceDocuments.find((document) => document.id === storedId) ?? null);
-  if (storedDocument !== null) {
-    refuseTheUntrustedBlanks(complianceBadInput, COMPLIANCE_DAYS, theDaysOfTheControls(form, COMPLIANCE_DAYS), storedDocument as unknown as Record<string, unknown>);
+
+  // THE FORM THAT HAS AN ID IS ABOUT THAT ROW - and the guard of the day of
+  // the database compares the blank of the reader with the day of the ROW.
+  //
+  // THE ROW IS NOT THERE ANY MORE
+  //   The read of the documents FAILED (the section is painted with no
+  //   document at all) or it answered WITHOUT the row: the form of the open
+  //   stays on the screen, painted from its own draft, and the row it edits
+  //   is not there.  The guard was then SKIPPED - and a blank that nobody
+  //   asked for went out as a NULL over the day of the row.
+  //
+  //   The id of the form is the promise of the interface: "this form is about
+  //   THAT row".  The row may be gone - the day of the row may NOT be lost
+  //   without the reader asking for it.  So every day is treated as a day
+  //   that the row held: an untrusted blank is refused and a deliberate clear
+  //   of the reader still saves the NULL.
+  if (storedId !== null) {
+    const storedDays = (storedDocument ?? Object.fromEntries(COMPLIANCE_DAYS.map((day) => [day, 'unknown']))) as unknown as Record<string, unknown>;
+
+    refuseTheUntrustedBlanks(complianceBadInput, COMPLIANCE_DAYS, theDaysOfTheControls(form, COMPLIANCE_DAYS), storedDays);
   }
   const values = complianceValuesOf(form);
   const file = complianceFile ?? complianceFileOf(form);
@@ -6834,6 +6846,42 @@ function paintTheSectionOfTheDocuments(
   } finally {
     painting = false;
   }
+}
+
+/**
+ * Tells the reader of a form of UI-6 that the form is refused.
+ *
+ * THE WORDS ARE PAINTED AT ONCE
+ *   The press of Save is answered with the words of the refusal and not with
+ *   a screen that is still on its way: the section of the documents is
+ *   painted with the refusal of the reader before the paint of the screen
+ *   that follows.
+ *
+ *   The section of the documents is the only part of the screen that the read
+ *   of the documents paints: a screen that is painted again puts the section
+ *   back to nothing until that read lands, and the words of the refusal would
+ *   disappear for a moment - and a read that FAILED paints the section with
+ *   the words of the failure of the storage: the refusal of the day must not
+ *   hide behind the words of the storage.  The reader pressed Save and the
+ *   words of the refusal are the answer of that press.
+ *
+ * @param scope the scope of the form of the reader
+ * @param text  the words of the refusal
+ */
+async function sayThatTheFormOfComplianceIsRefused(scope: string, text: string): Promise<void> {
+  complianceFormMessage = { scope, text };
+
+  // THE WORDS ARE ON THE SCREEN AT ONCE - the section of the documents is
+  // painted before the screen that follows.
+  paintTheSectionOfTheDocuments(trucksOfTheScreen, driversOfTheScreen);
+
+  await render();
+
+  // THE SECTION IS PAINTED AGAIN - the screen that came has put an empty
+  // holder where the section of the documents was: the section is painted at
+  // once, so that the words of the refusal do not disappear while the read of
+  // the documents is on its way.
+  paintTheSectionOfTheDocuments(trucksOfTheScreen, driversOfTheScreen);
 }
 
 /**
@@ -8041,8 +8089,25 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     captureTheBadInputOfTheDays(button, TRUCK_DAYS, truckBadInput);
 
     const storedTruck = truckId === null ? null : (trucksOfTheScreen.find((row) => row.id === truckId) ?? null);
-    if (storedTruck !== null && button.form !== null) {
-      refuseTheUntrustedBlanks(truckBadInput, TRUCK_DAYS, theDaysOfTheControls(button.form, TRUCK_DAYS), storedTruck as unknown as Record<string, unknown>);
+
+    // THE FORM THAT HAS AN ID IS ABOUT THAT ROW - and the guard of the day of
+    // the database compares the blank of the reader with the day of the ROW.
+    //
+    // THE ROW IS NOT THERE ANY MORE
+    //   The read of the trucks answered WITHOUT the row: the row leaves the
+    //   table and the form of the open stays on the screen, painted from its
+    //   own draft.  The guard was then SKIPPED - and a blank that nobody
+    //   asked for went out as a NULL over the day of the row.
+    //
+    //   The id of the form is the promise of the interface: "this form is about
+    //   THAT row".  The row may be gone - the day of the row may NOT be lost
+    //   without the reader asking for it.  So every day is treated as a day
+    //   that the row held: an untrusted blank is refused and a deliberate clear
+    //   of the reader still saves the NULL.
+    if (truckId !== null && button.form !== null) {
+      const storedDays = (storedTruck ?? Object.fromEntries(TRUCK_DAYS.map((day) => [day, 'unknown']))) as unknown as Record<string, unknown>;
+
+      refuseTheUntrustedBlanks(truckBadInput, TRUCK_DAYS, theDaysOfTheControls(button.form, TRUCK_DAYS), storedDays);
     }
 
     // THE REGISTRATION AND THE POLICY NUMBER - the rules of the client,
@@ -8296,8 +8361,25 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     // of the day is read HERE, before the first branch that may paint.
     captureTheBadInputOfTheDays(button, DRIVER_DAYS, driverBadInput);
     const storedDriver = driverId === null ? null : (driversOfTheScreen.find((row) => row.id === driverId) ?? null);
-    if (storedDriver !== null && button.form !== null) {
-      refuseTheUntrustedBlanks(driverBadInput, DRIVER_DAYS, theDaysOfTheControls(button.form, DRIVER_DAYS), storedDriver as unknown as Record<string, unknown>);
+
+    // THE FORM THAT HAS AN ID IS ABOUT THAT ROW - and the guard of the day of
+    // the database compares the blank of the reader with the day of the ROW.
+    //
+    // THE ROW IS NOT THERE ANY MORE
+    //   The read of the drivers answered WITHOUT the row: the row leaves the
+    //   table and the form of the open stays on the screen, painted from its
+    //   own draft.  The guard was then SKIPPED - and a blank that nobody
+    //   asked for went out as a NULL over the day of the row.
+    //
+    //   The id of the form is the promise of the interface: "this form is about
+    //   THAT row".  The row may be gone - the day of the row may NOT be lost
+    //   without the reader asking for it.  So every day is treated as a day
+    //   that the row held: an untrusted blank is refused and a deliberate clear
+    //   of the reader still saves the NULL.
+    if (driverId !== null && button.form !== null) {
+      const storedDays = (storedDriver ?? Object.fromEntries(DRIVER_DAYS.map((day) => [day, 'unknown']))) as unknown as Record<string, unknown>;
+
+      refuseTheUntrustedBlanks(driverBadInput, DRIVER_DAYS, theDaysOfTheControls(button.form, DRIVER_DAYS), storedDays);
     }
 
     // THE FULL NAME - the rule of the client, refused here in front of the

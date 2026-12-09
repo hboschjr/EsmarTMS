@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { clearStoredDateWithKeyboard } from './support/redraw';
 
 import {
   SUPABASE_ORIGIN,
@@ -2809,11 +2810,11 @@ test.describe('the token of an open form (E12)', () => {
  *
  * THE MEASURED WORD OF CHROMIUM
  *   A day that is WRITTEN into the control (fill()) is never the bad input of
- *   the control - and a control that was CLEARED ON PURPOSE (fill('')) is the
- *   very same empty control with NO bad input at all.  Only the keyboard makes
- *   the control say that it has the bad input - and the bad input is the only
- *   thing that tells a PARTIAL day from a day that the reader cleared on
- *   purpose.
+ *   the control - and a control that was CLEARED ON PURPOSE with the KEYBOARD
+ *   of the reader is the very same empty control with NO bad input at all.
+ *   Only the keyboard makes the control say that it has the bad input - and
+ *   the bad input is the only thing that tells a PARTIAL day from a day that
+ *   the reader cleared on purpose.
  *
  * @param page    the page of the browser
  * @param control the control of the day
@@ -3127,9 +3128,13 @@ test.describe('U6-DATE-CONTROL and U6-PARTIAL-DATE: the day of the expiry of a d
     expect(theRowOfTheState(state, DOCUMENT_UI6_ONE.id).expiry_date).toBe('2027-01-01');
 
     // THE CONTROL OF THE CONTINUATION - THE READER CLEARS THE DAY ON PURPOSE
-    //   The empty control with NO bad input is the deliberate clear of the
-    //   reader - and a deliberate clear is a NULL that the reader ASKED for.
-    await form.locator('input[name="expiry_date"]').fill('');
+    //   The day that the reader COMPLETED and that he cleared with the
+    //   KEYBOARD is the deliberate clear of the reader - and a deliberate
+    //   clear is a NULL that the reader ASKED for.
+    //
+    // THE TRUSTED CLEAR OF A READER - a half-typed day cannot be emptied by a key (Chromium fires no event, the value is already ''): the reader completes the day and clears it with the keyboard, and only that trusted clear may carry the NULL (MF-1).
+    await form.locator('input[name="expiry_date"]').fill('2030-01-02');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="expiry_date"]'));
 
     await form.getByRole('button', { name: /^save$/i }).click();
 
@@ -3720,7 +3725,8 @@ test.describe('U6-EMPTY-DAY: a day that was typed into an EMPTY control of the b
     await openTheSection(page);
 
     // THE DAY IS CLEARED ON PURPOSE - the reader empties the control of the day
-    // and he saves: the row holds NO day at all.
+    // with the KEYBOARD of the reader and he saves: the row holds NO day at
+    // all.
     const onScreen = theRowOfTheDocument(page, PDF_OF_UI6.name);
 
     await onScreen.getByRole('button', { name: /^edit metadata$/i }).click();
@@ -3729,7 +3735,7 @@ test.describe('U6-EMPTY-DAY: a day that was typed into an EMPTY control of the b
 
     await expect(form).toBeVisible();
 
-    await form.locator('input[name="expiry_date"]').fill('');
+    await clearStoredDateWithKeyboard(page, form.locator('input[name="expiry_date"]'));
 
     await form.getByRole('button', { name: /^save$/i }).click();
 

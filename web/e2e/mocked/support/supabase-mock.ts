@@ -1029,6 +1029,11 @@ export interface MockState {
    */
   customerReads: number;
   /**
+   * The number of the reads of the transporters that the fake ANSWERED - a
+   * read that waited for its release is counted when it goes out.
+   */
+  transporterReads: number;
+  /**
    * The number of the reads of the contacts that the fake ANSWERED - a read
    * that waited for its release is counted when it goes out.
    */
@@ -1569,6 +1574,7 @@ export function freshState(): MockState {
     loadReads: 0,
     vehicleReads: 0,
     customerReads: 0,
+    transporterReads: 0,
     contactReads: 0,
     podItemReads: 0,
     holdLoads: null,
@@ -1738,7 +1744,13 @@ export function holdWrites(state: MockState): () => void {
   state.holdWrites = gate;
 
   return () => {
-    state.holdWrites = null;
+    // A GATE OF ITS OWN - a release may NOT take the gate of a LATER write
+    // away.  A test that holds the write of A and then the write of B releases
+    // A first, and the write of B must stay held: the gate that the release
+    // of A takes away is the gate of A and not the gate of B.
+    if (state.holdWrites === gate) {
+      state.holdWrites = null;
+    }
 
     release();
   };
@@ -2757,8 +2769,32 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
   }
 
   if (table === 'transporter_vehicles') {
+    // THE ANSWER OF A HELD READ IS THE ANSWER OF THE MOMENT OF THE REQUEST
+    //   The rows of the trucks are TAKEN when the request ARRIVES and not when
+    //   it is answered: a test may change the trucks of the fake while the
+    //   answer is on its way, and the answer that arrives late then carries
+    //   the OLD list of the trucks (PR23-SFc).  The reads that are NOT held
+    //   are answered exactly as they were answered before.
+    const wanted = idsOf(url.searchParams.get('id'));
+    const transporter = idOf(url.searchParams.get('transporter_id'));
+    const window = windowOfTheGit(url.searchParams.getAll('git_expiry'));
+
+    const trucksOfTheRequest = (): MockVehicle[] =>
+      state.vehicles.filter(
+        (vehicle) =>
+          (wanted.length === 0 || includesId(wanted, vehicle.id)) &&
+          (!transporter || sameId(vehicle.transporter_id, transporter)) &&
+          isInsideTheWindow(vehicle, window),
+      );
+
+    // THE LIST OF THE TRUCKS AS IT WAS WHEN THE REQUEST ARRIVED - null when
+    // the read was not held.
+    let snapshot: MockVehicle[] | null = null;
+
     if (state.holdVehicles) {
       state.heldReads += 1;
+      snapshot = trucksOfTheRequest();
+
       await state.holdVehicles;
 
       // THE HELD READ MAY END WITH AN ERROR - and the error that comes late
@@ -2780,8 +2816,10 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     // every id is compared without the case of its letters, exactly like the
     // column uuid of PostgreSQL does: a truck of the list is a truck of the
     // list and not a truck whose id is PART of the id of another one.
-    const wanted = idsOf(url.searchParams.get('id'));
-    const transporter = idOf(url.searchParams.get('transporter_id'));
+    //
+    // THE WINDOW OF THE GIT - "git_expiry=gte.<day>" and "git_expiry=lte.<day>"
+    // are the two ends of the window of the next thirty days and BOTH ends are
+    // inside it.  A row without an expiry is never in the window.
     const role = roleOfCaller(state, subOf(request.headers()['authorization'] ?? null));
 
     // THE RLS OF THE READ - a row that the role may not read is not there.
@@ -2791,23 +2829,14 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
       return;
     }
 
-    // THE WINDOW OF THE GIT - "git_expiry=gte.<day>" and "git_expiry=lte.<day>"
-    // are the two ends of the window of the next thirty days and BOTH ends are
-    // inside it.  A row without an expiry is never in the window.
-    const window = windowOfTheGit(url.searchParams.getAll('git_expiry'));
-
     // THE ANSWER OF THE PICK-LIST MAY BE LATE - a test holds it (S2).
     await holdPickListOf(state, transporter);
 
     // the list of the trucks is FILTERED on the transporter - the trucks of
-    // another transporter are never in it
+    // another transporter are never in it.  A read that was HELD answers with
+    // the list that the request carried when it ARRIVED.
     const rows = orderedBy(
-      state.vehicles.filter(
-        (vehicle) =>
-          (wanted.length === 0 || includesId(wanted, vehicle.id)) &&
-          (!transporter || sameId(vehicle.transporter_id, transporter)) &&
-          isInsideTheWindow(vehicle, window),
-      ),
+      snapshot ?? trucksOfTheRequest(),
       url.searchParams.get('order'),
       (vehicle, column) => valueOfTheTruck(vehicle, column),
     );
@@ -2995,6 +3024,13 @@ async function answerRest(route: Route, state: MockState): Promise<void> {
     );
 
     await json(route, 200, rows);
+
+    // THE COUNT IS THE COUNT OF THE ANSWERED READS
+    //   The read of the transporters is counted when its answer has LEFT the
+    //   server and not when it was asked for: a test that waits for the count
+    //   and that looks at the screen after it looks at the screen of THAT
+    //   answer - and not at the screen that was there before it.
+    state.transporterReads += 1;
 
     return;
   }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 
 import {
   SUPABASE_ORIGIN,
@@ -33,6 +33,7 @@ import {
   raiseARequest,
   theButtonsOfTheRow,
   theDialogOfTheFinalStep,
+  theFormOfTheDecision,
   theRowOfTheRequest,
   theWordsOfTheDialog,
   withUi7Request,
@@ -1423,5 +1424,187 @@ test.describe('the text of the requests and the money', () => {
 
     // NO AMOUNT OF THE SCREEN - the interface writes no number at all.
     expect(theUpdatesOfTheTransporters(state)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PR23-R2L - THE LOCK OF THE WRITER (SHOULD-FIX 2).
+//
+// THE BUG
+//   The app holds a lock of the writer while a write of UI-7 is on its way
+//   and it gives the lock back AFTER the answer of the write.  A write that
+//   never comes back - a fetch that is rejected - would hold the lock for
+//   ever: the reader may not decide a request any more and he may not carry
+//   the final step of a request any more.
+//
+// THE TEST
+//   The FIRST write of the table is aborted by the network - the browser says
+//   that the request failed - and the SECOND write of the same action must go
+//   out and must succeed.  The lock of the writer is given back.
+//
+// THE WORDS OF THE REFUSAL
+//   The refusal of the failed write is the refusal of the DATABASE and it is
+//   shown unchanged; this file does not change it and it does not weaken the
+//   assertions of the tests above.
+// ---------------------------------------------------------------------------
+
+/**
+ * Aborts the FIRST write of a table - the network fails under the app.
+ *
+ * THE FIRST WRITE ONLY
+ *   The write that is aborted is the FIRST one that the browser sends to that
+ *   table: the writes that come after it go on to the fake of Supabase, so the
+ *   second decision of the test is a real one and not a second failure.
+ *
+ * @param page  the page of the browser
+ * @param table the table of the write
+ * @returns the number of the aborted writes and the function that lets the
+ *          writes go on
+ */
+async function abortTheFirstWriteOf(
+  page: Page,
+  table: string,
+): Promise<{ aborted: () => number; release: () => Promise<void> }> {
+  const pattern = `**/rest/v1/${table}*`;
+  const counter = { aborted: 0 };
+
+  const handler = async (route: Route): Promise<void> => {
+    // THE READS AND THE WRITES THAT COME AFTER THE FIRST ONE - they go on to
+    // the fake of Supabase.
+    if (route.request().method() !== 'PATCH' || counter.aborted > 0) {
+      await route.fallback();
+
+      return;
+    }
+
+    counter.aborted += 1;
+
+    await route.abort('failed');
+  };
+
+  await page.route(pattern, handler);
+
+  return {
+    aborted: () => counter.aborted,
+    release: async () => {
+      await page.unroute(pattern, handler);
+    },
+  };
+}
+
+test.describe('the lock of the writer of UI-7', () => {
+  test('PR23-R2L decision: a failed write gives the write lock back', async ({
+    context,
+    page,
+  }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'management';
+
+    withUi7Request(state, REQUEST_UI7_PENDING_TRANSPORTER);
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
+    // THE FIRST DECISION FAILS - the network fails under the app.
+    const aborts = await abortTheFirstWriteOf(page, 'approval_requests');
+
+    await decideARequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id, 'approve');
+
+    await expect
+      .poll(() => aborts.aborted(), {
+        timeout: 20_000,
+        message: 'the decision never left the browser',
+      })
+      .toBe(1);
+
+    // THE APP TOLD THE READER - the failed write is a refusal of the database
+    // and it is shown on the screen.
+    await expect.soft(page.getByRole('alert').first()).toBeVisible();
+
+    await aborts.release();
+
+    // THE SECOND DECISION MUST GO OUT - the lock of the writer was given back.
+    const form = theFormOfTheDecision(page, REQUEST_UI7_PENDING_TRANSPORTER.id);
+
+    if ((await form.count()) === 0) {
+      await theRowOfTheRequest(page, REQUEST_UI7_PENDING_TRANSPORTER.id)
+        .getByRole('button', { name: /^decide$/i })
+        .click();
+    }
+
+    await expect(form).toBeVisible();
+
+    await form.getByRole('button', { name: /^approve$/i }).click();
+
+    await theWriteCame(state, 'PATCH', 1);
+
+    const body = theRowOfTheBody(theUpdatesOfTheRequests(state)[0]);
+
+    expect(body).toEqual({ status: 'approved' });
+  });
+
+  test('PR23-R2L final: a failed write gives the write lock back', async ({ context, page }) => {
+    const state = withUi7Rows(freshState());
+
+    state.role = 'management';
+
+    withUi7Request(state, REQUEST_UI7_APPROVED_TRANSPORTER);
+
+    await installMock(context, state);
+    await signIn(page);
+
+    // THE SECTION LIVES ON THE DETAIL OF THE TRANSPORTER - the reader
+    // opens the transporter before the section is on the screen.
+    await openTheSection(page);
+
+    // THE FIRST FINAL STEP FAILS - the network fails under the app.
+    const aborts = await abortTheFirstWriteOf(page, 'transporters');
+
+    await openTheFinalStep(
+      page,
+      REQUEST_UI7_APPROVED_TRANSPORTER.id,
+      /^approve transporter$/i,
+    );
+    await answerTheFinalStep(page, 'yes');
+
+    await expect
+      .poll(() => aborts.aborted(), {
+        timeout: 20_000,
+        message: 'the final write never left the browser',
+      })
+      .toBe(1);
+
+    // THE APP TOLD THE READER - the failed write is a refusal of the database
+    // and it is shown on the screen.
+    await expect.soft(page.getByRole('alert').first()).toBeVisible();
+
+    await aborts.release();
+
+    // THE SECOND FINAL STEP MUST GO OUT AND SUCCEED - the lock of the writer
+    // was given back.
+    await openTheFinalStep(
+      page,
+      REQUEST_UI7_APPROVED_TRANSPORTER.id,
+      /^approve transporter$/i,
+    );
+    await answerTheFinalStep(page, 'yes');
+
+    await expect
+      .poll(() => theUpdatesOfTheTransporters(state).length, { timeout: 20_000 })
+      .toBeGreaterThan(0);
+
+    const body = theRowOfTheBody(theUpdatesOfTheTransporters(state)[0]);
+
+    expect(body).toEqual({ status: 'approved' });
+
+    // AND THE TRANSPORTER IS APPROVED - the second final step was a real one.
+    const transporter = state.transporters.find((row) => row.id === TRANSPORTER_UI7_ONE.id);
+
+    expect(transporter?.status).toBe('approved');
   });
 });

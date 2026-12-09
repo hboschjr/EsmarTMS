@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { clearStoredDateWithKeyboard } from './support/redraw';
 
 // ---------------------------------------------------------------------------
 // THE CARRY-OVER OF UI-4b - THE MOCKED TESTS.
@@ -710,8 +711,13 @@ test.describe('the edit of a closed LEG and the date that is not a date', () => 
 
     await expect(theFormOfTheLeg(page)).toHaveCount(1);
 
-    // THE READER CLEARS THE DATE ON PURPOSE.
-    await theFormOfTheLeg(page).getByLabel('Delivery date', { exact: true }).fill('');
+    // THE READER CLEARS THE DATE ON PURPOSE - with the KEYBOARD of the
+    // reader: a date of a row may only be lost when the reader himself
+    // clears it.
+    await clearStoredDateWithKeyboard(
+      page,
+      theFormOfTheLeg(page).getByLabel('Delivery date', { exact: true }),
+    );
 
     await theReasonOfTheEdit(page).fill(REASON);
 

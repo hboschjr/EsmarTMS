@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { clearStoredDateWithKeyboard } from './support/redraw';
 
 // ---------------------------------------------------------------------------
 // THE FIELDS OF BE-1 AND THE TIMELINE OF A LEG - UI-2A.
@@ -467,7 +468,13 @@ test.describe('the fields of BE-1', () => {
 
     const form = page.locator(FORM.loadEdit);
 
-    await form.locator('input[name="loadcon_sent_to_transporter_at"]').fill('');
+    // THE READER CLEARS THE MOMENT ON PURPOSE - with the KEYBOARD of the
+    // reader: a moment of a row may only be lost when the reader himself
+    // clears it.
+    await clearStoredDateWithKeyboard(
+      page,
+      form.locator('input[name="loadcon_sent_to_transporter_at"]'),
+    );
     await form.getByRole('button', { name: /^save$/i }).click();
 
     await expect.poll(() => patchCallsOf(state, 'loads').length).toBe(1);

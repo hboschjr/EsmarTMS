@@ -119,6 +119,7 @@ import type {
   TransporterRow,
   TruckDetailRow,
   VehicleRow,
+  WriteResult,
 } from './api';
 import { closeRecord, sessionIsUnchanged, type CloseClient, type CloseStatus, type CloseTable, type SessionSnapshot } from './close';
 import { closeOpenConfirms, confirmClose, openActionConfirm } from './confirm';
@@ -134,7 +135,14 @@ import {
   validatePodItem,
 } from './customers';
 import type { ContactValues, CustomerValues, PodItemValues } from './customers';
-import { captureTheBadInput, isFullDay, rememberTheBadInput } from './date-input';
+import {
+  captureTheBadInput,
+  carriesTheEvidenceOfAClear,
+  forgetTheDaysOfAForm,
+  isFullDay,
+  rememberTheBadInput,
+  refuseTheUntrustedBlanks,
+} from './date-input';
 import { isPlainUnsignedDecimal, parseLoadValue } from './decimal';
 import { clear, el } from './dom';
 import { NO_CHANGE } from './errors';
@@ -278,6 +286,18 @@ if (!root) {
 
 const app = root as HTMLElement;
 
+// THE LISTENER OF THE DAYS OF THE FOUR FORMS - it is registered ONCE, on the
+// root of the application, and it hears the typing of EVERY form: the form
+// says which days it has and the state of the screen says which leg it is.
+// The listener is in the CAPTURE phase, so it hears the event of a day before
+// the form itself hears it.
+app.addEventListener('input', rememberTheBadInputOfTheDaysOfTheForms, true);
+app.addEventListener('change', rememberTheBadInputOfTheDaysOfTheForms, true);
+
+// THE SAVE OF A DAY THAT THE BROWSER REFUSES - the browser blocks the form
+// of the day that was typed in half and the app never hears of the Save.
+app.addEventListener('invalid', letTheSaveOfTheRefusedDayGo, true);
+
 /** The session of the browser - null when nobody is signed in. */
 let session: Session | null = null;
 
@@ -409,6 +429,22 @@ let actionMessage: ActionMessage | null = null;
  */
 let creating = false;
 let editing = false;
+
+/**
+ * THE GENERATION OF THE OPEN OF THE EDIT OF THE LOAD.
+ *
+ * A DEFERRED SAVE BELONGS TO THE OPEN THAT ASKED FOR IT
+ *   The Save of a day that the browser refuses is DEFERRED by the app: it
+ *   goes out in the task that comes.  A Save that is deferred belongs to the
+ *   open that asked for it - an open that is closed in the meantime is an
+ *   open that is gone, and its Save goes out to nothing.
+ *
+ *   The number is moved on every open and on every close of the edit of the
+ *   load, and on every reset of the screen: a close kills the open that is
+ *   on its way.
+ */
+let loadEditOpenGeneration = 0;
+
 let addingLeg = false;
 let addingMilestoneFor: string | null = null;
 let editingMilestone: string | null = null;
@@ -439,6 +475,8 @@ let editingClosedLeg: string | null = null;
  */
 let createOpenGeneration = 0;
 let addLegOpenGeneration = 0;
+/** The open of the edit of a milestone - the deferred Save of that form belongs to it. */
+let milestoneEditOpenGeneration = 0;
 let grantOpenGeneration = 0;
 let closedLegOpenGeneration = 0;
 
@@ -552,6 +590,9 @@ function clearUi3Forms(): void {
   closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
+
+  // THE FLAGS OF THE DAYS OF THE FOUR FORMS - they die with the forms.
+  dayFlagsOfTheForms.clear();
 
   // THE REFUSAL THAT WAS HELD - it is the refusal of a reader that is gone.
   heldRefusal = null;
@@ -780,10 +821,41 @@ const financialAddTouched = new Set<string>();
 const financialEditTouched = new Set<string>();
 
 /**
- * Whether a write of UI-2A is on its way - the buttons of the write are
- * dead while it is, and a write is never sent twice.
+ * Whether a write is on its way - the buttons of the write are dead while it
+ * is, and a write is never sent twice.
+ *
+ * THE LOCK BELONGS TO THE WRITER THAT TOOK IT
+ *   The number is the token of the writer that holds the lock: 0 means that
+ *   nobody writes and a positive number belongs to ONE writer.  The answer of
+ *   a writer that is gone may not open the lock of the writer that came
+ *   after him - so the lock is given back ONLY by the writer that owns it.
  */
-let writing = false;
+let writing = 0;
+
+/** The number of the locks that were taken - every lock takes a number of its own. */
+let writingCounter = 0;
+
+/**
+ * Takes the lock of the writes.
+ *
+ * @returns the token of the lock - the writer that took it owns it
+ */
+function acquireWriting(): number {
+  writingCounter += 1;
+  writing = writingCounter;
+
+  return writingCounter;
+}
+
+/**
+ * Gives the lock of the writes back - but ONLY when the lock is still the one
+ * of this writer.
+ *
+ * @param token the token of the lock of this writer
+ */
+function releaseWriting(token: number): void {
+  if (writing === token) writing = 0;
+}
 
 /** The message of the last password reset. */
 let forgotMessage: string | null = null;
@@ -1162,6 +1234,10 @@ async function handleClose(
   button.disabled = true;
   errors.delete(id);
 
+  // THE SCREEN OF THIS CLOSING - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
+
   // THE SESSION UNDER WHICH THE POP-UP WAS OPENED - the pop-up may not write
   // under a session that is not this one.
   const snapshot: SessionSnapshot = {
@@ -1202,6 +1278,11 @@ async function handleClose(
         );
 
         if (!unchanged) {
+          // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on
+          // another screen or in another session now, so this row is not
+          // touched at all: nothing is written and no refusal is published.
+          if (screenMoved(stamp)) return false;
+
           // NOTHING IS WRITTEN - and the user is told that nothing was saved.
           if (session !== null) {
             errors.set(id, SESSION_CHANGED);
@@ -1223,6 +1304,11 @@ async function handleClose(
     // the token) may never hide a refusal of the GIT invariant or a load
     // that was delivered.
     if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
 
     if (!result.ok && result.message) {
       // The refusal of the server, unchanged, next to the record.
@@ -1273,9 +1359,16 @@ async function handleCreateOpen(): Promise<void> {
     customersOfTheForm = customers;
     creating = true;
 
+    // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+    clearTheFlagsOfTheDaysOfTheForm('load-create');
+
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== createOpenGeneration) return;
 
     actionMessage = { scope: 'page', text: wordsOf(error) };
 
@@ -1291,6 +1384,10 @@ function handleCancelCreate(): void {
   createOpenGeneration += 1;
   creating = false;
   createDraft = null;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  clearTheFlagsOfTheDaysOfTheForm('load-create');
+
   actionMessage = null;
 
   void render();
@@ -1351,7 +1448,13 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1360,6 +1463,37 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
   createDraft = values;
 
   try {
+    // THE MOMENT OF THE LOADCON THAT IS PARTIAL (PR23 F1c): the control of
+    // the browser has the bad input and the moment is not a moment.  The
+    // moment is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the loadcon clears the moment of the
+    // load without the reader ever asking for it.
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has
+    //   no value and the browser itself says that it is a bad input.  The
+    //   flag that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheNewLoad = 'load-create';
+    const daysOfTheNewLoad = daysOfTheForm(scopeOfTheNewLoad);
+    const formOfTheNewLoad = button.closest('form');
+
+    if (formOfTheNewLoad !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheNewLoad,
+        daysOfTheNewLoad,
+        flagsOf(scopeOfTheNewLoad),
+      );
+    }
+
+    if (daysOfTheNewLoad.some((field) => flagsOf(scopeOfTheNewLoad).has(field))) {
+      actionMessage = { scope: scopeOfTheNewLoad, text: DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts.
     //   A blank goes as NULL and a plain decimal goes as the STRING that was
     //   typed.  A text that is NOT a plain decimal is NONE of the two: it is
@@ -1401,6 +1535,11 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     // The user may have signed out while the write was on its way.
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'load-create', text: result.message ?? NO_CHANGE };
 
@@ -1423,6 +1562,9 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     createOpenGeneration += 1;
     creating = false;
 
+    // THE FLAGS OF THE DAYS - the load that was made takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm('load-create');
+
     // THE LOAD WAS MADE - the draft of the form is thrown away with it.
     createDraft = null;
 
@@ -1430,7 +1572,7 @@ async function handleSaveLoad(values: LoadValues, button: HTMLButtonElement): Pr
     // load reads it again from the server.
     navigate(`/loads/${id}`);
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1458,9 +1600,16 @@ async function handleAddLegOpen(): Promise<void> {
     transportersOfTheForm = transporters;
     addingLeg = true;
 
+    // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+    clearTheFlagsOfTheDaysOfTheForm('leg-add');
+
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== addLegOpenGeneration) return;
 
     actionMessage = { scope: 'page', text: wordsOf(error) };
 
@@ -1475,6 +1624,10 @@ function handleCancelAddLeg(): void {
   // A CLOSE KILLS THE OPEN THAT IS ON ITS WAY (PR22 15e)
   addLegOpenGeneration += 1;
   addingLeg = false;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  clearTheFlagsOfTheDaysOfTheForm('leg-add');
+
   actionMessage = null;
 
   void render();
@@ -1505,11 +1658,48 @@ async function handleSaveLeg(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
   try {
+    // THE DAY OF THE LEG THAT IS PARTIAL (PR23 F1c): the control of the
+    // browser has the bad input and the day is not a day of the calendar.
+    // The day is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the delivery clears the day of the leg
+    // without the reader ever asking for it.
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheNewLeg = 'leg-add';
+    const daysOfTheNewLeg = daysOfTheForm(scopeOfTheNewLeg);
+    const formOfTheNewLeg = button.closest('form');
+
+    if (formOfTheNewLeg !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheNewLeg,
+        daysOfTheNewLeg,
+        flagsOf(scopeOfTheNewLeg),
+      );
+    }
+
+    if (daysOfTheNewLeg.some((field) => flagsOf(scopeOfTheNewLeg).has(field))) {
+      actionMessage = { scope: scopeOfTheNewLeg, text: DAY_REFUSAL };
+
+      await render();
+
+      return;
+    }
+
     const payload = legInsertPayload({
       loadId,
       seq: nextSeq(legsOfTheScreen),
@@ -1525,6 +1715,11 @@ async function handleSaveLeg(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'leg-add', text: result.message ?? NO_CHANGE };
 
@@ -1537,10 +1732,13 @@ async function handleSaveLeg(
     addLegOpenGeneration += 1;
     addingLeg = false;
 
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm('leg-add');
+
     // THE READ AGAIN - the interface never believes its own state.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1558,7 +1756,13 @@ async function handleSaveLeg(
 async function handleActivate(loadId: string, button: HTMLButtonElement): Promise<void> {
   if (writing) return;
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1567,6 +1771,11 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'activate', text: result.message ?? NO_CHANGE };
     }
@@ -1574,7 +1783,7 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
     // Whether the write worked or was refused, the load is read again.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1590,8 +1799,15 @@ async function handleActivate(loadId: string, button: HTMLButtonElement): Promis
 function handleEdit(): void {
   if (writing) return;
 
+  // THE OPEN THAT IS ON ITS WAY - a Save that was deferred belongs to the
+  // open that asked for it, and this open is another one now.
+  loadEditOpenGeneration += 1;
   editing = !editing;
   actionMessage = null;
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean
+  // and a form that is closed takes its days with it.
+  clearTheFlagsOfTheDaysOfTheForm('load-edit');
 
   // THE FLAG OF THE VALUE - the form is opened with the value that the load
   // has and the reader typed NOTHING in it yet.  The form that is closed
@@ -1616,10 +1832,26 @@ function handleEdit(): void {
 function handleCancelEdit(): void {
   if (writing) return;
 
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  if (editingMilestone !== null) {
+    clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${editingMilestone}`);
+  }
+
   editing = false;
   editingMilestone = null;
   editDraft = null;
   editValueTyped = false;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - a Save that was deferred
+  // belongs to the open that asked for it.
+  milestoneEditOpenGeneration += 1;
+
+  // THE OPEN THAT IS ON ITS WAY - the Save that was deferred for the edit
+  // that is closed now belongs to an open that is gone.
+  loadEditOpenGeneration += 1;
+
+  clearTheFlagsOfTheDaysOfTheForm('load-edit');
+
   actionMessage = null;
 
   void render();
@@ -1677,7 +1909,13 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1695,6 +1933,50 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
     // THE DRAFT OF THE FORM - it is kept until the edit is saved or the reader
     // cancels it, and it belongs to the load that is on the screen.
     editDraft = { loadId: load.id, values };
+
+    // THE MOMENT OF THE LOADCON THAT IS PARTIAL (PR23 F1c): the control of
+    // the browser has the bad input and the moment is not a moment.  The
+    // moment is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the loadcon clears the moment of the
+    // load without the reader ever asking for it.
+    //
+    //   THE DRAFT STAYS - a refusal may never throw the work of the reader
+    //   away (Dennis S9): the values that were typed are the defaults of the
+    //   form after the refusal.
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has
+    //   no value and the browser itself says that it is a bad input.  The
+    //   flag that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheEdit = 'load-edit';
+    const daysOfTheEdit = daysOfTheForm(scopeOfTheEdit);
+    const formOfTheEdit = button.closest('form');
+
+    if (formOfTheEdit !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheEdit, daysOfTheEdit, flagsOf(scopeOfTheEdit));
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the two moments of the loadcon are
+      // days that the load ALREADY holds: a blank over them may not be written
+      // unless the reader asked for it with his own hands.
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheEdit),
+        daysOfTheEdit,
+        theDaysOfTheControls(formOfTheEdit, daysOfTheEdit),
+        {
+          loadcon_sent_to_transporter_at: load.loadcon_sent_to_transporter_at ?? null,
+          loadcon_sent_to_customer_at: load.loadcon_sent_to_customer_at ?? null,
+        },
+      );
+    }
+
+    if (daysOfTheEdit.some((field) => flagsOf(scopeOfTheEdit).has(field))) {
+      actionMessage = { scope: scopeOfTheEdit, text: DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
 
     // THE VALUE OF THE LOAD - the three answers of the rule of src/decimal.ts,
     // the same rule as the create.  A text that is NOT a plain decimal is
@@ -1744,6 +2026,11 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: 'load-edit', text: result.message ?? NO_CHANGE };
 
@@ -1754,13 +2041,20 @@ async function handleSaveFields(values: LoadFieldsValues, button: HTMLButtonElem
 
     editing = false;
 
+    // THE OPEN THAT IS ON ITS WAY - the edit that is saved is closed, and a
+    // Save that was deferred belongs to the open that asked for it.
+    loadEditOpenGeneration += 1;
+
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm('load-edit');
+
     // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
     editDraft = null;
     editValueTyped = false;
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1786,7 +2080,13 @@ async function handleSaveLegEdit(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1801,6 +2101,11 @@ async function handleSaveLegEdit(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `leg-edit:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -1811,13 +2116,17 @@ async function handleSaveLegEdit(
 
     editing = false;
 
+    // THE OPEN THAT IS ON ITS WAY - the edit that is saved is closed, and a
+    // Save that was deferred belongs to the open that asked for it.
+    loadEditOpenGeneration += 1;
+
     // THE EDIT WAS SAVED - the draft of the form is thrown away with it.
     editDraft = null;
     editValueTyped = false;
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1830,6 +2139,12 @@ async function handleSaveLegEdit(
 function handleAddMilestoneOpen(legId: string): void {
   addingMilestoneFor = legId;
   editingMilestone = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - the add of a milestone
+  // closes the edit of a milestone, and a Save that was deferred for that
+  // edit belongs to an open that is gone.
+  milestoneEditOpenGeneration += 1;
+
   actionMessage = null;
 
   void render();
@@ -1853,6 +2168,14 @@ function handleCancelMilestone(): void {
 function handleEditMilestoneOpen(milestoneId: string): void {
   editingMilestone = milestoneId;
   addingMilestoneFor = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE - a Save that is deferred for the
+  // edit of THIS milestone belongs to THIS open.
+  milestoneEditOpenGeneration += 1;
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${milestoneId}`);
+
   actionMessage = null;
 
   void render();
@@ -1862,8 +2185,17 @@ function handleEditMilestoneOpen(milestoneId: string): void {
  * Closes the form of the edit of a milestone - NOTHING is written.
  */
 function handleCancelMilestoneEdit(): void {
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  if (editingMilestone !== null) {
+    clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${editingMilestone}`);
+  }
+
   editingMilestone = null;
   actionMessage = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - the edit that is closed
+  // is an open that is gone, and its deferred Save goes out to nothing.
+  milestoneEditOpenGeneration += 1;
 
   void render();
 }
@@ -1892,7 +2224,13 @@ async function handleSaveMilestone(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -1917,6 +2255,11 @@ async function handleSaveMilestone(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `milestone-add:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -1929,7 +2272,7 @@ async function handleSaveMilestone(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -1956,12 +2299,48 @@ async function handleSaveMilestoneEdit(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
   try {
     const milestone = milestonesOfTheScreen.get(milestoneId);
+
+    // THE MOMENT OF THE MILESTONE THAT IS PARTIAL (PR23 F1c): the control of
+    // the browser has the bad input and the moment is not a moment.  The
+    // moment is refused HERE, in front of the reader, and NOTHING goes out -
+    // a write that carries a NULL of the moment clears the moment of the
+    // milestone without the reader ever asking for it.
+    //
+    //   THE DAY OF A MILESTONE IS REQUIRED - there is no clear to prove: a
+    //   moment that is not a moment is a refusal and not a NULL.
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has
+    //   no value and the browser itself says that it is a bad input.  The
+    //   flag that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheEdit = `milestone-edit:${milestoneId}`;
+    const daysOfTheEdit = daysOfTheForm(scopeOfTheEdit);
+    const formOfTheEdit = button.closest('form');
+
+    if (formOfTheEdit !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheEdit, daysOfTheEdit, flagsOf(scopeOfTheEdit));
+    }
+
+    if (daysOfTheEdit.some((field) => flagsOf(scopeOfTheEdit).has(field))) {
+      actionMessage = { scope: scopeOfTheEdit, text: DATE_REFUSAL };
+
+      await render();
+
+      return;
+    }
 
     const payload = milestoneEditPayload({
       milestoneType: values.milestoneType,
@@ -1983,6 +2362,11 @@ async function handleSaveMilestoneEdit(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `milestone-edit:${milestoneId}`, text: result.message ?? NO_CHANGE };
 
@@ -1993,9 +2377,16 @@ async function handleSaveMilestoneEdit(
 
     editingMilestone = null;
 
+    // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - the edit that is saved
+    // is an open that is gone, and its deferred Save goes out to nothing.
+    milestoneEditOpenGeneration += 1;
+
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    clearTheFlagsOfTheDaysOfTheForm(`milestone-edit:${milestoneId}`);
+
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2025,6 +2416,10 @@ function handleAddFinancialOpen(legId: string): void {
   financialEditDraft = null;
   financialAddTouched.clear();
   financialEditTouched.clear();
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2043,6 +2438,10 @@ function handleCancelFinancialAdd(): void {
   addingFinancialFor = null;
   financialAddDraft = null;
   financialAddTouched.clear();
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2081,6 +2480,10 @@ function handleEditFinancialOpen(legId: string): void {
   financialEditDraft = null;
   financialAddTouched.clear();
   financialEditTouched.clear();
+
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2099,6 +2502,10 @@ function handleCancelFinancialEdit(): void {
   editingFinancialFor = null;
   financialEditDraft = null;
   financialEditTouched.clear();
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   paintTheLoadOnTheScreen();
@@ -2173,6 +2580,7 @@ function clearFinancialDrafts(): void {
   financialEditDraft = null;
   financialAddTouched.clear();
   financialEditTouched.clear();
+  dayFlagsOfTheForms.clear();
 }
 
 /**
@@ -2241,7 +2649,13 @@ async function handleSaveFinancialAdd(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2251,8 +2665,22 @@ async function handleSaveFinancialAdd(
     // refused HERE, in front of the reader, and NOTHING goes out - a write
     // that carries rate_date NULL clears the day of the row without the
     // reader ever asking for it.
-    if (financialAddDraft?.legId === legId && financialAddDraft.rateDateBadInput) {
-      actionMessage = { scope: `financial-add:${legId}`, text: RATE_DATE_REFUSAL };
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheMoney = `financial-add:${legId}`;
+    const daysOfTheMoney = daysOfTheForm(scopeOfTheMoney);
+    const formOfTheMoney = button.closest('form');
+
+    if (formOfTheMoney !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheMoney, daysOfTheMoney, flagsOf(scopeOfTheMoney));
+    }
+
+    if (flagsOf(scopeOfTheMoney).has('rate_date')) {
+      actionMessage = { scope: scopeOfTheMoney, text: RATE_DATE_REFUSAL };
 
       await render();
 
@@ -2284,6 +2712,11 @@ async function handleSaveFinancialAdd(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `financial-add:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -2297,7 +2730,7 @@ async function handleSaveFinancialAdd(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2331,7 +2764,13 @@ async function handleSaveFinancialEdit(
     return;
   }
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2341,8 +2780,34 @@ async function handleSaveFinancialEdit(
     // refused HERE, in front of the reader, and NOTHING goes out - a write
     // that carries rate_date NULL clears the day of the row without the
     // reader ever asking for it.
-    if (financialEditDraft?.legId === legId && financialEditDraft.rateDateBadInput) {
-      actionMessage = { scope: `financial-edit:${legId}`, text: RATE_DATE_REFUSAL };
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheMoney = `financial-edit:${legId}`;
+    const daysOfTheMoney = daysOfTheForm(scopeOfTheMoney);
+    const formOfTheMoney = button.closest('form');
+
+    if (formOfTheMoney !== null) {
+      captureTheBadInputOfTheDaysOfAForm(formOfTheMoney, daysOfTheMoney, flagsOf(scopeOfTheMoney));
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the day of the rate is a day that the
+      // row of the money ALREADY holds: a blank over it may not be written
+      // unless the reader asked for it with his own hands.
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheMoney),
+        daysOfTheMoney,
+        theDaysOfTheControls(formOfTheMoney, daysOfTheMoney),
+        {
+          rate_date: screenOfTheLoad?.financials.get(legId)?.rate_date ?? null,
+        },
+      );
+    }
+
+    if (flagsOf(scopeOfTheMoney).has('rate_date')) {
+      actionMessage = { scope: scopeOfTheMoney, text: RATE_DATE_REFUSAL };
 
       await render();
 
@@ -2374,6 +2839,11 @@ async function handleSaveFinancialEdit(
 
     if (session === null) return;
 
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
+
     if (!result.ok) {
       actionMessage = { scope: `financial-edit:${legId}`, text: result.message ?? NO_CHANGE };
 
@@ -2387,7 +2857,7 @@ async function handleSaveFinancialEdit(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2418,7 +2888,13 @@ async function handleLockFinancial(
 ): Promise<void> {
   if (writing) return;
 
-  writing = true;
+  // THE LOCK OF THE WRITE - it belongs to the writer that took it, and only
+  // that writer may give it back.
+  const writeToken = acquireWriting();
+
+  // THE SCREEN OF THIS WRITE - it is remembered BEFORE the write goes out,
+  // because the write takes time and the reader may change in the meantime.
+  const stamp = takeScreenStamp();
   button.disabled = true;
   actionMessage = null;
 
@@ -2430,6 +2906,11 @@ async function handleLockFinancial(
     const result = await updateFinancial(legId, payload);
 
     if (session === null) return;
+
+    // THE ANSWER THAT COMES LATE PAINTS NOTHING - the reader is on another
+    // screen or in another session now, so the write that was sent is neither
+    // cancelled nor retried and NOTHING of this screen is touched.
+    if (screenMoved(stamp)) return;
 
     if (!result.ok) {
       actionMessage = { scope: `financial:${legId}`, text: result.message ?? NO_CHANGE };
@@ -2446,7 +2927,7 @@ async function handleLockFinancial(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2519,9 +3000,17 @@ const GRANT_DAY_REFUSAL = 'The delivery date of the grant is required - choose t
  *   before the form is painted, so that the reader may choose the truck that
  *   is meant without waiting for the screen.
  *
+ * THE CACHE IS NOT TOUCHED HERE
+ *   The read belongs to the form that asked for it and to nothing else: the
+ *   trucks are returned to the caller and the caller puts them into the cache
+ *   of the form ONLY when the reader of the form is still the reader of the
+ *   page.  A read that comes late may never replace the trucks of a form that
+ *   is fresh.
+ *
  * @param legs the legs
+ * @returns the trucks of the transporters of the legs
  */
-async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
+async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<Map<string, VehicleRow[]>> {
   const transporters = new Set<string>();
 
   for (const leg of legs) {
@@ -2530,11 +3019,15 @@ async function readVehiclesOfTheLegs(legs: LegRow[]): Promise<void> {
     }
   }
 
+  const trucks = new Map<string, VehicleRow[]>();
+
   for (const transporterId of transporters) {
     const vehicles = await fetchVehicles(transporterId);
 
-    vehiclesOfTheForm.set(transporterId, vehicles);
+    trucks.set(transporterId, vehicles);
   }
+
+  return trucks;
 }
 
 /**
@@ -2620,7 +3113,7 @@ async function handleGrantOpen(): Promise<void> {
   const generation = grantOpenGeneration;
 
   try {
-    await readVehiclesOfTheLegs(legsOfTheScreen);
+    const read = await readVehiclesOfTheLegs(legsOfTheScreen);
 
     if (session === null) return;
 
@@ -2631,11 +3124,20 @@ async function handleGrantOpen(): Promise<void> {
     // ones of the reader any more: NOTHING is painted.
     if (!grantBelongsToThePage(loadId, stamp)) return;
 
+    // THE TRUCKS OF THE FORM - the read is put into the cache ONLY now that
+    // the reader of the form is still the reader of this page: a read that
+    // comes late may never take the trucks of a form that is fresh.
+    for (const [transporterId, vehicles] of read) vehiclesOfTheForm.set(transporterId, vehicles);
+
     granting = true;
 
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== grantOpenGeneration) return;
 
     // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
     // that is gone is not the refusal of the reader that is here.
@@ -2701,7 +3203,7 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   button.disabled = true;
   actionMessage = null;
 
@@ -2824,7 +3326,7 @@ async function handleSaveOverride(values: OverrideValues, button: HTMLButtonElem
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -2883,6 +3385,9 @@ function handleEditClosedLoad(): void {
 
   editingClosedLoad = true;
 
+  // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+  dayFlagsOfTheForms.clear();
+
   void render();
 }
 
@@ -2898,6 +3403,10 @@ function handleCancelClosedLoad(): void {
 
   editingClosedLoad = false;
   lockedLoadDraft = null;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the refusal belonged to
@@ -2978,7 +3487,7 @@ async function handleSaveClosedLoad(
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   button.disabled = true;
   actionMessage = null;
 
@@ -3027,8 +3536,43 @@ async function handleSaveClosedLoad(
     //   THE READER IS TOLD AT ONCE - nothing was written, so the page that is on
     //   the screen knows its own data already: the reader reads the refusal
     //   without waiting for a read of the server.
-    if ([...lockedLoadDraft.badInput].some((field) => touched.has(field))) {
-      actionMessage = { scope: 'load-locked-edit', text: DATE_REFUSAL };
+    //
+    //   THE FLAG OF THE MOMENT IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a moment that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the
+    //   moment that the reader typed in half and it survives every paint.
+    const scopeOfTheClosedLoad = 'load-locked-edit';
+    const daysOfTheClosedLoad = daysOfTheForm(scopeOfTheClosedLoad);
+    const formOfTheClosedLoad = button.closest('form');
+
+    if (formOfTheClosedLoad !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheClosedLoad,
+        daysOfTheClosedLoad,
+        flagsOf(scopeOfTheClosedLoad),
+      );
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the two moments of the loadcon are
+      // moments that the load ALREADY holds: a blank over them may not be
+      // written unless the reader asked for it with his own hands.
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheClosedLoad),
+        daysOfTheClosedLoad,
+        theDaysOfTheControls(formOfTheClosedLoad, daysOfTheClosedLoad),
+        {
+          loadcon_sent_to_transporter_at: load.loadcon_sent_to_transporter_at ?? null,
+          loadcon_sent_to_customer_at: load.loadcon_sent_to_customer_at ?? null,
+        },
+      );
+    }
+
+    if (
+      daysOfTheClosedLoad.some(
+        (field) => touched.has(field) && flagsOf(scopeOfTheClosedLoad).has(field),
+      )
+    ) {
+      actionMessage = { scope: scopeOfTheClosedLoad, text: DATE_REFUSAL };
 
       paintTheLoadOnTheScreen();
 
@@ -3123,13 +3667,16 @@ async function handleSaveClosedLoad(
     editingClosedLoad = false;
     lockedLoadDraft = null;
 
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    dayFlagsOfTheForms.clear();
+
     // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the edit that brought it
     // is saved and it is not there any more.
     heldRefusal = null;
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -3173,7 +3720,7 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
   try {
     const leg = legsOfTheScreen.find((candidate) => candidate.id === legId);
 
-    if (leg) await readVehiclesOfTheLegs([leg]);
+    const read = leg ? await readVehiclesOfTheLegs([leg]) : new Map<string, VehicleRow[]>();
 
     if (session === null) return;
 
@@ -3183,6 +3730,11 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
     // THE READER IS GONE - the page and the session are not the ones of the
     // reader any more: NOTHING is painted.
     if (screenMoved(stamp)) return;
+
+    // THE TRUCKS OF THE FORM - the read is put into the cache ONLY now that
+    // the reader of the form is still the reader of this page: a read that
+    // comes late may never take the trucks of a form that is fresh.
+    for (const [transporterId, vehicles] of read) vehiclesOfTheForm.set(transporterId, vehicles);
 
     lockedLegDraft = {
       loadId: loadOfTheScreen?.id ?? '',
@@ -3194,6 +3746,9 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
 
     editingClosedLeg = legId;
 
+    // THE FLAGS OF THE DAYS - a form that opens is a form that starts clean.
+    dayFlagsOfTheForms.clear();
+
     // THE REFUSAL THAT WAS HELD BELONGS TO THE EDIT THAT BROUGHT IT - the
     // refusal of the closed leg A is not the refusal of the closed leg B: the
     // grant that is still open may not show the refusal of an edit that is
@@ -3203,6 +3758,10 @@ async function handleEditClosedLeg(legId: string): Promise<void> {
     await render();
   } catch (error) {
     if (session === null) return;
+
+    // A STALE OPEN THAT FAILS PAINTS NOTHING - the form was closed while the
+    // read was on its way, so the refusal belongs to a form that is not here.
+    if (generation !== closedLegOpenGeneration) return;
 
     // THE REFUSAL THAT COMES LATE PAINTS NOTHING - a refusal of the reader
     // that is gone is not the refusal of the reader that is here.
@@ -3228,6 +3787,10 @@ function handleCancelClosedLeg(): void {
   closedLegOpenGeneration += 1;
   editingClosedLeg = null;
   lockedLegDraft = null;
+
+  // THE FLAGS OF THE DAYS - the form that is closed takes its days with it.
+  dayFlagsOfTheForms.clear();
+
   actionMessage = null;
 
   // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the refusal belonged to
@@ -3299,7 +3862,7 @@ async function handleSaveClosedLeg(
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   button.disabled = true;
   actionMessage = null;
 
@@ -3341,7 +3904,43 @@ async function handleSaveClosedLeg(
     //   THE READER IS TOLD AT ONCE - nothing was written, so the page that is on
     //   the screen knows its own data already: the reader reads the refusal
     //   without waiting for a read of the server.
-    if ([...lockedLegDraft.badInput].some((field) => touched.has(field))) {
+    //
+    //   THE FLAG OF THE DAY IS READ HERE - the control of the form is read
+    //   before the paint of the refusal: a day that was typed in half has no
+    //   value and the browser itself says that it is a bad input.  The flag
+    //   that a paint has taken away is still here: it is the flag of the day
+    //   that the reader typed in half and it survives every paint.
+    const scopeOfTheClosedLeg = scope;
+    const daysOfTheClosedLeg = daysOfTheForm(scopeOfTheClosedLeg);
+    const formOfTheClosedLeg = button.closest('form');
+
+    if (formOfTheClosedLeg !== null) {
+      captureTheBadInputOfTheDaysOfAForm(
+        formOfTheClosedLeg,
+        daysOfTheClosedLeg,
+        flagsOf(scopeOfTheClosedLeg),
+      );
+
+      // A BLANK THAT ONLY A SCRIPT MADE - the day of the delivery is a day that
+      // the leg ALREADY holds: a blank over it may not be written unless the
+      // reader asked for it with his own hands.
+      const legOfTheEdit = legsOfTheScreen.find((candidate) => candidate.id === legId);
+
+      refuseTheUntrustedBlanks(
+        flagsOf(scopeOfTheClosedLeg),
+        daysOfTheClosedLeg,
+        theDaysOfTheControls(formOfTheClosedLeg, daysOfTheClosedLeg),
+        {
+          delivery_date: legOfTheEdit?.delivery_date ?? null,
+        },
+      );
+    }
+
+    if (
+      daysOfTheClosedLeg.some(
+        (field) => touched.has(field) && flagsOf(scopeOfTheClosedLeg).has(field),
+      )
+    ) {
       actionMessage = { scope, text: DAY_REFUSAL };
 
       paintTheLoadOnTheScreen();
@@ -3409,13 +4008,16 @@ async function handleSaveClosedLeg(
     editingClosedLeg = null;
     lockedLegDraft = null;
 
+    // THE FLAGS OF THE DAYS - the edit that is saved takes its days with it.
+    dayFlagsOfTheForms.clear();
+
     // THE REFUSAL THAT WAS HELD GOES WITH THE EDIT - the edit that brought it
     // is saved and it is not there any more.
     heldRefusal = null;
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     button.disabled = false;
   }
 }
@@ -3702,7 +4304,7 @@ async function handleCustomerCreateSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -3763,7 +4365,7 @@ async function handleCustomerCreateSave(
     // of the new customer are read with it.
     await openTheCustomer(id);
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -3849,7 +4451,7 @@ async function handleCustomerEditSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -3909,7 +4511,7 @@ async function handleCustomerEditSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -4016,7 +4618,7 @@ async function handleContactSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -4084,7 +4686,7 @@ async function handleContactSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -4191,7 +4793,7 @@ async function handlePodSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   ui4bMessage = null;
 
   const stamp = takeScreenStamp();
@@ -4255,7 +4857,7 @@ async function handlePodSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -4304,6 +4906,9 @@ let transporterEditTouched = new Set<string>();
 /** The form of a truck that is open - null when it is closed. */
 let truckForm: OpenChildForm | null = null;
 
+let trucksOfTheScreen: TruckDetailRow[] = [];
+let driversOfTheScreen: DriverDetailRow[] = [];
+
 /** The values that were typed in the form of a truck. */
 let truckValues: TruckValues | null = null;
 
@@ -4350,6 +4955,351 @@ const DRIVER_DAYS: readonly string[] = ['licence_expiry'];
 
 /** The day of the form of a document - the control of the browser that is a day. */
 const COMPLIANCE_DAYS: readonly string[] = ['expiry_date'];
+
+/**
+ * THE FLAGS OF THE DAYS OF THE FOUR FORMS - the days that were typed in half
+ * and the flag of every one of them.
+ *
+ * THE FLAG SURVIVES THE PAINT
+ *   A paint of the form builds the control of the day again and the control
+ *   that comes knows NOTHING of the day that the reader typed in half: the
+ *   flag of the browser of THAT control is the only evidence of it, and the
+ *   paint takes it away.  The flags of the days therefore live HERE, outside
+ *   the DOM, and the Save of the form reads them.
+ *
+ * THE SCOPE OF A FORM
+ *   The scope is the name of the form with the leg of it: the money of the
+ *   leg A and the money of the leg B are two forms and their days are two
+ *   sets of flags.
+ */
+const dayFlagsOfTheForms = new Map<string, Set<string>>();
+
+/** The day of the money of a leg - the day of the rate. */
+const DAYS_OF_THE_MONEY: readonly string[] = ['rate_date'];
+
+/**
+ * The day of a leg that is ADDED - the day of the delivery.
+ *
+ * THE DAY OF A LEG IS A DAY AND NOT A MOMENT
+ *   The day of a leg is a day of the calendar and not a moment of a day: a
+ *   day that was typed in half is refused with the words of a day.
+ */
+const DAYS_OF_THE_NEW_LEG: readonly string[] = ['delivery_date'];
+
+/**
+ * The moment of a milestone - the moment that it happened.
+ */
+const MOMENT_OF_THE_MILESTONE: readonly string[] = ['occurred_at'];
+
+/**
+ * The days of a form - by the scope of the form.
+ *
+ * @param scope the scope of the form
+ * @returns the names of the days of that form
+ */
+function daysOfTheForm(scope: string): readonly string[] {
+  if (scope.startsWith('financial-add:') || scope.startsWith('financial-edit:')) return DAYS_OF_THE_MONEY;
+
+  if (scope === 'load-locked-edit') return LOCKED_LOAD_MOMENTS;
+
+  if (scope.startsWith('leg-locked-edit:')) return LOCKED_LEG_MOMENTS;
+
+  // THE DAY OF THE LEG THAT IS ADDED - the form of the new leg carries one
+  // day: the day of the delivery.
+  if (scope === 'leg-add') return DAYS_OF_THE_NEW_LEG;
+
+  // THE MOMENTS OF THE LOADCON - the form of the edit of the load and the
+  // form of the new load carry the two moments of the loadcon.
+  if (scope === 'load-edit' || scope === 'load-create') return LOCKED_LOAD_MOMENTS;
+
+  // THE MOMENT OF A MILESTONE - the form of the edit of a milestone carries
+  // the moment that it happened.
+  if (scope.startsWith('milestone-edit:')) return MOMENT_OF_THE_MILESTONE;
+
+  return [];
+}
+
+/**
+ * The scope of a form that is on the screen - null when the form is not one
+ * of the four forms of the days.
+ *
+ * THE LEG OF THE FORM
+ *   The name of the form carries the KIND of the form and the state of the
+ *   screen carries the LEG of it: the form of the money that is open belongs
+ *   to the leg that is being added to, and the form of the edit of a closed
+ *   leg belongs to the leg that is being edited.
+ *
+ * @param form the form
+ * @returns the scope of the form - null when the form has no days
+ */
+function scopeOfTheForm(form: HTMLFormElement): string | null {
+  const name = form.getAttribute('data-form') ?? '';
+
+  if (name === 'financial-add') {
+    return addingFinancialFor === null ? null : `financial-add:${addingFinancialFor}`;
+  }
+
+  if (name === 'financial-edit') {
+    return editingFinancialFor === null ? null : `financial-edit:${editingFinancialFor}`;
+  }
+
+  if (name === 'load-locked-edit') return 'load-locked-edit';
+
+  if (name === 'leg-locked-edit') {
+    return editingClosedLeg === null ? null : `leg-locked-edit:${editingClosedLeg}`;
+  }
+
+  // THE FORMS OF UI-2A - the form of the new leg, the form of the edit of
+  // the load, the form of the new load and the form of the edit of a
+  // milestone.  Their scope is the name of the form - and the scope of the
+  // milestone carries the id of the milestone, so the moments of two
+  // milestones are two sets of flags.
+  if (name === 'leg-add') return 'leg-add';
+
+  if (name === 'load-edit') return 'load-edit';
+
+  if (name === 'load-create') return 'load-create';
+
+  if (name === 'milestone-edit') {
+    return editingMilestone === null ? null : `milestone-edit:${editingMilestone}`;
+  }
+
+  return null;
+}
+
+/**
+ * The flags of the days of a form - the set that belongs to the scope.
+ *
+ * @param scope the scope of the form
+ * @returns the flags of the days of that form
+ */
+function flagsOf(scope: string): Set<string> {
+  const known = dayFlagsOfTheForms.get(scope);
+
+  if (known !== undefined) return known;
+
+  const fresh = new Set<string>();
+
+  dayFlagsOfTheForms.set(scope, fresh);
+
+  return fresh;
+}
+
+/**
+ * Throws the flags of the days of ONE form away.
+ *
+ * A form that OPENS is a form that starts clean, and a form that is CLOSED
+ * takes its days with it: the flag of a day that was typed in half belongs to
+ * the form that the reader typed it in.
+ *
+ * THE CLEARS GO WITH THE DAYS - the clear that the reader asked for belongs to
+ * the form that he asked it in: a form that is closed takes the clears of its
+ * days with it, so that a clear of a form that is gone may never make a blank
+ * of the NEXT form of the same scope pass.
+ *
+ * @param scope the scope of the form
+ */
+function clearTheFlagsOfTheDaysOfTheForm(scope: string): void {
+  const known = dayFlagsOfTheForms.get(scope);
+
+  // THE DAYS OF THE FORM ARE FORGOTTEN - the flags AND the clears.
+  if (known !== undefined) forgetTheDaysOfAForm(known);
+
+  dayFlagsOfTheForms.delete(scope);
+}
+
+/**
+ * The typing of the reader in one of the four forms of the days.
+ *
+ * THE EVENT IS THE EVIDENCE
+ *   The flag of a day that was typed in half is thrown away only by the day
+ *   itself: a whole day, or a day that the reader cleared on purpose.  A
+ *   change that stands ALONE - a change that a script made and that carries
+ *   no input behind it - is NOT the evidence of a clear and it may never
+ *   throw the flag away.
+ *
+ * THE EVENT NEVER RAISES THE FLAG
+ *   The flag of a day is raised by the READING of the control - the mark of
+ *   the browser - at the paint and at the Save, and the event of the reader
+ *   only throws it away.  The mark of the browser is NOT given to the reading
+ *   of the event here: a control that the reader is emptying still carries
+ *   the mark - the day is not a day WHILE the reader deletes it - and the
+ *   mark would leave the flag of the day standing: the honest clear of a
+ *   real reader was then refused, and a real reader may clear a day.
+ *
+ * @param event the event of the control of a day
+ */
+function rememberTheBadInputOfTheDaysOfTheForms(event: Event): void {
+  // THE COMMIT OF THE BROWSER - the page was replaced and the browser wrote
+  // a whole day back into the control that went away.  That is NOT the typing
+  // of the reader and it may never throw the work of the reader away.
+  if (painting) return;
+
+  const target = event.target;
+
+  if (!(target instanceof HTMLInputElement)) return;
+
+  const form = target.closest('form');
+
+  if (!(form instanceof HTMLFormElement)) return;
+
+  const scope = scopeOfTheForm(form);
+
+  if (scope === null) return;
+
+  const days = daysOfTheForm(scope);
+
+  if (days.length === 0) return;
+  if (days.includes(target.name) !== true) return;
+
+  const flags = flagsOf(scope);
+
+  rememberTheBadInput(
+    flags,
+    days,
+    target.name,
+    target.value,
+    false,
+    carriesTheEvidenceOfAClear(event),
+  );
+
+  // THE MOMENT OF A CLOSED ROW IS NOT A DAY
+  //   A datetime-local holds a moment of the day and not the day itself, and
+  //   the value of such a control is whole when it is not empty and the
+  //   browser does not call it bad: the moment that the reader typed in full
+  //   throws the flag of the moment away.
+  if (target.value !== '' && target.validity.badInput !== true) {
+    flags.delete(target.name);
+  }
+}
+
+/**
+ * Whether a scope belongs to a form of UI-2A that carries a day.
+ *
+ * THE FORMS OF UI-2A ARE THE ONES THAT SAVE WITHOUT THE BROWSER
+ *   The forms of the money and of the closed rows have their own guard and
+ *   their own words, and the browser may block them as it always did: this
+ *   is about the forms of UI-2A alone.
+ *
+ * @param scope the scope of a form
+ * @returns true when the scope belongs to a form of UI-2A
+ */
+function isTheScopeOfTheFormOfUi2a(scope: string): boolean {
+  return (
+    scope === 'leg-add' ||
+    scope === 'load-edit' ||
+    scope === 'load-create' ||
+    scope.startsWith('milestone-edit:')
+  );
+}
+
+/**
+ * The generation of the open that owns the form of a scope.
+ *
+ * THE DEFERRED SAVE BELONGS TO THE OPEN OF ITS OWN FORM
+ *   The four forms of UI-2A that carry a day have an open each - the create
+ *   of a load, the add of a leg, the edit of a load and the edit of a
+ *   milestone - and a Save that was deferred for one of them belongs to the
+ *   open of THAT form and to no other one.
+ *
+ *   A scope that is not one of the four has no open at all: -1 is the answer,
+ *   and a Save that belongs to no open goes out to nothing.
+ *
+ * @param scope the scope of the form
+ * @returns the generation of the open of that scope - -1 when the scope has
+ *          no open
+ */
+function openGenerationOf(scope: string): number {
+  if (scope === 'load-create') return createOpenGeneration;
+
+  if (scope === 'leg-add') return addLegOpenGeneration;
+
+  if (scope === 'load-edit') return loadEditOpenGeneration;
+
+  if (scope.startsWith('milestone-edit:')) return milestoneEditOpenGeneration;
+
+  return -1;
+}
+
+/**
+ * Lets the Save of a form whose day the BROWSER refuses go out.
+ *
+ * THE BROWSER BLOCKS THE FORM BEFORE THE APP HEARS OF IT
+ *   A control that the browser says is not valid blocks the submit of its
+ *   form: the submit event is never sent and the app never hears of the
+ *   Save.  The day that was typed in half is such a control - and the
+ *   browser says so with the event of the invalid control.  The app reads
+ *   that event in the CAPTURE phase: the event does not bubble, but it is
+ *   caught on the way down.
+ *
+ *   THE SAVE GOES OUT ANYWAY
+ *     The app is the one that knows the day of the reader and the app is
+ *     the one that refuses it: the browser may not block the form of the
+ *     day that the APP refuses.  The form is not validated for THIS save and
+ *     the Save of the form is asked for in the task that comes - the browser
+ *     is in the middle of its validation now and it may not be asked for a
+ *     submit in the middle of it.
+ *
+ *   THE WORK OF THE READER STAYS
+ *     The Save goes through the Save of the form and not around it: the
+ *     draft of the form is the draft of the save and the refusal of the
+ *     app is the answer of the office.
+ *
+ * @param event the event of the invalid control
+ */
+function letTheSaveOfTheRefusedDayGo(event: Event): void {
+  // A write that is on its way - the Save of the form waits for it.
+  if (writing) return;
+
+  const target = event.target;
+
+  if (!(target instanceof HTMLInputElement)) return;
+
+  // ONLY A DAY THAT WAS TYPED IN HALF - the mark of the browser is the mark
+  // of the browser and the app never guesses it.
+  if (target.validity.badInput !== true) return;
+
+  const form = target.closest('form');
+
+  if (!(form instanceof HTMLFormElement)) return;
+
+  const scope = scopeOfTheForm(form);
+
+  if (scope === null) return;
+  if (isTheScopeOfTheFormOfUi2a(scope) !== true) return;
+
+  const days = daysOfTheForm(scope);
+
+  if (days.includes(target.name) !== true) return;
+
+  // THE FLAG OF THE DAY - the browser says that the day is not a day.
+  captureTheBadInput(flagsOf(scope), days, target.name, true);
+
+  // THE OPEN THAT ASKED FOR THIS SAVE - a Save that is deferred belongs to
+  // the open that asked for it, and that open is the open of the form that
+  // asked: the create, the leg, the load or the milestone.
+  const generation = openGenerationOf(scope);
+
+  // A SCOPE WITH NO OPEN - a Save that belongs to no open goes out to nothing.
+  if (generation === -1) return;
+
+  // THE SAVE GOES OUT - the browser may not block the form of the day that
+  // the APP refuses.
+  setTimeout(() => {
+    // The form that is on the screen is the form that is saved: a form that
+    // a paint has taken away is not a form any more.
+    if (form.isConnected !== true) return;
+
+    // THE OPEN THAT ASKED FOR THIS SAVE IS GONE - the open of the form that
+    // was closed (or the screen that was left) is another one now, and a
+    // deferred Save belongs to the open that asked for it.
+    if (generation !== openGenerationOf(scope)) return;
+
+    form.noValidate = true;
+    form.requestSubmit();
+    form.noValidate = false;
+  }, 0);
+}
 
 /**
  * The rule of the flag of the bad input of ONE day of a form - and the day of
@@ -4574,6 +5524,29 @@ function captureTheBadInputOfTheDays(
 }
 
 /**
+ * Reads the values that the CONTROLS of a form hold right now.
+ *
+ *   These are the values that the reader SEES - not the values that the reader
+ *   ASKED for: a control that a script emptied holds a blank even though the
+ *   day of the contract is still there.
+ *
+ * @param form  the form
+ * @param days  the days of the form
+ * @returns the values of the days that the form holds
+ */
+function theDaysOfTheControls(form: HTMLFormElement, days: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+
+  for (const day of days) {
+    const c = form.elements.namedItem(day);
+
+    if (c instanceof HTMLInputElement) out[day] = c.value;
+  }
+
+  return out;
+}
+
+/**
  * Reads every day of a form and remembers what the browser says about it.
  *
  * THE READING IS NOT A CLEAR
@@ -4648,6 +5621,20 @@ function captureTheOpenDaysBeforeTheyGo(root: ParentNode): void {
     if (complianceFormOpen !== null && scope === complianceScopeOf(complianceFormOpen)) {
       captureTheBadInputOfTheDaysOfAForm(form, COMPLIANCE_DAYS, complianceBadInput);
     }
+
+    // THE DAYS OF THE MONEY AND OF THE CLOSED ROWS - the form of the money
+    // and the forms of the closed rows carry their own scope, and the scope
+    // says which days the form has.  The reading of a paint only ADDS a flag:
+    // it never throws a flag away.
+    const scopeOfTheDays = scopeOfTheForm(form);
+
+    if (scopeOfTheDays !== null) {
+      const days = daysOfTheForm(scopeOfTheDays);
+
+      if (days.length > 0) {
+        captureTheBadInputOfTheDaysOfAForm(form, days, flagsOf(scopeOfTheDays));
+      }
+    }
   }
 }
 
@@ -4675,6 +5662,9 @@ function aDayIsNotADay(days: readonly string[]): boolean {
  *   the page that comes.
  */
 function clearUi5Forms(): void {
+  trucksOfTheScreen = [];
+  driversOfTheScreen = [];
+
   ui5Message = null;
 
   // THE TOKEN MOVES ON - every form that is on the screen belongs to a paint
@@ -4694,12 +5684,12 @@ function clearUi5Forms(): void {
   truckForm = null;
   truckValues = null;
   truckTouched = new Set<string>();
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
 
   driverForm = null;
   driverValues = null;
   driverTouched = new Set<string>();
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
 }
 
 // ---------------------------------------------------------------------------
@@ -5040,7 +6030,7 @@ function throwAwayTheFormOfCompliance(): void {
 
   // THE FLAG OF THE DAY GOES WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  complianceBadInput.clear();
+  forgetTheDaysOfAForm(complianceBadInput);
 }
 
 /**
@@ -5060,7 +6050,7 @@ function clearUi6Forms(): void {
   complianceFile = null;
   complianceFormMessage = null;
   complianceSectionMessage = null;
-  complianceBadInput.clear();
+  forgetTheDaysOfAForm(complianceBadInput);
   complianceListFailure = null;
   complianceDocuments = [];
   complianceObjects = null;
@@ -5119,7 +6109,7 @@ function openComplianceForm(kind: ComplianceFormKind, documentId: string | null)
 
   // THE FLAG OF THE DAY GOES WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  complianceBadInput.clear();
+  forgetTheDaysOfAForm(complianceBadInput);
 
   void render();
 }
@@ -5230,7 +6220,7 @@ async function saveComplianceRow(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   complianceSectionMessage = null;
 
   const screen = takeScreenStamp();
@@ -5339,7 +6329,7 @@ async function saveComplianceRow(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -5363,7 +6353,7 @@ async function saveComplianceMetadata(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   complianceFormMessage = null;
   complianceSectionMessage = null;
 
@@ -5453,7 +6443,7 @@ async function saveComplianceMetadata(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -5477,7 +6467,7 @@ async function saveComplianceRetry(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
   complianceFormMessage = null;
   complianceSectionMessage = null;
 
@@ -5588,7 +6578,7 @@ async function saveComplianceRetry(
 
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -5640,6 +6630,15 @@ async function handleComplianceSave(
   captureTheBadInputOfTheDays(button, COMPLIANCE_DAYS, complianceBadInput);
 
   const scope = form.getAttribute('data-form') ?? '';
+  const storedId = scope.startsWith(COMPLIANCE_EDIT_PREFIX)
+    ? scope.slice(COMPLIANCE_EDIT_PREFIX.length)
+    : scope.startsWith(COMPLIANCE_REPLACE_PREFIX)
+      ? scope.slice(COMPLIANCE_REPLACE_PREFIX.length)
+      : null;
+  const storedDocument = storedId === null ? null : (complianceDocuments.find((document) => document.id === storedId) ?? null);
+  if (storedDocument !== null) {
+    refuseTheUntrustedBlanks(complianceBadInput, COMPLIANCE_DAYS, theDaysOfTheControls(form, COMPLIANCE_DAYS), storedDocument as unknown as Record<string, unknown>);
+  }
   const values = complianceValuesOf(form);
   const file = complianceFile ?? complianceFileOf(form);
 
@@ -6210,7 +7209,7 @@ async function handleApprovalCreateSave(
 
   const token = ui7OpenToken;
 
-  writing = true;
+  const writeToken = acquireWriting();
   approvalMessage = null;
 
   // THE CONTROLS OF THE FORM ARE HELD - the note, the Save and the Cancel
@@ -6277,7 +7276,7 @@ async function handleApprovalCreateSave(
 
     void render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
 
     releaseTheControls();
   }
@@ -6348,12 +7347,18 @@ async function handleApprovalDecisionSubmit(
 
   const token = ui7OpenToken;
 
-  writing = true;
+  const writeToken = acquireWriting();
   approvalMessage = null;
 
-  const result = await decideApprovalRequest(id, approvalDecision(decision));
+  // THE LOCK OF THE WRITE IS GIVEN BACK - the write may fail and it may fail
+  // with a fetch that is refused: the lock goes back in every case.
+  let result: WriteResult;
 
-  writing = false;
+  try {
+    result = await decideApprovalRequest(id, approvalDecision(decision));
+  } finally {
+    releaseWriting(writeToken);
+  }
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.
   if (token !== ui7OpenToken) return;
@@ -6525,15 +7530,21 @@ async function handleApprovalFinalWrite(
     return;
   }
 
-  writing = true;
+  const writeToken = acquireWriting();
   approvalMessage = null;
 
-  const result =
-    operation === 'payment_schedule_confirmation'
-      ? await confirmPaymentSchedule(freshTransporter.id, callerId)
-      : await approveTransporter(freshTransporter.id);
+  // THE LOCK OF THE WRITE IS GIVEN BACK - the write may fail and it may fail
+  // with a fetch that is refused: the lock goes back in every case.
+  let result: WriteResult;
 
-  writing = false;
+  try {
+    result =
+      operation === 'payment_schedule_confirmation'
+        ? await confirmPaymentSchedule(freshTransporter.id, callerId)
+        : await approveTransporter(freshTransporter.id);
+  } finally {
+    releaseWriting(writeToken);
+  }
 
   // THE ANSWER THAT COMES LATE PAINTS NOTHING.
   if (token !== ui7OpenToken) return;
@@ -6636,7 +7647,7 @@ async function handleTransporterCreateSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -6711,7 +7722,7 @@ async function handleTransporterCreateSave(
     // the transporter reads it again from the server.
     await openTheTransporter(id);
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -6805,7 +7816,7 @@ async function handleTransporterEditSave(
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -6874,7 +7885,7 @@ async function handleTransporterEditSave(
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -6895,7 +7906,7 @@ function handleTruckAdd(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
   ui5Message = null;
 
   void render();
@@ -6919,7 +7930,7 @@ function handleTruckEdit(truckId: string): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
   ui5Message = null;
 
   void render();
@@ -6941,7 +7952,7 @@ function handleTruckCancel(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is closed has no day
   // that was typed in half.
-  truckBadInput.clear();
+  forgetTheDaysOfAForm(truckBadInput);
   ui5Message = null;
 
   void render();
@@ -7016,7 +8027,7 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -7028,6 +8039,11 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     // EMPTY control and the browser fires NO input event for it: the evidence
     // of the day is read HERE, before the first branch that may paint.
     captureTheBadInputOfTheDays(button, TRUCK_DAYS, truckBadInput);
+
+    const storedTruck = truckId === null ? null : (trucksOfTheScreen.find((row) => row.id === truckId) ?? null);
+    if (storedTruck !== null && button.form !== null) {
+      refuseTheUntrustedBlanks(truckBadInput, TRUCK_DAYS, theDaysOfTheControls(button.form, TRUCK_DAYS), storedTruck as unknown as Record<string, unknown>);
+    }
 
     // THE REGISTRATION AND THE POLICY NUMBER - the rules of the client,
     // refused here in front of the reader: NOTHING is written.
@@ -7120,12 +8136,12 @@ async function handleTruckSave(values: TruckValues, button: HTMLButtonElement): 
     truckForm = null;
     truckValues = null;
     truckTouched = new Set<string>();
-    truckBadInput.clear();
+    forgetTheDaysOfAForm(truckBadInput);
 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -7146,7 +8162,7 @@ function handleDriverAdd(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
   ui5Message = null;
 
   void render();
@@ -7170,7 +8186,7 @@ function handleDriverEdit(driverId: string): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is not open has no
   // day that was typed in half.
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
   ui5Message = null;
 
   void render();
@@ -7192,7 +8208,7 @@ function handleDriverCancel(): void {
 
   // THE FLAGS OF THE DAYS GO WITH THE FORM - a form that is closed has no day
   // that was typed in half.
-  driverBadInput.clear();
+  forgetTheDaysOfAForm(driverBadInput);
   ui5Message = null;
 
   void render();
@@ -7267,7 +8283,7 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
   // is saved.  The controls come back when the form stays open.
   const releaseTheForm = holdTheControlsOfTheForm(button);
 
-  writing = true;
+  const writeToken = acquireWriting();
 
   const stamp = takeScreenStamp();
 
@@ -7279,6 +8295,10 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     // EMPTY control and the browser fires NO input event for it: the evidence
     // of the day is read HERE, before the first branch that may paint.
     captureTheBadInputOfTheDays(button, DRIVER_DAYS, driverBadInput);
+    const storedDriver = driverId === null ? null : (driversOfTheScreen.find((row) => row.id === driverId) ?? null);
+    if (storedDriver !== null && button.form !== null) {
+      refuseTheUntrustedBlanks(driverBadInput, DRIVER_DAYS, theDaysOfTheControls(button.form, DRIVER_DAYS), storedDriver as unknown as Record<string, unknown>);
+    }
 
     // THE FULL NAME - the rule of the client, refused here in front of the
     // reader: NOTHING is written.
@@ -7363,12 +8383,12 @@ async function handleDriverSave(values: DriverValues, button: HTMLButtonElement)
     driverForm = null;
     driverValues = null;
     driverTouched = new Set<string>();
-    driverBadInput.clear();
+    forgetTheDaysOfAForm(driverBadInput);
 
     // THE READ AGAIN - the screen shows what the server has now.
     await render();
   } finally {
-    writing = false;
+    releaseWriting(writeToken);
     releaseTheForm();
   }
 }
@@ -7496,6 +8516,12 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
 
   if (!isCurrent(stamp)) return;
 
+  // THE ROWS OF THE SCREEN - they are the rows of THIS paint only: a read
+  // that answers late replaces nothing, and the Save of a truck or of a driver
+  // of the screen must find its own stored row.
+  trucksOfTheScreen = trucks;
+  driversOfTheScreen = drivers;
+
   if (transporter === null) {
     // THE READER THAT LOST HIS INTERFACE - the page of no access comes and
     // NOT the list of the transporters.
@@ -7529,8 +8555,8 @@ async function paintTransporterDetail(transporterId: string, stamp: RenderStamp)
       renderTransporterDetail({
         role: profile?.role ?? null,
         transporter,
-        trucks,
-        drivers,
+        trucks: trucksOfTheScreen,
+        drivers: driversOfTheScreen,
         message: ui5Message,
         editing: editingTransporter,
         editDraft: transporterEditValues,
@@ -8591,6 +9617,11 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     // NOTHING for the reader that is here.
     pageGeneration += 1;
 
+    // THE LOCK OF THE WRITER THAT IS GONE IS RELEASED - the reader that is
+    // here now may write, and the answer of the writer that is gone is
+    // ignored by the stamp of the screen.
+    writing = 0;
+
     // The pop-ups of the closing die with the session: their YES may not
     // write under the next session and they may not block the sign in.
     closeOpenConfirms();
@@ -8618,10 +9649,19 @@ supabase.auth.onAuthStateChange((event, nextSession) => {
     createOpenGeneration += 1;
     creating = false;
     editing = false;
+
+    // THE OPEN OF THE EDIT OF THE LOAD IS GONE - a Save that was deferred
+    // belongs to the open that asked for it.
+    loadEditOpenGeneration += 1;
+
     addLegOpenGeneration += 1;
     addingLeg = false;
     addingMilestoneFor = null;
     editingMilestone = null;
+
+    // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - a Save that was
+    // deferred belongs to the open that asked for it.
+    milestoneEditOpenGeneration += 1;
 
     // THE FORMS OF THE MONEY DIE WITH THE SESSION - the money of a leg is the
     // work of the reader that typed it, and the reader of this tab is another
@@ -8768,6 +9808,11 @@ onRouteChange(() => {
   createOpenGeneration += 1;
   creating = false;
   editing = false;
+
+  // THE OPEN OF THE EDIT OF THE LOAD IS GONE - a Save that was deferred
+  // belongs to the open that asked for it.
+  loadEditOpenGeneration += 1;
+
   createDraft = null;
   editDraft = null;
   editValueTyped = false;
@@ -8775,6 +9820,10 @@ onRouteChange(() => {
   addingLeg = false;
   addingMilestoneFor = null;
   editingMilestone = null;
+
+  // THE OPEN OF THE EDIT OF THE MILESTONE IS GONE - a Save that was deferred
+  // belongs to the open that asked for it.
+  milestoneEditOpenGeneration += 1;
 
   // THE FORMS OF THE MONEY BELONG TO THE PAGE - the money of a leg is the
   // money of the load that is on the screen, and the draft of the money of

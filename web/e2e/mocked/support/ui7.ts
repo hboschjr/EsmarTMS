@@ -442,6 +442,12 @@ export async function raiseARequest(
 /**
  * The buttons of ONE row of the section - the buttons of the request itself.
  *
+ * THE READ OF THE NAMES IS ATOMIC
+ *   The names are read in ONE call and NOT one call for every button: the app
+ *   may paint the row again between two of those calls, and the button that
+ *   the test is waiting for then is GONE - the read of a button that is not
+ *   on the screen any more waits for the whole time of the poll of the caller.
+ *
  * @param page the page of the browser
  * @param id   the id of the request
  * @returns the names of the buttons
@@ -451,13 +457,7 @@ export async function theButtonsOfTheRow(page: Page, id: string): Promise<string
 
   await expect(row).toHaveCount(1);
 
-  const names: string[] = [];
-
-  for (const button of await row.getByRole('button').all()) {
-    names.push((await button.innerText()).trim());
-  }
-
-  return names;
+  return (await row.getByRole('button').allInnerTexts()).map((name) => name.trim());
 }
 
 /**

@@ -482,9 +482,11 @@ function complianceForm(context: ComplianceContext): HTMLFormElement {
 
     // THE CHANGE OF A DAY - the browser says the day again when it commits it:
     // the control of the day is a native date control and the flag of the
-    // browser comes with the change.  The change is also the evidence of a
-    // deliberate clear: a day that the reader cleared on purpose is committed
-    // EMPTY.
+    // browser comes with the change.  The evidence of a deliberate clear is a
+    // TRUSTED event - the event of the reader that the browser itself made: a
+    // day that the reader cleared on purpose is committed EMPTY.  The type of
+    // the event does not matter and an event of a script is NEVER the evidence
+    // of a clear.
     if (target instanceof HTMLInputElement) {
       touched.add(target.name);
       context.onTyped(

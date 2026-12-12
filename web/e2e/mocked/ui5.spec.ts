@@ -502,6 +502,10 @@ test.describe('the list of the transporters', () => {
 
     await expect(page).toHaveURL(/\/transporters$/);
 
+    // THE LIST IS PAINTED - the URL comes first and the rows come after: the
+    // read of the rows before the paint of the list reads no row at all.
+    await expect(page.getByRole('row').filter({ hasText: 'E2EUI5A' })).toHaveCount(1);
+
     // THE SAGE CODES OF THE ROWS - the order of the rows is the name and then
     // the id, and never the sage code.
     const rows = await theRows(page);
